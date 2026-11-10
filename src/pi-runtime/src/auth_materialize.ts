@@ -104,6 +104,48 @@ export function readPiModelsFile(modelsPath: string): PiModelsFile {
   }
 }
 
+/** Official ChatGPT OAuth resource; tokens are audience-locked here. */
+export const OPENAI_CHATGPT_BASE_URL = "https://api.openai.com/v1";
+
+/** True when this credential is Sign-in-with-ChatGPT (not a metered API key). */
+export function isChatGPTSubscriptionOAuth(entry: PiAuthEntry | undefined): boolean {
+  if (!entry || entry.type !== "oauth") {
+    return false;
+  }
+  const scopes = entry.scopes;
+  if (Array.isArray(scopes) && scopes.some((s) => String(s) === "chatgpt.tokens.use.direct")) {
+    return true;
+  }
+  // Older/partial writes may omit scopes; treat plain openai oauth as subscription.
+  return Boolean(String(entry.access ?? "").trim() || String(entry.refresh ?? "").trim());
+}
+
+/**
+ * ChatGPT OAuth tokens only work against api.openai.com/v1. Drop foreign baseUrl
+ * overrides (e.g. api proxies) so runs do not send the subscription token elsewhere.
+ */
+export function stripIncompatibleOpenAIBaseUrl(
+  providers: Record<string, Record<string, unknown>>,
+  auth: PiAuthFile,
+): void {
+  if (!isChatGPTSubscriptionOAuth(auth.openai)) {
+    return;
+  }
+  const cfg = providers.openai;
+  if (!cfg || typeof cfg !== "object") {
+    return;
+  }
+  const baseUrl = String(cfg.baseUrl ?? "").trim();
+  if (!baseUrl) {
+    return;
+  }
+  const normalized = baseUrl.replace(/\/+$/, "");
+  if (normalized === OPENAI_CHATGPT_BASE_URL) {
+    return;
+  }
+  delete cfg.baseUrl;
+}
+
 /**
  * Build agent models.json from Pi's documented shape:
  * - Compatible endpoint: providers.<id> = { baseUrl, api, apiKey?, models[] }
@@ -124,6 +166,8 @@ export function materializeModelsJson(
         providers[id] = { ...cfg };
       }
     }
+    const auth = readPiAuthFile(path.join(credentialsDir, "pi-auth.json"));
+    stripIncompatibleOpenAIBaseUrl(providers, auth);
   }
 
   if (profile) {

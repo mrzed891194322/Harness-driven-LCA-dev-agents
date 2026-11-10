@@ -25,6 +25,7 @@ import {
 } from "./live_models.js";
 import {
   cancelAuthPrompt,
+  cancelProviderLogin,
   replyAuthPrompt,
   runProviderLogin,
   runProviderLogout,
@@ -928,6 +929,13 @@ export async function handleRuntimeMethod(
   }
   if (method === "auth.logout") {
     return runProviderLogout(params);
+  }
+  if (method === "auth.login_cancel") {
+    const loginId = String(params.login_id ?? "").trim();
+    if (!loginId) {
+      throw new Error("login_id required");
+    }
+    return { ok: cancelProviderLogin(loginId) };
   }
   if (method === "auth.prompt_reply") {
     const promptId = String(params.prompt_id ?? "").trim();

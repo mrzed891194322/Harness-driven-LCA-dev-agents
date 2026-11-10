@@ -56,6 +56,8 @@ type PendingPrompt = {
 };
 
 const pendingPrompts = new Map<string, PendingPrompt>();
+/** Active login AbortControllers so a timed-out or superseded login frees port 1455. */
+const activeLogins = new Map<string, AbortController>();
 
 /** Providers whose Pi factory registers OAuthAuth (pi-ai README § OAuth Providers). */
 const OAUTH_PROVIDERS = new Set([
@@ -66,6 +68,19 @@ const OAUTH_PROVIDERS = new Set([
   "openai-codex",
   "xai",
 ]);
+
+export function cancelProviderLogin(loginId: string, reason = "Login cancelled"): boolean {
+  const id = (loginId || "").trim();
+  if (!id) {
+    return false;
+  }
+  const controller = activeLogins.get(id);
+  if (!controller) {
+    return false;
+  }
+  controller.abort(reason);
+  return true;
+}
 
 function ensureAuthFile(credentialsDir: string): string {
   fs.mkdirSync(credentialsDir, { recursive: true });
@@ -196,7 +211,16 @@ export async function runProviderLogin(params: Record<string, unknown>): Promise
   const cwd = String(params.cwd ?? "").trim() || process.cwd();
   const getDeviceId = createSettingsDeviceId(agentDir, cwd);
 
+  // Cancel any previous in-flight login so ChatGPT's :1455 callback server is freed.
+  for (const [otherId, other] of activeLogins) {
+    if (otherId !== loginId) {
+      other.abort("superseded by another login");
+      activeLogins.delete(otherId);
+    }
+  }
+
   const controller = new AbortController();
+  activeLogins.set(loginId, controller);
   const runtime = await ModelRuntime.create({
     authPath,
     modelsPath,
@@ -229,6 +253,10 @@ export async function runProviderLogin(params: Record<string, unknown>): Promise
       },
     );
     const auth = readPiAuthFile(authPath);
+    // ChatGPT OAuth is locked to api.openai.com/v1 — drop proxy baseUrl overrides.
+    if (provider === "openai" && authType === "oauth") {
+      clearOpenAIProxyBaseUrl(credentialsDir);
+    }
     return {
       ok: true,
       login_id: loginId,
@@ -241,7 +269,40 @@ export async function runProviderLogin(params: Record<string, unknown>): Promise
     emitEvent("auth.login_failed", { login_id: loginId, provider, message });
     throw err;
   } finally {
+    activeLogins.delete(loginId);
     emitEvent("auth.login_finished", { login_id: loginId, provider });
+  }
+}
+
+/** Remove openai baseUrl from pi-models.json when it is not the official ChatGPT resource. */
+function clearOpenAIProxyBaseUrl(credentialsDir: string): void {
+  const modelsPath = path.join(credentialsDir, "pi-models.json");
+  if (!fs.existsSync(modelsPath)) {
+    return;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(modelsPath, "utf8")) as {
+      providers?: Record<string, Record<string, unknown>>;
+    };
+    const providers = raw.providers;
+    if (!providers || typeof providers !== "object") {
+      return;
+    }
+    const openai = providers.openai;
+    if (!openai || typeof openai !== "object") {
+      return;
+    }
+    const baseUrl = String(openai.baseUrl ?? "").trim().replace(/\/+$/, "");
+    if (!baseUrl || baseUrl === "https://api.openai.com/v1") {
+      return;
+    }
+    delete openai.baseUrl;
+    if (!Object.keys(openai).length) {
+      delete providers.openai;
+    }
+    fs.writeFileSync(modelsPath, `${JSON.stringify({ providers }, null, 2)}\n`, "utf8");
+  } catch {
+    /* leave file untouched on parse/write errors */
   }
 }
 

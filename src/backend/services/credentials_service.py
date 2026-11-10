@@ -8,6 +8,7 @@ Patterns follow Pi docs:
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -201,6 +202,33 @@ def _oauth_masked_label(provider: str) -> str:
     return labels.get(name, f"OAuth · {name or 'provider'}")
 
 
+_OPENAI_CHATGPT_BASE = "https://api.openai.com/v1"
+
+
+def _oauth_expired(entry: dict[str, Any]) -> bool:
+    raw = entry.get("expires")
+    try:
+        expires_ms = float(raw)
+    except (TypeError, ValueError):
+        return False
+    if expires_ms <= 0:
+        return False
+    # Pi stores expires as epoch milliseconds (already skewed slightly early).
+    return expires_ms < time.time() * 1000
+
+
+def _openai_oauth_proxy_conflict(project_root: Path) -> str | None:
+    """ChatGPT OAuth tokens are locked to api.openai.com; foreign baseUrl breaks them."""
+    models = load_pi_models(project_root)
+    cfg = (models.get("providers") or {}).get("openai") or {}
+    if not isinstance(cfg, dict):
+        return None
+    base = str(cfg.get("baseUrl") or "").strip().rstrip("/")
+    if not base or base == _OPENAI_CHATGPT_BASE:
+        return None
+    return base
+
+
 def credentials_status(project_root: Path) -> dict[str, dict[str, Any]]:
     """Return provider → {set, type, masked} (never raw secrets)."""
     auth = load_pi_auth(project_root)
@@ -208,11 +236,24 @@ def credentials_status(project_root: Path) -> dict[str, dict[str, Any]]:
     for provider, entry in auth.items():
         cred_type = str(entry.get("type") or "api_key")
         if cred_type == "oauth":
-            out[provider] = {
+            expired = _oauth_expired(entry)
+            label = _oauth_masked_label(str(provider))
+            if expired:
+                label = f"{label} · expired"
+            info: dict[str, Any] = {
                 "set": True,
                 "type": "oauth",
-                "masked": _oauth_masked_label(str(provider)),
+                "masked": label,
+                "expired": expired,
             }
+            if str(provider) == "openai":
+                conflict = _openai_oauth_proxy_conflict(project_root)
+                if conflict:
+                    info["warning"] = (
+                        "ChatGPT OAuth 只能访问 api.openai.com/v1，"
+                        f"当前 Base URL 覆盖为 {conflict}，请求会失败。请清空该覆盖。"
+                    )
+            out[provider] = info
             continue
         key = str(entry.get("key") or "")
         out[provider] = {
@@ -285,10 +326,17 @@ PI_PROVIDER_APIS: tuple[str, ...] = (
 
 
 def set_provider_base_url(project_root: Path, provider: str, base_url: str) -> str:
-    """Persist provider baseUrl override in pi-models.json (Pi models.md)."""
+    """Persist provider baseUrl override in pi-models.json (Pi models.md).
+
+    Base URL overrides are for API keys / compatible endpoints only. OAuth
+    (especially ChatGPT subscription) is locked to the provider's official host.
+    """
     name = (provider or "").strip()
     if not name:
         raise ValueError("provider required")
+    auth = load_pi_auth(project_root).get(name) or {}
+    if str(auth.get("type") or "") == "oauth":
+        raise ValueError("当前为 OAuth 登录，不能改 Base URL；请改用 API Key，或先清除 OAuth")
     url = (base_url or "").strip()
     models = load_pi_models(project_root)
     providers = dict(models.get("providers") or {})
