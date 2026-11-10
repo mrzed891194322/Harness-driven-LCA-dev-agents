@@ -5,7 +5,13 @@ import { Copy, Pencil, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "../lib/api";
 
-type CredInfo = { set: boolean; masked: string | null; type?: string };
+type CredInfo = {
+  set: boolean;
+  masked: string | null;
+  type?: string;
+  expired?: boolean;
+  warning?: string;
+};
 type ProviderCatalogItem = {
   id: string;
   name: string;
@@ -114,6 +120,8 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
   const [deviceCode, setDeviceCode] = useState<DeviceCodeInfo | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<LoginPrompt | null>(null);
   const [promptValue, setPromptValue] = useState("");
+  /** Draft auth mode when the provider has no credential yet (oauth vs api_key). */
+  const [authModeDraft, setAuthModeDraft] = useState<Record<string, "api_key" | "oauth">>({});
   const [customEndpoints, setCustomEndpoints] = useState<CustomEndpoint[]>([]);
   const [addingCustom, setAddingCustom] = useState(false);
   const [editingKey, setEditingKey] = useState<string | null>(null);
@@ -230,7 +238,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
           ...item,
           name: "OpenAI",
           hint: t("models.authKeyOrOauth"),
-          base_url_hint: t("models.v1Hint"),
+          base_url_hint: t("models.chatgptOauthBaseUrlHint"),
         };
       }
       if (item.id === "xai") {
@@ -276,6 +284,11 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
         }));
       }
       setDraftKeys((prev) => ({ ...prev, [providerId]: "" }));
+      setAuthModeDraft((prev) => {
+        const next = { ...prev };
+        delete next[providerId];
+        return next;
+      });
       const replacedOAuth = creds?.providers?.[providerId]?.type === "oauth";
       setStatusMsg(
         replacedOAuth && providerId === "openai"
@@ -292,8 +305,8 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
     }
   }
 
-  async function clearCredential(providerId: string) {
-    if (!window.confirm(t("models.confirmClearCred", { id: providerId }))) return;
+  async function clearCredential(providerId: string): Promise<boolean> {
+    if (!window.confirm(t("models.confirmClearCred", { id: providerId }))) return false;
     setBusy(true);
     setStatusMsg("");
     setStatusError(false);
@@ -315,11 +328,18 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
         if (!r.ok) throw new Error(data.detail || t("models.clearFail"));
       }
       setStatusMsg(t("models.cleared", { id: providerId }));
+      setAuthModeDraft((prev) => {
+        const next = { ...prev };
+        delete next[providerId];
+        return next;
+      });
       await refresh();
       onChanged?.();
+      return true;
     } catch (e) {
       setStatusError(true);
       setStatusMsg(e instanceof Error ? e.message : t("models.clearFail"));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -656,6 +676,14 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
               const info = creds?.providers?.[item.id];
               const rowOpen = expanded === item.id;
               const override = creds?.overrides?.[item.id];
+              const storedMode = info?.type === "oauth" ? "oauth" : info?.type === "api_key" ? "api_key" : null;
+              const draftMode = authModeDraft[item.id];
+              // Explicit draft wins so the user can switch mode without clearing first.
+              const mode: "api_key" | "oauth" | null =
+                draftMode ?? storedMode ?? (item.supports_oauth ? null : "api_key");
+              const showModePicker = Boolean(item.supports_oauth) && mode === null;
+              const showApiKey = mode === "api_key";
+              const showOauth = mode === "oauth";
               return (
                 <div key={item.id} className="provider-row">
                   <button
@@ -676,8 +704,12 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
                     <div className="provider-body">
                       {info?.set ? (
                         <div className="key-set-line">
-                          <span className="badge badge-ok">
-                            {info.type === "oauth" ? "OAuth set" : "Key set"}
+                          <span className={`badge ${info.expired ? "badge-off" : "badge-ok"}`}>
+                            {info.type === "oauth"
+                              ? info.expired
+                                ? t("models.oauthExpired")
+                                : "OAuth set"
+                              : "Key set"}
                           </span>
                           <span className="mono">{info.masked}</span>
                           <button
@@ -690,82 +722,170 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
                           </button>
                         </div>
                       ) : null}
-                      <div className="row">
-                        <input
-                          type="password"
-                          value={draftKeys[item.id] ?? ""}
-                          onChange={(e) =>
-                            setDraftKeys((prev) => ({ ...prev, [item.id]: e.target.value }))
-                          }
-                          placeholder={item.placeholder}
-                          autoComplete="off"
-                          style={{ flex: "1 1 220px" }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void saveCredential(item.id);
-                          }}
-                        />
-                        <button
-                          type="button"
-                          className="primary"
-                          disabled={busy}
-                          onClick={() => saveCredential(item.id)}
-                        >
-                          {t("models.saveKey")}
-                        </button>
-                        {item.supports_oauth ? (
-                          <button
-                            type="button"
-                            disabled={busy || Boolean(loginId)}
-                            onClick={() => startOAuth(item.id)}
-                          >
-                            {item.oauth_label || t("models.authLogin")}
-                          </button>
-                        ) : null}
-                        {item.keys_url ? (
-                          <a href={item.keys_url} target="_blank" rel="noreferrer">
-                            {t("models.getKey")}
-                          </a>
-                        ) : null}
-                      </div>
-                      {item.supports_base_url !== false ? (
+                      {info?.warning ? (
+                        <p className="settings-help" style={{ marginTop: 8 }}>
+                          {info.warning}
+                        </p>
+                      ) : null}
+                      {showModePicker ? (
                         <div style={{ marginTop: 10 }}>
-                          <div className="row">
+                          <p className="settings-meta">{t("models.chooseAuthMode")}</p>
+                          <div className="row" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={busy}
+                              onClick={() =>
+                                setAuthModeDraft((prev) => ({ ...prev, [item.id]: "api_key" }))
+                              }
+                            >
+                              {t("models.useApiKey")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || Boolean(loginId)}
+                              onClick={() =>
+                                setAuthModeDraft((prev) => ({ ...prev, [item.id]: "oauth" }))
+                              }
+                            >
+                              {item.oauth_label || t("models.useOauth")}
+                            </button>
+                            {item.keys_url ? (
+                              <a href={item.keys_url} target="_blank" rel="noreferrer">
+                                {t("models.getKey")}
+                              </a>
+                            ) : null}
+                          </div>
+                        </div>
+                      ) : null}
+                      {showApiKey ? (
+                        <>
+                          {storedMode === "oauth" ? (
+                            <p className="settings-help" style={{ marginTop: 8 }}>
+                              {t("models.switchToApiKeyHelp")}
+                            </p>
+                          ) : null}
+                          <div className="row" style={{ marginTop: storedMode ? 8 : 10 }}>
                             <input
-                              type="url"
-                              value={draftBaseUrls[item.id] ?? override?.base_url ?? ""}
+                              type="password"
+                              value={draftKeys[item.id] ?? ""}
                               onChange={(e) =>
-                                setDraftBaseUrls((prev) => ({
-                                  ...prev,
-                                  [item.id]: e.target.value,
-                                }))
+                                setDraftKeys((prev) => ({ ...prev, [item.id]: e.target.value }))
                               }
-                              placeholder={
-                                item.default_base_url
-                                  ? t("models.emptyDefaultUrl", { url: item.default_base_url })
-                                  : t("models.emptyPiDefault")
-                              }
-                              style={{ flex: "1 1 260px" }}
+                              placeholder={item.placeholder}
+                              autoComplete="off"
+                              style={{ flex: "1 1 220px" }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") void saveCredential(item.id);
+                              }}
                             />
                             <button
                               type="button"
+                              className="primary"
                               disabled={busy}
-                              onClick={() => saveBaseUrl(item.id)}
+                              onClick={() => saveCredential(item.id)}
                             >
-                              {t("models.saveUrl")}
+                              {t("models.saveKey")}
+                            </button>
+                            {item.keys_url ? (
+                              <a href={item.keys_url} target="_blank" rel="noreferrer">
+                                {t("models.getKey")}
+                              </a>
+                            ) : null}
+                          </div>
+                          {item.supports_oauth ? (
+                            <div className="row" style={{ marginTop: 8 }}>
+                              <button
+                                type="button"
+                                disabled={busy || Boolean(loginId)}
+                                onClick={() =>
+                                  setAuthModeDraft((prev) => ({ ...prev, [item.id]: "oauth" }))
+                                }
+                              >
+                                {t("models.switchToOauth")}
+                              </button>
+                            </div>
+                          ) : null}
+                          {item.supports_base_url !== false ? (
+                            <div style={{ marginTop: 10 }}>
+                              <div className="row">
+                                <input
+                                  type="url"
+                                  value={draftBaseUrls[item.id] ?? override?.base_url ?? ""}
+                                  onChange={(e) =>
+                                    setDraftBaseUrls((prev) => ({
+                                      ...prev,
+                                      [item.id]: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={
+                                    item.default_base_url
+                                      ? t("models.emptyDefaultUrl", { url: item.default_base_url })
+                                      : t("models.emptyPiDefault")
+                                  }
+                                  style={{ flex: "1 1 260px" }}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => saveBaseUrl(item.id)}
+                                >
+                                  {t("models.saveUrl")}
+                                </button>
+                              </div>
+                              <p className="settings-meta" style={{ marginTop: 6 }}>
+                                {override?.base_url
+                                  ? t("models.currentOverride", { url: override.base_url })
+                                  : t("models.currentPiDefault", {
+                                      suffix: item.default_base_url
+                                        ? t("models.parenUrl", { url: item.default_base_url })
+                                        : "",
+                                    })}
+                                {item.base_url_hint ? ` · ${item.base_url_hint}` : ""}
+                              </p>
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+                      {showOauth ? (
+                        <>
+                          {item.id === "openai" ? (
+                            <p className="settings-meta" style={{ marginTop: 8 }}>
+                              {t("models.chatgptOauthHelp")}
+                            </p>
+                          ) : null}
+                          <p className="settings-meta" style={{ marginTop: 8 }}>
+                            {t("models.oauthNoBaseUrl", {
+                              url: item.default_base_url || t("models.providerDefaultHost"),
+                            })}
+                          </p>
+                          <div className="row" style={{ marginTop: 8 }}>
+                            <button
+                              type="button"
+                              className="primary"
+                              disabled={busy || Boolean(loginId)}
+                              onClick={() => startOAuth(item.id)}
+                            >
+                              {storedMode === "oauth"
+                                ? t("models.reloginOauth")
+                                : item.oauth_label || t("models.authLogin")}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setAuthModeDraft((prev) => ({ ...prev, [item.id]: "api_key" }))
+                              }
+                            >
+                              {t("models.switchToApiKey")}
                             </button>
                           </div>
-                          <p className="settings-meta" style={{ marginTop: 6 }}>
-                            {override?.base_url
-                              ? t("models.currentOverride", { url: override.base_url })
-                              : t("models.currentPiDefault", { suffix: item.default_base_url ? t("models.parenUrl", { url: item.default_base_url }) : "" })}
-                            {item.base_url_hint ? ` · ${item.base_url_hint}` : ""}
-                          </p>
-                        </div>
-                      ) : null}
-                      {item.id === "openai" || item.id === "xai" ? (
-                        <p className="settings-meta" style={{ marginTop: 10 }}>
-                          {t("models.oauthKeyOverride")}
-                        </p>
+                          {storedMode === "api_key" ? (
+                            <p className="settings-help" style={{ marginTop: 8 }}>
+                              {t("models.switchToOauthHelp")}
+                            </p>
+                          ) : null}
+                        </>
                       ) : null}
                     </div>
                   ) : null}

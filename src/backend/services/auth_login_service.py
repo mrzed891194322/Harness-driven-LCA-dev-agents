@@ -102,6 +102,15 @@ def start_oauth_login(provider: str, *, auth_type: str = "oauth") -> dict[str, A
                 session.result = result if isinstance(result, dict) else {"ok": True}
                 session.done = True
         except WorkerTransportError as exc:
+            # Free ChatGPT's localhost:1455 callback if the RPC timed out while waiting.
+            try:
+                runtime.request(
+                    "auth.login_cancel",
+                    {"login_id": login_id},
+                    timeout=5.0,
+                )
+            except Exception:  # noqa: BLE001
+                pass
             with session.lock:
                 session.ok = False
                 session.error = str(exc)
