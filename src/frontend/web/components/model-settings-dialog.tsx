@@ -92,6 +92,12 @@ type LoginPrompt = {
   };
 };
 
+/** Pi AuthInteraction notify payload for RFC 8628 device-code login (xAI, etc.). */
+type DeviceCodeInfo = {
+  userCode: string;
+  verificationUri: string;
+};
+
 export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
   const { t } = useLocale();
   const [creds, setCreds] = useState<CredentialsPayload | null>(null);
@@ -105,6 +111,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
   const [loginId, setLoginId] = useState<string | null>(null);
   const [loginProvider, setLoginProvider] = useState<string | null>(null);
   const [authUrl, setAuthUrl] = useState<string | null>(null);
+  const [deviceCode, setDeviceCode] = useState<DeviceCodeInfo | null>(null);
   const [pendingPrompt, setPendingPrompt] = useState<LoginPrompt | null>(null);
   const [promptValue, setPromptValue] = useState("");
   const [customEndpoints, setCustomEndpoints] = useState<CustomEndpoint[]>([]);
@@ -150,8 +157,19 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
         const data = await r.json();
         if (!r.ok || cancelled) return;
         for (const ev of data.events ?? []) {
-          if (ev.kind === "notify" && ev.event?.type === "auth_url" && ev.event?.url) {
+          if (ev.kind !== "notify" || !ev.event) continue;
+          if (ev.event.type === "auth_url" && ev.event.url) {
             setAuthUrl(String(ev.event.url));
+          }
+          if (
+            ev.event.type === "device_code" &&
+            ev.event.userCode &&
+            ev.event.verificationUri
+          ) {
+            setDeviceCode({
+              userCode: String(ev.event.userCode),
+              verificationUri: String(ev.event.verificationUri),
+            });
           }
         }
         if (data.pending_prompt?.prompt_id) {
@@ -162,11 +180,12 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
         if (data.done) {
           setLoginId(null);
           setLoginProvider(null);
+          setAuthUrl(null);
+          setDeviceCode(null);
+          setPendingPrompt(null);
           if (data.ok) {
             setStatusError(false);
             setStatusMsg(t("models.oauthOk", { provider: data.provider }));
-            setAuthUrl(null);
-            setPendingPrompt(null);
             await refresh();
             onChanged?.();
           } else {
@@ -311,6 +330,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
     setStatusMsg("");
     setStatusError(false);
     setAuthUrl(null);
+    setDeviceCode(null);
     setPendingPrompt(null);
     setPromptValue("");
     try {
@@ -557,7 +577,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
 
         <section className="settings-card">
           <h3>Providers</h3>
-          {(loginId || authUrl || pendingPrompt) && (
+          {(loginId || authUrl || deviceCode || pendingPrompt) && (
             <div className="oauth-panel">
               <p className="settings-meta">
                 {t("models.oauthInProgress", { suffix: loginProvider ? t("models.colonProvider", { id: loginProvider }) : "" })}
@@ -569,6 +589,23 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
                     {authUrl}
                   </a>
                 </p>
+              ) : null}
+              {deviceCode ? (
+                <div style={{ marginTop: 8 }}>
+                  <p className="settings-help">
+                    {t("models.openDeviceAuth")}{" "}
+                    <a href={deviceCode.verificationUri} target="_blank" rel="noreferrer">
+                      {deviceCode.verificationUri}
+                    </a>
+                  </p>
+                  <p className="settings-meta" style={{ marginTop: 6 }}>
+                    {t("models.deviceUserCode")}{" "}
+                    <span className="mono">{deviceCode.userCode}</span>
+                  </p>
+                  <p className="settings-help" style={{ marginTop: 6 }}>
+                    {t("models.deviceCodeWaiting")}
+                  </p>
+                </div>
               ) : null}
               {pendingPrompt?.prompt ? (
                 <div style={{ marginTop: 8 }}>
