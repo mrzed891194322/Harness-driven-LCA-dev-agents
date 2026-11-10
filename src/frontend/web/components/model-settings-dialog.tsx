@@ -487,7 +487,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
             Provider id
             <input
               value={customForm.provider}
-              placeholder="ollama"
+              placeholder="my-provider"
               onChange={(e) => setCustomForm((p) => ({ ...p, provider: e.target.value }))}
             />
           </label>
@@ -495,7 +495,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
             Base URL
             <input
               value={customForm.base_url}
-              placeholder="http://localhost:11434/v1"
+              placeholder="https://api.example.com/v1"
               onChange={(e) => setCustomForm((p) => ({ ...p, base_url: e.target.value }))}
             />
           </label>
@@ -515,7 +515,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
             Model id
             <input
               value={customForm.model_id}
-              placeholder="qwen2.5-coder:7b"
+              placeholder="owner/model-name"
               onChange={(e) => setCustomForm((p) => ({ ...p, model_id: e.target.value }))}
             />
           </label>
@@ -523,7 +523,7 @@ export function ModelsSection({ onChanged }: { onChanged?: () => void }) {
             {t("models.displayName")}
             <input
               value={customForm.display_name}
-              placeholder={t("models.localOllama")}
+              placeholder={t("models.displayNameExample")}
               onChange={(e) => setCustomForm((p) => ({ ...p, display_name: e.target.value }))}
             />
           </label>
