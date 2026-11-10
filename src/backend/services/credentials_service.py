@@ -187,6 +187,20 @@ def save_pi_models(project_root: Path, models: dict[str, Any]) -> None:
     path.write_text(json.dumps(models, indent=2) + "\n", encoding="utf-8")
 
 
+def _oauth_masked_label(provider: str) -> str:
+    """Non-secret OAuth status text for the Settings UI (provider-specific)."""
+    labels = {
+        "openai": "OAuth · ChatGPT / subscription",
+        "openai-codex": "OAuth · Codex / ChatGPT",
+        "anthropic": "OAuth · Claude",
+        "xai": "OAuth · SuperGrok / X Premium",
+        "openrouter": "OAuth · OpenRouter",
+        "github-copilot": "OAuth · GitHub Copilot",
+    }
+    name = (provider or "").strip()
+    return labels.get(name, f"OAuth · {name or 'provider'}")
+
+
 def credentials_status(project_root: Path) -> dict[str, dict[str, Any]]:
     """Return provider → {set, type, masked} (never raw secrets)."""
     auth = load_pi_auth(project_root)
@@ -197,7 +211,7 @@ def credentials_status(project_root: Path) -> dict[str, dict[str, Any]]:
             out[provider] = {
                 "set": True,
                 "type": "oauth",
-                "masked": "OAuth · ChatGPT / subscription",
+                "masked": _oauth_masked_label(str(provider)),
             }
             continue
         key = str(entry.get("key") or "")

@@ -33,8 +33,15 @@ class _LoginSession:
             self.events.append({"kind": kind, **data})
             if kind == "prompt":
                 self.pending_prompt = data
-            if kind in {"finished", "failed"}:
+            # "finished" only means the Pi handler returned; the worker still
+            # records ok/result. Marking done here raced the UI into a false fail
+            # (done=True, ok=None) for device-code flows like xAI.
+            if kind == "failed":
                 self.done = True
+                if self.ok is None:
+                    self.ok = False
+                if not self.error:
+                    self.error = str(data.get("message") or "login failed")
 
 
 _SESSIONS: dict[str, _LoginSession] = {}
