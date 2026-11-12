@@ -370,6 +370,8 @@ def score_run(
             fab = scores["fabrication_rate"]
             row["candidate_hit_rate"] = fab.get("candidate_hit_rate")
             row["fabrication_rate"] = fab.get("fabrication_rate")
+            row["outside_full_library_rate"] = fab.get("outside_full_library_rate")
+            row["valid_library_not_in_gold_rate"] = fab.get("valid_library_not_in_gold_rate")
             # PCFBench Task3 primary: Top-1 exact match of process_name against options
             row["exact_match_rate"] = fab.get("exact_match_rate")
             row["top1"] = fab.get("top1", fab.get("exact_match_rate"))
@@ -529,6 +531,20 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
             entry["mean_top1"] = entry["mean_exact_match_rate"]  # PCFBench Task3 headline
         if accs:
             entry["mean_accuracy"] = _mean(accs)
+        confs = [
+            float(r["scores"]["triage"]["mean_confidence"])
+            for r in group
+            if r.get("scores", {}).get("triage", {}).get("mean_confidence") is not None
+        ]
+        briers = [
+            float(r["scores"]["triage"]["brier"])
+            for r in group
+            if r.get("scores", {}).get("triage", {}).get("brier") is not None
+        ]
+        if confs:
+            entry["mean_confidence"] = _mean(confs)
+        if briers:
+            entry["mean_brier"] = _mean(briers)
         models = sorted({str(r.get("model") or "") for r in group if r.get("model")})
         if models:
             entry["models"] = models
@@ -788,6 +804,10 @@ def main(argv: list[str] | None = None) -> int:
             bits.append(f"mean_fab={entry['mean_fabrication_rate']:.3f}")
         if "mean_accuracy" in entry:
             bits.append(f"mean_acc={entry['mean_accuracy']:.3f}")
+        if "mean_confidence" in entry:
+            bits.append(f"mean_conf={entry['mean_confidence']:.3f}")
+        if "mean_brier" in entry:
+            bits.append(f"mean_brier={entry['mean_brier']:.3f}")
         lines.append(f"- `{suite}`: " + ", ".join(bits))
     lines.extend(["", "## rows", "", "| case | sub | run | model | metric | skip |", "|---|---|---|---|---|---|"])
     for r in rows:

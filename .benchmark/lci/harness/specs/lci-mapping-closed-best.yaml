@@ -1,7 +1,7 @@
 description: |
   # 封闭候选集映射（最好条件）
 
-  只根据计划里的物料说明与**封闭候选名单**选一个背景过程名，写出可打分的 mapping JSON。
+  只根据计划里的物料说明与**全量 ecoinvent picklist**选一个背景过程名，写出可打分的 mapping JSON。
   **不**查询 openLCA、**不**建 LCI、**不**依赖 BOM 上游产物。
 
   ## 方法（短指针）

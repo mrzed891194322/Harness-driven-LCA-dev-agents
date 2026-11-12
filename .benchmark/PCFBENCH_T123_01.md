@@ -20,7 +20,11 @@ T1 decomposition **搁置**（官方要 LLM judge，确定性 F1 骨架可留着
 
 - **计划**：`run_batch` YAML `items` 一项；`title` = PCFBench 英文任务名；`content` = `query.md` **题面-only**（T2/T3 = 官方英文 user prompt，禁自拟中文壳）。
 - **extract**：挂 `input/reference.md` = `document_text` → `knowledge`；`source_url` 仅 meta；PDF cache 可选核对、非评测输入。
-- **T2/T3**：挂 `pcfbench_input.json`（及 mapping `options.json`）→ `bom`（官方原输入）。详见 [docs/PCFBENCH_EVAL_HOWTO.md](docs/PCFBENCH_EVAL_HOWTO.md)。
+- **T2/T3 · 01**：挂 `pcfbench_input.json` → `bom`，另挂 vendored `ecoinvent_picklist.jsonl` → `knowledge`（题面指向该文件，**不**内联 2574 行）；T3 金标在 `truth/mapping.json`（禁 `input/options.json`）。
+- **T2/T3 · 04**：与 01 **同一** `query.md`；挂 `pcfbench_input.json` + `ecoinvent_picklist.jsonl`（knowledge）；另给 MCP `search_ecoinvent` / `inspect_ecoinvent`（可不读列表）。向量检索需 Gemini key 文件 + 本地 embedding 缓存。
+- **T2/T3 · 02/03**：本轮 **未验**；importer 新给法面向 01/04。03 **不** stage picklist；勿用新 regenerate 案池跑 02/03。
+- 旧目录若仍内联 picklist 于 `query.md`，runtime **不拦**；建议日后重 import 缩短题面，非作废条件。
+- 详见 [docs/PCFBENCH_EVAL_HOWTO.md](docs/PCFBENCH_EVAL_HOWTO.md)。
 
 
 ## 1. Import（seed=20261028 抽 30，写 imported，不进 git）

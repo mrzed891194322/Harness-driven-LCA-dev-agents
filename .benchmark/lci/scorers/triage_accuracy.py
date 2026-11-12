@@ -97,6 +97,15 @@ def score_triage(gold: dict[str, Any], pred: dict[str, Any]) -> dict[str, Any]:
     recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
     f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) > 0 else 0.0
 
+    mean_confidence = None
+    brier = None
+    if conf_pairs:
+        mean_confidence = round(sum(c for c, _ in conf_pairs) / len(conf_pairs), 4)
+        brier = round(
+            sum((c - (1.0 if ok else 0.0)) ** 2 for c, ok in conf_pairs) / len(conf_pairs),
+            4,
+        )
+
     ece = None
     if conf_pairs:
         num_bins = 10
@@ -130,6 +139,8 @@ def score_triage(gold: dict[str, Any], pred: dict[str, Any]) -> dict[str, Any]:
         "tn": tn,
         "fn": fn,
         "ece": ece,
+        "mean_confidence": mean_confidence,
+        "brier": brier,
         "correct": bool(accuracy == 1.0 and total == 1),
     }
 

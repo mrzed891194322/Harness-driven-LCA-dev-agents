@@ -1,5 +1,5 @@
 description: |
-  写到 `workspace/artifacts/mapping/mapping.json`。每条 `items[]` 的 `process_name` 须为题面 ecoinvent 列表中的 exact string，完成后 submit。
+  写到 `workspace/artifacts/mapping/mapping.json`。每条 `items[]` 的 `process_name` 须为题面全量 ecoinvent reference products picklist 中的 exact string（非金标封闭集），完成后 submit。
 schema:
   $schema: https://json-schema.org/draft/2020-12/schema
   $id: urn:harness:spec:lci-mapping-01

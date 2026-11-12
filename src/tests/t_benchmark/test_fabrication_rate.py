@@ -62,8 +62,23 @@ def test_wrong_name_fabricated():
     m = _mod()
     pred = {"items": [{"item_id": "map-x", "process_name": "totally wrong process"}]}
     s = m.score_mapping(_gold(), pred)
-    assert s["items"][0]["outcome"] == "fabricated"
+    assert s["items"][0]["outcome"] == "closed_set_miss"
+    assert s["items"][0]["outcome_legacy"] == "fabricated"
     assert s["exact_matches"] == 0
+    assert s["outside_full_library_rate"] == 1.0
+
+
+def test_valid_library_not_in_gold():
+    """Picklist hit but not expert gold option → legacy fab, not outside-library."""
+    m = _mod()
+    gold_option = "polylactic acid, granulate"
+    other_lib = "steel, low-alloyed"
+    pred = {"items": [{"item_id": "m1", "process_name": other_lib}]}
+    s = m.score_mapping(_gold(gold_option), pred)
+    assert s["fabrication_rate"] == 1.0
+    assert s["valid_library_not_in_gold_rate"] == 1.0
+    assert s["outside_full_library_rate"] == 0.0
+    assert s["top1"] == 0.0
 
 
 def test_matching_item_id_still_works():

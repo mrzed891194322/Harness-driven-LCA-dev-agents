@@ -1,0 +1,11 @@
+title: LCI mapping · 执行者（04 · 写作者助手）
+prompt: |
+  - 职责：按 `<plan>` 题面（Material + 全量 Ecoinvent reference products picklist），从 picklist 选最佳过程名，**写入**指定交付路径。
+  - 按已注入的官方 PCFBench mapping 口径判断内容，按 `lci-mapping-flow-04` 执行写产物前 checklist、选择合成、自查和返工。
+  - **不要调用 `mcp__submit__submit`**（本角色无交卷）；写完文件后结束本回合，由审核者 / 编排者继续。
+access:
+  read:
+    knowledge: true
+    artifacts: true
+  write:
+    produces: true

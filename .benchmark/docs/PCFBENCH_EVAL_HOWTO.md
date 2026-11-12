@@ -24,8 +24,8 @@ items:
 | 任务 | `query.md` 内容 |
 |------|-----------------|
 | **T4/T5 extract** | `input.query` 英文题原文；`source_url` 只在 `meta.yaml`（非附件）；知识另挂 `document_text`→`reference.md` |
-| **T2 triage** | 官方 user prompt：`MARKET` + `ROOT MATERIAL CONTEXT` + 全量 `Ecoinvent activities` picklist（01 singleshot 对齐） |
-| **T3 mapping** | 官方 user prompt：`Material` / … + 全量 `Ecoinvent reference products` picklist（01 singleshot 对齐）；金标 `expected.options` 仍在 `options.json` 供 Exact-match top-1 |
+| **T2 triage** | 官方 user prompt：`MARKET` + `ROOT MATERIAL CONTEXT`；picklist 为 knowledge `ecoinvent_picklist.jsonl`（01 不内联列表） |
+| **T3 mapping** | 官方 Material/… 题面 + knowledge `ecoinvent_picklist.jsonl`；金标 `expected.options` 仅 `truth/mapping.json` |
 | **T1 decomposition** | 官方 user prompt：`Product` / `Description` / `Functional unit` + `List the BOM components.` |
 
 计划 `items[].content` = 该题面全文；`items[].title` 用上表英文任务名（见 `PLAN_ITEM_TITLE`）。
@@ -51,7 +51,7 @@ items:
 |----|-------------------|----------------------|--------------|
 | **extract** | `input.query` only | `document_text` → `reference.md`（knowledge） | `source_url` 元数据；PDF cache 可选核对 |
 | **T2 triage** | 官方 MARKET + ROOT CONTEXT | `pcfbench_input.json`（原 `input`） | — |
-| **T3 mapping** | 官方 Material/… + 全量 picklist 题面 | `pcfbench_input.json` + `options.json`（金标封闭集） | — |
+| **T3 mapping** | 官方 Material/… 题面（无内联 picklist） | `pcfbench_input.json` + knowledge picklist | 金标 `expected.options` → `truth/mapping.json`（禁 `input/options.json`） |
 
 上传走 `POST /api/references`，`types` 与文件一一对应。`run_batch.stage_case_references` 实现下列规则。
 
@@ -59,10 +59,15 @@ items:
 |------|------|
 | **T4/T5 extract** | **官方给法**：挂 `input/reference.md` = jsonl `document_text`（纯文本），`type=knowledge`。`source_url` 仅 meta，**不当附件**。PDF（`--source-pdfs`→`.cache/.../source_pdfs/`）可选人工核对，**非评测输入**。缺 `document_text`/`reference.md` → 失败清单。 |
 | **T2 triage** | **官方给法**：plan=官方 MARKET+CONTEXT 题面；挂原件 `pcfbench_input.json`（jsonl `input`），`type=bom`。勿 PDF 替代。 |
-| **T3 mapping** | **官方给法**：plan=官方 Material/… 题面；挂 `pcfbench_input.json` + `options.json`，`type=bom`。勿 PDF 替代。 |
+| **T3 mapping · 01** | plan=官方题面（指向 knowledge picklist）；挂 `pcfbench_input.json` `bom` + `ecoinvent_picklist.jsonl` `knowledge`。金标不进 agent 附件。 |
+| **T2/T3 · 04** | plan=与 01 相同官方题面；挂 `pcfbench_input.json` + knowledge `ecoinvent_picklist.jsonl`；另 MCP `search_ecoinvent` / `inspect_ecoinvent`（可不读列表）。 |
 | **T1 decomposition** | plan=官方 Product/… 题面；挂 `pcfbench_input.json`，`type=bom`。 |
 
-开跑前会清空已有 references，再按上表挂本案文件。
+开跑前会 `GET` → 逐条 `DELETE` → 再 `GET` 验空；**DELETE 或验空失败则不上传、不 `workflow/start`**（避免残留金标 `options.json` 等 knowledge）。
+
+**旧案 `query.md` 内联 picklist**：Harness **不**在 runtime 拦跑。01/04 仍挂同一套 `pcfbench_input__<case_id>.json` + vendored `ecoinvent_picklist.jsonl`；内联题面只是 plan 过长。一次性把持久 `query.md` 改成「指向 knowledge 文件」属 **重 import / 题面刷新**，与 per-case staging 清理无关；建议日后刷新，非强制作废门槛。
+
+**`lci-triage-02/03`、`lci-mapping-02/03`**：importer 新口径（knowledge picklist、禁 `input/options.json`）主要服务 **01/04**。02/03 节点 **本轮未验**、且 03 **不 stage picklist**；勿用新 regenerate 的案池混跑 02/03（会不一致）。
 
 ## 3. 01 / 02 / 03 extract 档怎么跑
 

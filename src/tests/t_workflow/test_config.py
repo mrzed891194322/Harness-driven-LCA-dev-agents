@@ -7,6 +7,19 @@ from tests.t_workflow.conftest import make_node, write_yaml, node_ref, spec_ref
 EXEC_REVIEW_FLOW = default_flow({"reviewer": 1})
 
 
+def test_flow_override_inherits_default_edges_when_edges_omitted():
+    """Node YAML may set only flow.same_tool_limit; edges come from default_flow(agents)."""
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[3]
+    node = load_node(repo, ".benchmark/lci/harness/workflows/nodes/lci-triage-04.yaml")
+    assert node.flow.same_tool_limit == 12
+    assert node.flow.start == "orchestrator"
+    assert [e.model_dump(exclude_none=True, by_alias=True) for e in node.flow.edges] == default_flow(
+        node.agents
+    )["edges"]
+
+
 def test_workflow_and_nodes_load(wf_root):
     make_node(wf_root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "text"}])
     make_node(wf_root, "b", requires=["text"], produces=[{"spec": spec_ref("summary"), "path": "summary"}])

@@ -1,17 +1,33 @@
 id: lci-mapping-04
-title: 封闭候选集映射（04 · 最好）
+title: 背景库映射（04 · 技能+三件套）
+flow:
+  same_tool_limit: 12
 produces:
-  - {spec: .benchmark/lci/harness/specs/lci-mapping-closed-best.yaml, path: mapping/mapping.json}
-inject:
-  - rules/delivery/status.yaml
-  - rules/delivery/provenance.yaml
-  - rules/lca/knowledge-files.yaml
+  - {spec: .benchmark/lci/harness/specs/lci-mapping-04.yaml, path: mapping/mapping.json}
+rules_skip:
+  - rules/global/10-language.yaml
+rules_trim:
+  rules/global/00-redlines.yaml: [plan_readonly, openlca_scope, network_sources]
+  rules/global/20-knowledge.yaml: [read_on_demand_cite, plan_overrides_conflict]
 agents:
+  orchestrator:
+    agent: .benchmark/lci/harness/workflows/agents/lci-mapping-orchestrator-04.yaml
   executor:
-    agent: executor
+    agent: .benchmark/lci/harness/workflows/agents/lci-mapping-executor-04.yaml
+    max_turns: 20
     tools:
-      skills: [lci-mapping-best]
+      skills: [lci-mapping-flow-04]
+      mcp: [pcfbench_ecoinvent]
+    rules:
+      - rules/delivery/read-skills-first.yaml
+      - rules/lca/pcfbench-mapping-agentic.yaml
   reviewer:
-    agent: reviewer
+    agent: .benchmark/lci/harness/workflows/agents/lci-mapping-reviewer-04.yaml
     tools:
-      skills: [lci-mapping-best]
+      skills: [lci-mapping-review]
+      mcp: [pcfbench_ecoinvent]
+      mcp_allow:
+        pcfbench_ecoinvent: [inspect_ecoinvent]
+    rules:
+      - rules/delivery/read-skills-first.yaml
+      - rules/lca/pcfbench-mapping-agentic.yaml

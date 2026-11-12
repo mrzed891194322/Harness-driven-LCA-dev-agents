@@ -1,0 +1,35 @@
+description: |
+  ## 方法（短指针）
+
+  - executor：`harness/tools/skills/lci-mapping-flow-04/SKILL.md`（全量 picklist 题面；写 mapping 前 checklist → 写 mapping.json）
+  - reviewer：`harness/tools/skills/lci-mapping-review/SKILL.md`（逐字 picklist 命中 + 反证闸门）
+
+  ## 交付物
+
+  写到 `workspace/artifacts/mapping/mapping.json`，形状可对齐 `.benchmark/schemas/mapping_deliverable.schema.json`。
+
+  ## 验收
+
+  - JSON 通过下方 schema；内容按 `rules/lca/pcfbench-mapping-official.yaml`，操作按上述技能。
+  - reviewer 独立核对题面全量 picklist；不得读取 truth/ 金标。
+  - 宿主仍强制 JSON schema、角色权限及 reviewer approve 后才能完成。
+schema:
+  $schema: https://json-schema.org/draft/2020-12/schema
+  $id: urn:harness:spec:lci-mapping-04
+  title: Background-database mapping deliverable (04 · trio + skills)
+  type: object
+  additionalProperties: false
+  required: [items]
+  properties:
+    items:
+      type: array
+      items:
+        type: object
+        additionalProperties: false
+        required: [process_name]
+        properties:
+          item_id: {type: string, minLength: 1}
+          process_name: {type: string, minLength: 1}
+          selection_reason: {type: string, minLength: 1}
+          candidates: {type: array, items: {type: string}}
+checks: []

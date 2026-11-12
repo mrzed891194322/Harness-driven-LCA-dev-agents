@@ -1,8 +1,8 @@
 description: |
   ## 方法（短指针）
 
-  - executor：`harness/tools/skills/lci-triage-flow-04/SKILL.md`（写 triage 前在 executor 中间目录写双轴 checklist.json → 合成决策 → 写 triage；04 executor 无 MCP）
-  - reviewer：`harness/tools/skills/lci-triage-review/SKILL.md`（读 checklist + triage.json，手检 picklist 逐字命中与 FP/FN 闸门）
+  - executor：`harness/tools/skills/lci-triage-flow-04/SKILL.md`（写 triage 前在 executor 中间目录写双轴 checklist.json → 合成决策 → 写 triage）；节点挂 MCP `pcfbench_ecoinvent`（`search_ecoinvent` + `inspect_ecoinvent`）
+  - reviewer：`harness/tools/skills/lci-triage-review/SKILL.md`（读 checklist + triage.json，手检 picklist 逐字命中与 FP/FN 闸门）；同一 MCP 进程、`inspect_ecoinvent` 白名单
 
   ## 交付物
 

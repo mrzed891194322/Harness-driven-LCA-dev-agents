@@ -31,6 +31,9 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / ".benchmark" / "scripts"))
+import pcfbench_case_inputs as pci  # noqa: E402
+
 DEFAULT_API = "http://127.0.0.1:8800"
 DEFAULT_WORKFLOW = "bom-extract-03"
 # workflow stem → (大类, 子类, 默认案例根相对仓根)
@@ -756,6 +759,7 @@ def api_multipart(
 
 
 def clear_references(api: str, tee: Tee) -> None:
+    """Remove all staged references; raise if DELETE or post-clear listing fails."""
     listing = api_json(api, "GET", "/api/references", timeout=30)
     for f in listing.get("files") or []:
         if not isinstance(f, dict):
@@ -766,11 +770,20 @@ def clear_references(api: str, tee: Tee) -> None:
         enc = urllib.parse.quote(name, safe="/")
         ref_type = str(f.get("type") or "").strip()
         q = f"?ref_type={urllib.parse.quote(ref_type)}" if ref_type else ""
-        try:
-            api_json(api, "DELETE", f"/api/references/{enc}{q}", timeout=30)
-            tee.log(f"  refs_delete name={name} type={ref_type or '-'}")
-        except Exception as e:
-            tee.log(f"  refs_delete_fail name={name} err={e}")
+        api_json(api, "DELETE", f"/api/references/{enc}{q}", timeout=30)
+        tee.log(f"  refs_delete name={name} type={ref_type or '-'}")
+    final = api_json(api, "GET", "/api/references", timeout=30)
+    left = [
+        f
+        for f in (final.get("files") or [])
+        if isinstance(f, dict) and str(f.get("name") or "").strip()
+    ]
+    if left:
+        names = ", ".join(str(x.get("name") or "?") for x in left[:12])
+        extra = f" (+{len(left) - 12} more)" if len(left) > 12 else ""
+        raise RuntimeError(
+            f"references not empty after clear ({len(left)}): {names}{extra}"
+        )
 
 
 PLAN_ITEM_TITLE: dict[str, str] = {
@@ -845,7 +858,7 @@ def stage_case_references(
     api: str, case: dict[str, Any], tee: Tee, *, workflow: str
 ) -> list[str]:
     """官方给法：extract 挂 document_text→input/reference.md（knowledge）；
-    T1/T2/T3 挂 pcfbench_input.json（及 mapping options.json）原件 type=bom。
+    T1/T2/T3 只挂 pcfbench_input.json（type=bom）。mapping 金标仅在 truth/，禁 options.json。
     PDF 不当 agent 附件。
     """
     case_dir: Path = case["dir"]
@@ -857,6 +870,13 @@ def stage_case_references(
     ref_md = input_dir / "reference.md"
     bom_files = _bom_input_files(input_dir)
 
+    leaks = pci.legacy_gold_leak_paths(input_dir)
+    if leaks and pci.is_lci_pcfbench_workflow(workflow):
+        tee.log(
+            "  refs_stage WARN legacy gold under input/ (not staged): "
+            + ", ".join(p.name for p in leaks)
+        )
+
     if is_extract:
         # T4/T5：官方知识 = document_text 纯文本；勿挂 PDF
         if not (ref_md.is_file() and ref_md.stat().st_size > 0):
@@ -867,17 +887,13 @@ def stage_case_references(
         uploads.append(("reference.md", ref_md.read_bytes()))
         types.append("knowledge")
     else:
-        # T1/T2/T3：只挂原件（pcfbench_input.json / options.json / 显式 BOM），
-        # 禁止 document_text→md / reference.md 回退。
-        raw_names = ("pcfbench_input.json", "options.json")
-        raw_files = [
-            input_dir / n
-            for n in raw_names
-            if (input_dir / n).is_file() and (input_dir / n).stat().st_size > 0
-        ]
-        if raw_files:
-            for p in raw_files:
-                uploads.append((p.name, p.read_bytes()))
+        visible = pci.agent_visible_input_files(workflow=workflow, input_dir=input_dir)
+        if visible:
+            # Case-scoped basename avoids stale knowledge uploads across sequential cases.
+            case_id = str(case.get("case_id") or case_dir.name)
+            for p in visible:
+                staged_name = p.name if p.name != "pcfbench_input.json" else f"pcfbench_input__{case_id}.json"
+                uploads.append((staged_name, p.read_bytes()))
                 types.append("bom")
         elif bom_files:
             for p in bom_files:
@@ -895,6 +911,14 @@ def stage_case_references(
             uploads.append(("reference.md", ref_md.read_bytes()))
             types.append("knowledge")
         # else: 合成案可能把题面写进计划；imported T2/T3 应已有 raw json
+
+        # 01 / 04 only: same query.md + knowledge picklist (03 unchanged; tools only on 04).
+        if pci.stages_picklist_knowledge(workflow):
+            picklist = REPO / ".benchmark" / "lci" / "pcfbench_official" / "ecoinvent_picklist.jsonl"
+            if not picklist.is_file():
+                raise RuntimeError(f"Missing vendored picklist for T2/T3 staging: {picklist}")
+            uploads.append((pci.PICKLIST_KNOWLEDGE_NAME, picklist.read_bytes()))
+            types.append("knowledge")
 
     clear_references(api, tee)
     if not uploads:

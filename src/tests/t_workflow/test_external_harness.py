@@ -280,7 +280,7 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].inject == []
     skip_lang = "rules/global/10-language.yaml"
     trim_red = "rules/global/00-redlines.yaml"
-    official_rule = "rules/lca/pcfbench-triage-official.yaml"
+    official_rule = "rules/lca/pcfbench-triage-agentic.yaml"
     assert skip_lang in n04[0].rules_skip
     assert trim_red in n04[0].rules_trim
     assert n04[0].produces[0].spec == ".benchmark/lci/harness/specs/lci-triage-04.yaml"
@@ -295,8 +295,13 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].kind("executor") is None
     assert n04[0].kind("reviewer") == "verdict"
     assert n04[0].agents["orchestrator"].tools.mcp == []
-    assert n04[0].agents["executor"].tools.mcp == []
-    assert n04[0].agents["reviewer"].tools.mcp == []
+    assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
+    assert n04[0].agents["reviewer"].tools.mcp == ["pcfbench_ecoinvent"]
+    assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
+        "inspect_ecoinvent"
+    ]
+    assert n04[0].agents["executor"].max_turns == 20
+    assert n04[0].flow.same_tool_limit == 12
     assert n04[0].agents["executor"].tools.skills == ["lci-triage-flow-04"]
     assert n04[0].agents["reviewer"].tools.skills == ["lci-triage-review"]
     rsf = "rules/delivery/read-skills-first.yaml"
@@ -318,4 +323,47 @@ def test_lci_triage_04_mirror_bom_extract_04():
     for role in ("executor", "reviewer"):
         system = Injector(REPO).system(n04[0], role)
         assert system.count(policy) == 1
+
+
+def test_lci_mapping_04_mirror_bom_extract_04():
+    """04: LangGraph trio + split skills + official mapping rule (parallel to bom-extract-04)."""
+    _, n03 = load_workflow(REPO, "lci-mapping-03")
+    _, n04 = load_workflow(REPO, "lci-mapping-04")
+    assert set(n03[0].agents) == {"executor", "reviewer"}
+    assert n03[0].inject
+    assert set(n04[0].agents) == {"orchestrator", "executor", "reviewer"}
+    assert n04[0].inject == []
+    skip_lang = "rules/global/10-language.yaml"
+    trim_red = "rules/global/00-redlines.yaml"
+    official_rule = "rules/lca/pcfbench-mapping-agentic.yaml"
+    assert skip_lang in n04[0].rules_skip
+    assert trim_red in n04[0].rules_trim
+    assert n04[0].produces[0].spec == ".benchmark/lci/harness/specs/lci-mapping-04.yaml"
+    assert n04[0].produces[0].path == "mapping/mapping.json"
+    assert n04[0].flow.start == "orchestrator"
+    assert [e.model_dump(exclude_none=True, by_alias=True) for e in n04[0].flow.edges] == default_flow(
+        n04[0].agents
+    )["edges"]
+    for role in ("orchestrator", "executor", "reviewer"):
+        assert n04[0].agents[role].agent.endswith(f"lci-mapping-{role}-04.yaml")
+    assert n04[0].kind("orchestrator") == "artifact"
+    assert n04[0].kind("executor") is None
+    assert n04[0].kind("reviewer") == "verdict"
+    assert n04[0].agents["executor"].tools.skills == ["lci-mapping-flow-04"]
+    assert n04[0].agents["reviewer"].tools.skills == ["lci-mapping-review"]
+    assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
+    assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
+        "inspect_ecoinvent"
+    ]
+    rsf = "rules/delivery/read-skills-first.yaml"
+    for role in ("executor", "reviewer"):
+        assert n04[0].agents[role].rules == [rsf, official_rule]
+    assert (
+        "runs/lci-mapping-04/reviewer/attempt_<N>/submit.json"
+        in n04[0].agents["orchestrator"].definition.prompt
+    )
+    assert "workspace/artifacts/mapping/mapping.json" in n04[0].agents["orchestrator"].definition.prompt
+    s04 = load_spec(REPO, n04[0].produces[0].spec)
+    s01 = load_spec(REPO, ".benchmark/lci/harness/specs/lci-mapping-01.yaml")
+    assert s04.schema_["required"] == s01.schema_["required"]
 

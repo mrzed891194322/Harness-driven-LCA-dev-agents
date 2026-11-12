@@ -1,4 +1,4 @@
-# LCI 封闭映射 · 最好条件护栏
+# LCI 背景库映射 · 最好条件护栏（全量 picklist）
 
 需要时阅读本文件；按条执行，不要发挥成长散文。
 
@@ -15,8 +15,8 @@
 
 ## 弃权 / 选定口径
 
-- 候选只认题面列出的名字（及真值侧封闭集）；**禁止**发明集合外过程名。
-- 封闭集中有明显唯一更贴近题面描述的候选：**必须选它**。
+- 候选只认题面全量 picklist 逐字名；**禁止**发明 picklist 外过程名（勿读 truth/ 金标）。
+- picklist 中有明显唯一更贴近题面描述的候选：**必须选它**。
 - 多个候选同等合理、无法区分时：相关 `process_name` / `provider_name` / id 等置 `null`，在 `selection_reason` 用中文说明无法选定的原因（弃权）。不要瞎猜。
 - `process_name` / `provider_name` 填所选候选全名；无 UUID 时 `process_id` / `provider_id` / `flow_*` 可写 `null`。
 - `candidates` 数组回填题面可见候选名（展示用）。

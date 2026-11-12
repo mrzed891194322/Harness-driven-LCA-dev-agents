@@ -1,5 +1,7 @@
 id: lci-triage-04
 title: 映射分流判定（04 · 技能+三件套）
+flow:
+  same_tool_limit: 12
 produces:
   - {spec: .benchmark/lci/harness/specs/lci-triage-04.yaml, path: triage/triage.json}
 rules_skip:
@@ -12,15 +14,20 @@ agents:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-orchestrator-04.yaml
   executor:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-executor-04.yaml
+    max_turns: 20
     tools:
       skills: [lci-triage-flow-04]
+      mcp: [pcfbench_ecoinvent]
     rules:
       - rules/delivery/read-skills-first.yaml
-      - rules/lca/pcfbench-triage-official.yaml
+      - rules/lca/pcfbench-triage-agentic.yaml
   reviewer:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-reviewer-04.yaml
     tools:
       skills: [lci-triage-review]
+      mcp: [pcfbench_ecoinvent]
+      mcp_allow:
+        pcfbench_ecoinvent: [inspect_ecoinvent]
     rules:
       - rules/delivery/read-skills-first.yaml
-      - rules/lca/pcfbench-triage-official.yaml
+      - rules/lca/pcfbench-triage-agentic.yaml

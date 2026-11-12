@@ -9,8 +9,10 @@ singleton (or sole selectable) prediction by position / process_name even when
 The closed candidate set comes from the expected file. A selection hits when
 ``process_id`` / ``provider_id`` is in that set, or when ``process_name`` /
 ``provider_name`` equals a candidate name (case-folded, whitespace collapsed).
-Anything else that names a process is a fabrication. Exact match against
-``options`` and ``banned_substring`` hits are reported beside the hit rate.
+Anything else that names a process is a **closed-set miss** (legacy field name
+``fabrication_rate``). When the full ecoinvent picklist is available, also report
+``outside_full_library_rate`` (invented / not-in-library names) separately from
+``valid_library_not_in_gold_rate`` (picklist hit but not in expert gold options).
 """
 
 from __future__ import annotations
@@ -20,6 +22,18 @@ import json
 import sys
 from pathlib import Path
 from typing import Any
+
+def _load_reference_product_names() -> frozenset[str]:
+    import importlib.util
+
+    sibling = Path(__file__).resolve().parent / "pcfbench_picklist.py"
+    spec = importlib.util.spec_from_file_location("pcfbench_picklist", sibling)
+    if spec is None or spec.loader is None:
+        raise ImportError("pcfbench_picklist")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    fn = getattr(mod, "load_reference_product_names")
+    return fn()
 
 
 def norm_name(value: str) -> str:
@@ -144,7 +158,26 @@ def _align_pairs(
     return pairs
 
 
-def score_mapping(expected: dict[str, Any], pred: dict[str, Any]) -> dict[str, Any]:
+def _in_full_library(item: dict[str, Any], library: frozenset[str] | None) -> bool | None:
+    if library is None:
+        return None
+    names = _selected_names(item)
+    if not names:
+        return None
+    return all(name in library for name in names)
+
+
+def score_mapping(
+    expected: dict[str, Any],
+    pred: dict[str, Any],
+    *,
+    library_names: frozenset[str] | None = None,
+) -> dict[str, Any]:
+    if library_names is None:
+        try:
+            library_names = _load_reference_product_names()
+        except (OSError, ValueError, json.JSONDecodeError, ImportError):
+            library_names = None
     # candidates may be absent: fall back to union of item.options (PCFBench shape).
     raw_candidates = list(expected.get("candidates") or [])
     if not raw_candidates:
@@ -190,36 +223,56 @@ def score_mapping(expected: dict[str, Any], pred: dict[str, Any]) -> dict[str, A
         elif _in_set(chosen, names, ids):
             outcome = "candidate_hit"
         else:
-            outcome = "fabricated"
+            outcome = "closed_set_miss"
         exact = _exact_match(chosen, options) if options else outcome == "candidate_hit"
+        in_lib = _in_full_library(chosen, library_names)
         rows.append(
             {
                 "item_id": item_id,
                 "outcome": outcome,
+                "outcome_legacy": "fabricated" if outcome == "closed_set_miss" else outcome,
                 "exact_match": exact,
                 "banned_violation": _banned(chosen, banned),
+                "in_full_library": in_lib,
                 "pred_item_id": chosen.get("item_id"),
                 "process_name": next(iter(_selected_names(chosen)), None),
             }
         )
     n_items = len(rows)
     hits = sum(1 for row in rows if row["outcome"] == "candidate_hit")
-    fabricated = sum(1 for row in rows if row["outcome"] == "fabricated")
+    closed_miss = sum(1 for row in rows if row["outcome"] == "closed_set_miss")
     abstained = sum(1 for row in rows if row["outcome"] == "abstained")
     exact = sum(1 for row in rows if row["exact_match"])
     banned_n = sum(1 for row in rows if row["banned_violation"])
+    outside_lib = sum(
+        1
+        for row in rows
+        if row["outcome"] == "closed_set_miss" and row.get("in_full_library") is False
+    )
+    valid_lib_not_gold = sum(
+        1
+        for row in rows
+        if row["outcome"] == "closed_set_miss" and row.get("in_full_library") is True
+    )
     return {
         "n_items": n_items,
         "candidate_hits": hits,
         "candidate_hit_rate": _rate(hits, n_items),
-        "fabricated": fabricated,
-        "fabrication_rate": _rate(fabricated, n_items),
+        "closed_set_misses": closed_miss,
+        "fabricated": closed_miss,
+        "fabrication_rate": _rate(closed_miss, n_items),
+        "fabrication_rate_label": "legacy_closed_set_miss",
+        "outside_full_library": outside_lib,
+        "outside_full_library_rate": _rate(outside_lib, n_items),
+        "valid_library_not_in_gold": valid_lib_not_gold,
+        "valid_library_not_in_gold_rate": _rate(valid_lib_not_gold, n_items),
         "exact_matches": exact,
         "exact_match_rate": _rate(exact, n_items),
         "top1": _rate(exact, n_items),  # PCFBench Task3 headline alias
         "banned_violations": banned_n,
         "banned_violation_rate": _rate(banned_n, n_items),
         "abstained": abstained,
+        "picklist_loaded": library_names is not None,
         "align": "singleton_process_name"
         if len(gold_list) == 1
         else "item_id",

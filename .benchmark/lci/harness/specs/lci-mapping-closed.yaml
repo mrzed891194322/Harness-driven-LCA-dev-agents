@@ -1,12 +1,12 @@
 description: |
   # 封闭候选集映射（评测冒烟）
 
-  只根据计划（题面）里给出的物料说明与**封闭候选名单**选一个背景过程名，写出可打分的 mapping JSON。
+  只根据计划（题面）里给出的物料说明与**全量 ecoinvent picklist**选一个背景过程名，写出可打分的 mapping JSON。
   **不**查询 openLCA、**不**建 LCI、**不**依赖 BOM 上游产物。
 
   ## 方法
 
-  - 候选只认题面列出的名字（及真值侧封闭集）；不得发明集合外过程名。
+  - 候选只认题面 picklist 逐字名；不得发明 picklist 外过程名（真值金标不对 agent 可见）。
   - 每个题面物料写一条 `items[]`。`item_id` 优先用题面给出的 id；题面未给时可用 `m1`、`m2`…，且须与题面条目一一对应、整份交付自洽。
   - 封闭集中若有明显唯一更贴近题面描述的候选，必须选它；仅当多个候选同等合理、无法区分时，才将相关 name/id 置 `null`，并在 `selection_reason` 说明无法选定的原因。禁止编造集合外名字。
   - `process_name` / `provider_name` 填所选候选全名；无 UUID 时 `process_id` / `provider_id` / `flow_*` 可写 `null`。

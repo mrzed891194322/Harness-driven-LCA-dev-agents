@@ -1,8 +1,8 @@
 title: PCFBench mapping (official)
-description: Verbatim MAPPING_SYSTEM_PROMPT from pcfbench/agents/mapping.py @ watershed-climate/pcfbench
+description: PCFBench mapping prompt aligned with mapping.py @ watershed-climate/pcfbench (picklist via knowledge file, not inlined)
 enabled: true
 order: 5
 prompt: |
-  You are an LCA expert performing material-to-ecoinvent mapping. Given a material name (and optionally additional context), select the best matching ecoinvent reference product from the provided list.
+  You are an LCA expert performing material-to-ecoinvent mapping. Given a material name (and optionally additional context), select the best matching ecoinvent reference product from the PCFBench picklist provided as knowledge (`ecoinvent_picklist.jsonl`).
 
-  Your output must be an exact string from the ecoinvent_products list. Select the product that an LCA practitioner would choose for this material.
+  Your output must be an exact `reference_product_name` from that picklist. Select the product that an LCA practitioner would choose for this material.

@@ -6,10 +6,11 @@
 官方给法（与 PCFBench 一致）：
 - **extract**：plan/``query.md`` = ``input.query`` 题面-only；知识 = ``document_text`` → ``input/reference.md``；
   ``source_url`` 只写 ``meta.yaml``（非 agent 附件）。``--source-pdfs`` 可选落 ``.cache`` 供核对，非评测输入。
-- **T1/T2/T3**：plan = 官方英文 user prompt 题面-only；附件 = ``pcfbench_input.json``（mapping 另 ``options.json`` 金标封闭集，非题面列表）。
-- **T2/T3（01 singleshot 对齐）**：题面末尾追加全量 ecoinvent picklist（``pcfbench_official/ecoinvent_picklist.jsonl``）；mapping 打分仍用 ``expected.options``。
+- **T1/T2/T3**：plan = 官方英文 user prompt 题面-only；附件仅 ``pcfbench_input.json``（官方 ``input``）。
+- **T2/T3（01 singleshot）**：题面不含内联 picklist；全量 ``ecoinvent_picklist.jsonl`` 由 run_batch 以 knowledge 挂载。
+- **T3 金标**：``expected.options`` → ``truth/mapping.json``（+ 可选 ``truth/pcfbench_expected.json`` 审计）；**禁止** ``input/options.json``（防 agent 泄漏）。
 
-跑批：extract 挂 ``reference.md`` ``type=knowledge``；T1/T2/T3 挂原件 ``type=bom``。
+跑批：extract 挂 ``reference.md`` ``type=knowledge``；T1/T2/T3 挂 ``pcfbench_input.json`` ``type=bom``（mapping 不挂金标）。
 
 也可 ``--out-root .cache/benchmark/cases``。最小可用：task4/5→extract；task1→decomposition；task3→mapping；task2→triage。
 """
@@ -36,6 +37,20 @@ DEFAULT_OUT = REPO / ".benchmark" / "imported"
 FALLBACK_DATA = REPO / ".eval" / "data" / "pcfbench"
 
 ECOINVENT_PICKLIST_REL = Path(".benchmark/lci/pcfbench_official/ecoinvent_picklist.jsonl")
+PICKLIST_KNOWLEDGE_FILENAME = "ecoinvent_picklist.jsonl"
+
+_KNOWLEDGE_PICKLIST_TRIAGE = (
+    f"\n\nThe full ecoinvent activity picklist is attached as knowledge file "
+    f"`{PICKLIST_KNOWLEDGE_FILENAME}` (JSONL; fields include reference_product_name). "
+    "Read or search that file as needed. Any ecoinvent activity you cite must be an "
+    "exact reference_product_name from that picklist."
+)
+_KNOWLEDGE_PICKLIST_MAPPING = (
+    f"\n\nThe full ecoinvent reference product picklist is attached as knowledge file "
+    f"`{PICKLIST_KNOWLEDGE_FILENAME}` (JSONL). "
+    "Select the best matching product; your answer must use an exact "
+    "reference_product_name from that file."
+)
 
 
 def load_ecoinvent_picklist_names(repo: Path | None = None) -> list[str]:
@@ -184,6 +199,8 @@ def pcfbench_triage_user_prompt(
     )
     if picklist_names is not None:
         body += "\n\nEcoinvent activities:\n" + "\n".join(picklist_names)
+    else:
+        body += _KNOWLEDGE_PICKLIST_TRIAGE
     return body
 
 
@@ -208,6 +225,8 @@ def pcfbench_mapping_user_prompt(
             f"\n\nEcoinvent reference products:\n{products_str}"
             f"\n\nSelect the best matching product."
         )
+    else:
+        prompt += _KNOWLEDGE_PICKLIST_MAPPING
     return prompt + "\n"
 
 
@@ -481,9 +500,8 @@ def write_mapping_case(
     expected = row.get("expected_output") or {}
     material = str(inp.get("material_name") or "").strip()
     options = list((expected or {}).get("options") or [])
-    picklist_names = load_ecoinvent_picklist_names()
-    # 题面-only：官方 mapping user prompt；列表 = 全量 picklist（金标 options 仍写 options.json）
-    query_md = pcfbench_mapping_user_prompt(inp, options=picklist_names)
+    # 题面-only：官方 mapping user prompt；picklist 由 knowledge 挂载（金标只写 truth/）
+    query_md = pcfbench_mapping_user_prompt(inp, options=None)
     meta = {
         "case_id": case_id,
         "pcfbench_task": task_meta["pcfbench_task"],
@@ -494,6 +512,7 @@ def write_mapping_case(
         "product_category": (row.get("metadata") or {}).get("product_category"),
         "vagueness_severity": (row.get("metadata") or {}).get("vagueness_severity"),
         "raw_input": "input/pcfbench_input.json",
+        "gold_truth": "truth/mapping.json",
     }
     meta = {k: v for k, v in meta.items() if v is not None}
     truth = mapping_truth(expected if isinstance(expected, dict) else {}, material)
@@ -516,9 +535,15 @@ def write_mapping_case(
     )
     (case_dir / "input" / "query.md").write_text(query_md, encoding="utf-8")
     write_raw_input_json(case_dir, inp)
-    # 原版封闭候选（expected.options）作原始输入附件，禁 md 转写
-    (case_dir / "input" / "options.json").write_text(
-        json.dumps({"options": options}, ensure_ascii=False, indent=2) + "\n",
+    legacy_opts = case_dir / "input" / "options.json"
+    if legacy_opts.exists() or legacy_opts.is_symlink():
+        legacy_opts.unlink()
+    exp_raw = {"options": options}
+    banned = expected.get("banned_substring") if isinstance(expected, dict) else None
+    if banned is not None:
+        exp_raw["banned_substring"] = banned
+    (case_dir / "truth" / "pcfbench_expected.json").write_text(
+        json.dumps(exp_raw, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     legacy_md = case_dir / "input" / "reference.md"
@@ -551,9 +576,8 @@ def write_triage_case(
     market = inp.get("market") or {}
     market_name = str((market or {}).get("name") or "").strip()
     should_map = bool(expected.get("should_map"))
-    picklist_names = load_ecoinvent_picklist_names()
-    # 题面-only：官方 triage user prompt + 全量 picklist；禁止自拟中文壳 / 交卷路径说明
-    query_md = pcfbench_triage_user_prompt(inp, picklist_names=picklist_names)
+    # 题面-only：官方 triage user prompt；picklist 由 knowledge 挂载
+    query_md = pcfbench_triage_user_prompt(inp, picklist_names=None)
     meta = {
         "case_id": case_id,
         "pcfbench_task": task_meta["pcfbench_task"],
