@@ -42,7 +42,18 @@ def test_mapping_prompt_full_picklist_vs_small_options() -> None:
     assert "option-a" not in prompt_full or full[0] == "option-a"
 
 
-def test_mapping_prompt_without_options_omits_block() -> None:
+def test_mapping_prompt_without_options_points_to_knowledge() -> None:
     inp = {"material_name": "x"}
     prompt = ipc.pcfbench_mapping_user_prompt(inp, options=None)
     assert "Ecoinvent reference products:" not in prompt
+    assert ipc.PICKLIST_KNOWLEDGE_FILENAME in prompt
+
+
+def test_triage_prompt_knowledge_mode_no_inline_list() -> None:
+    inp = {
+        "market": {"name": "m", "description": "d"},
+        "material_context_data": {"material_name": "root"},
+    }
+    prompt = ipc.pcfbench_triage_user_prompt(inp, picklist_names=None)
+    assert "Ecoinvent activities:" not in prompt
+    assert ipc.PICKLIST_KNOWLEDGE_FILENAME in prompt

@@ -504,8 +504,13 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
     if "rev" in data:
         raise ConfigError(f"{_line_of(path, r'^\s*rev:')}: rev is host-set (queue), not a YAML key")
     inline_defs = _normalize_agents(data, path)
-    if isinstance(data.get("agents"), dict) and "flow" not in data:
-        data = {**data, "flow": default_flow(data["agents"])}
+    if isinstance(data.get("agents"), dict):
+        agents = data["agents"]
+        flow_in = data.get("flow")
+        if flow_in is None:
+            data = {**data, "flow": default_flow(agents)}
+        elif isinstance(flow_in, dict) and not flow_in.get("edges"):
+            data = {**data, "flow": {**default_flow(agents), **flow_in}}
     try:
         node = Node.model_validate(data)
     except ValueError as exc:

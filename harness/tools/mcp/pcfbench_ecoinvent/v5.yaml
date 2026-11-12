@@ -1,0 +1,8 @@
+# PCFBench ecoinvent picklist search/inspect (agentic T2/T3 · profile 04).
+id: pcfbench_ecoinvent
+command: uv
+args: [run, python, harness/tools/mcp/pcfbench_ecoinvent/main.py]
+tool_timeout_sec: 120
+readonly_tools: [search_ecoinvent, inspect_ecoinvent]
+write_tools: []
+deny_tools: []

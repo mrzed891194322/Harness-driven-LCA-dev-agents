@@ -158,6 +158,15 @@ class PiDriver:
         for name, binding in bindings.items():
             if name != "submit":
                 binding["env"] = {**binding["env"], **scope_env}
+        if "pcfbench_ecoinvent" in bindings:
+            from backend.workflow.pcfbench_ecoinvent_env import enrich_pcfbench_ecoinvent_binding
+
+            state_file = agent_dir / "pcfbench_ecoinvent_tracker.json"
+            enrich_pcfbench_ecoinvent_binding(
+                bindings["pcfbench_ecoinvent"],
+                project_root=self.root,
+                state_file=state_file,
+            )
         check_mcp_env(bindings)
         # Writers get exec tools; verdict gets notes write; primary non-writer (orch) read-only.
         file_tools = effective_file_tools(req.node, req.agent)
