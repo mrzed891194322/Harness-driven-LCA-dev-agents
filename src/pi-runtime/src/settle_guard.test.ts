@@ -171,6 +171,54 @@ test("same_tool_limit blocks consecutive identical tool calls", () => {
   assert.equal(g.summary().abort_reason, "same_tool_limit");
 });
 
+test("assistant: turn max_turns may complete when deliverables exist", () => {
+  const paths = new Set(["/ws/artifacts/triage/triage.json", "/ws/runs/n/executor/checklist.json"]);
+  let aborted = 0;
+  const g = new SettleGuard(
+    {
+      submit_file: "/nope",
+      max_nudges: 0,
+      max_turns: 20,
+      timeout_min: 1,
+      max_rejections: 5,
+      model_retry_delays_s: [],
+      require_submit: false,
+      deliverable_files: [...paths],
+    },
+    (f) => paths.has(f),
+  );
+  g.begin(() => {});
+  for (let i = 0; i < 20; i++) g.onTurnEnd(() => (aborted += 1));
+  assert.equal(aborted, 0);
+  assert.equal(g.summary().abort_reason, "");
+  g.onTurnEnd(() => (aborted += 1));
+  assert.equal(aborted, 0);
+  assert.equal(g.summary().abort_reason, "");
+  g.clear();
+});
+
+test("assistant: beyond max_turns without deliverables aborts", () => {
+  let aborted = 0;
+  const g = new SettleGuard(
+    {
+      submit_file: "/nope",
+      max_nudges: 0,
+      max_turns: 20,
+      timeout_min: 1,
+      max_rejections: 5,
+      model_retry_delays_s: [],
+      require_submit: false,
+      deliverable_files: ["/ws/artifacts/triage/triage.json"],
+    },
+    () => false,
+  );
+  g.begin(() => {});
+  for (let i = 0; i < 21; i++) g.onTurnEnd(() => (aborted += 1));
+  assert.equal(aborted, 1);
+  assert.equal(g.summary().abort_reason, "max_turns");
+  g.clear();
+});
+
 test("require_submit false settles without submit file", async () => {
   const g = new SettleGuard({
     submit_file: "/nope",

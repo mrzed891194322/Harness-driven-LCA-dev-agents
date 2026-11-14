@@ -25,7 +25,7 @@ from backend.core.contracts.session_launch_spec import (
     SystemSection,
 )
 from backend.workflow import layout
-from backend.workflow.access import compute_scope
+from backend.workflow.access import compute_scope, produces_write_enabled
 from backend.workflow.config import load_spec
 from backend.workflow.events import EventLog
 from backend.workflow.turn import TurnRequest, TurnResult
@@ -183,6 +183,13 @@ class PiDriver:
                   "model_retry_delays_s": model_retry_delays_s(),
                   "require_submit": not is_assistant,
                   "same_tool_limit": 0 if same_tool_limit is None else int(same_tool_limit)}
+        if is_assistant and req.node.produces and produces_write_enabled(req.node, req.agent):
+            deliverable_files = [
+                str(layout.produce_target(ws, req.node, p.path)) for p in req.node.produces
+            ]
+            checklist = layout.node_dir(ws, req.node.run_key) / req.agent / "checklist.json"
+            deliverable_files.append(str(checklist))
+            settle["deliverable_files"] = deliverable_files
         if kind == "verdict" and req.attempt > 1:
             settle["nudge_text"] = (
                 f"复审回合：上轮 verdict 不算本回合交付；请重读当前产物后再次调用 {layout.SUBMIT_TOOL}。"
