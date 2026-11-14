@@ -17,6 +17,8 @@ prompt: |
 
   Use search/inspect or the knowledge file to investigate whether the MARKET can be matched directly to one or more ecoinvent activities at the right granularity. Typically issue at least one search and inspect a few candidates before deciding. Any name you cite must be an exact ``reference_product_name`` from the picklist.
 
-  For the MARKET (not the root material context), write ``artifacts/triage/triage.json`` per Harness (no ``submit_*`` tools):
+  For the MARKET (not the root material context), the triage decision is:
     - should_map=true  if the MARKET can reasonably be matched directly to an ecoinvent activity you have found.
     - should_map=false if the MARKET is too complex or composite and needs to be decomposed further into sub-components first.
+
+  Harness binds delivery to each role separately (executor skills write ``artifacts/triage/triage.json``; reviewer skills submit a verdict via ``mcp__submit__submit``). This rule states judgment criteria and evidence sources only.

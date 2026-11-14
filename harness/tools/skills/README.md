@@ -19,7 +19,7 @@
 | `lci-mapping-flow-04` | `lci-mapping-04` | executor |
 | `lci-mapping-review` | `lci-mapping-04` | reviewer |
 | `lci-triage-flow-04` | `lci-triage-04` executor | 写 triage 前双轴 checklist → 合成 should_map |
-| `lci-triage-review` | `lci-triage-04` reviewer | 手检 picklist 逐字 + FP/FN 闸；MCP 仅 `inspect_ecoinvent` |
+| `lci-triage-review` | `lci-triage-04` reviewer | 手检 picklist 逐字 + FP/FN 闸；knowledge picklist + MCP 仅 `inspect_ecoinvent` |
 | `lci-triage-best` | （无挂接） | 兼容保留；04 已改 flow/review 分挂 |
 
 04 executor/reviewer 另挂 MCP `pcfbench_ecoinvent`（见 `harness/tools/mcp/pcfbench_ecoinvent/README.md`）。
