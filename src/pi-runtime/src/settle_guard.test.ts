@@ -192,29 +192,40 @@ test("default assistant aborts on max_turns inclusive (no opt-in)", () => {
   g.clear();
 });
 
-test("max_turns_allow_terminal_turn: Nth turn may end; N+1 aborts regardless of stale files", () => {
+test("max_turns_allow_terminal_turn: budget stop allows end; toolUse at budget aborts", () => {
   let aborted = 0;
-  const g = new SettleGuard(
-    {
-      submit_file: "/nope",
-      max_nudges: 0,
-      max_turns: 20,
-      timeout_min: 1,
-      max_rejections: 5,
-      model_retry_delays_s: [],
-      require_submit: false,
-      max_turns_allow_terminal_turn: true,
-    },
-    () => false,
-  );
+  const policy = {
+    submit_file: "/nope",
+    max_nudges: 0,
+    max_turns: 20,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [] as number[],
+    require_submit: false,
+    max_turns_allow_terminal_turn: true,
+  };
+  const g = new SettleGuard(policy, () => false);
   g.begin(() => {});
-  for (let i = 0; i < 20; i++) g.onTurnEnd(() => (aborted += 1));
-  assert.equal(aborted, 0);
-  assert.equal(g.summary().abort_reason, "");
-  g.onTurnEnd(() => (aborted += 1));
+  for (let i = 0; i < 19; i++) {
+    g.onTurnEnd(() => (aborted += 1), { stopReason: "toolUse" });
+    assert.equal(aborted, 0);
+  }
+  g.onTurnEnd(() => (aborted += 1), { stopReason: "toolUse" });
   assert.equal(aborted, 1);
   assert.equal(g.summary().abort_reason, "max_turns");
   g.clear();
+
+  let abortedNatural = 0;
+  const g2 = new SettleGuard(policy, () => false);
+  g2.begin(() => {});
+  for (let i = 0; i < 19; i++) g2.onTurnEnd(() => {}, { stopReason: "toolUse" });
+  g2.onTurnEnd(() => (abortedNatural += 1), { stopReason: "stop" });
+  assert.equal(abortedNatural, 0);
+  assert.equal(g2.summary().abort_reason, "");
+  g2.onTurnEnd(() => (abortedNatural += 1), { stopReason: "toolUse" });
+  assert.equal(abortedNatural, 1);
+  assert.equal(g2.summary().abort_reason, "max_turns");
+  g2.clear();
 });
 
 test("require_submit false settles without submit file", async () => {
