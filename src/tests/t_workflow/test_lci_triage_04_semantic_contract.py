@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
+import json
 from pathlib import Path
 
 import pytest
 
 from backend.core.contracts.session_launch_spec import ModelProfile
-from backend.workflow.config import load_rule, load_workflow
+from backend.workflow.config import load_rule, load_spec, load_workflow
 from backend.workflow.inject import Injector
 from backend.workflow.pi_driver import PiDriver
 from backend.workflow.runner import TurnRequest
@@ -20,25 +22,66 @@ REVIEW_SKILL = REPO / "harness/tools/skills/lci-triage-review/SKILL.md"
 AGENTIC_RULE = "rules/lca/pcfbench-triage-agentic.yaml"
 MAPPING_RULE = "rules/lca/pcfbench-mapping-agentic.yaml"
 
-# Synthetic MARKET snippets for prompt-contract documentation only (no host classifier).
+# Fictitious materials only — not from the 65-case diagnostic set.
 SYNTHETIC_PAIRS = {
-    "alternative": ("NaCl or SXS (either)", "替代选择"),
-    "joint": ("component A and component B (both required)", "共同组成"),
-    "unknown": ("proprietary blend, composition undisclosed", "未知配方"),
+    "alternative": ("fictive-X or fictive-Y (either)", "替代选择"),
+    "joint": ("fictive-X and fictive-Y (both required)", "共同组成"),
+    "unknown": ("fictive-blend-Z, composition undisclosed", "未知配方"),
 }
+
+# Text-contract pairs for evidence / review (no runtime classifier).
+REVIEW_EVIDENCE_PAIRS = [
+    ("explicit_cover", "not_mentioned"),
+    ("纠正证据", "改判 `should_map`"),
+    ("分解未闭合", "改判 true"),
+]
 
 
 def _skill_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _run_batch_mod():
+    path = REPO / ".benchmark/scripts/run_batch.py"
+    spec = importlib.util.spec_from_file_location("run_batch", path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _copy_triage04_result(tmp_path: Path, monkeypatch, *, triage: dict, checklist: dict) -> Path:
+    m = _run_batch_mod()
+    repo = tmp_path / "repo"
+    (repo / ".benchmark").mkdir(parents=True)
+    monkeypatch.setattr(m, "REPO", repo)
+    workspace = tmp_path / "workspace"
+    triage_path = workspace / "artifacts/triage/triage.json"
+    triage_path.parent.mkdir(parents=True, exist_ok=True)
+    triage_path.write_text(json.dumps(triage, ensure_ascii=False) + "\n", encoding="utf-8")
+    cl_src = workspace / "runs/lci-triage-04/executor/checklist.json"
+    cl_src.parent.mkdir(parents=True, exist_ok=True)
+    cl_src.write_text(json.dumps(checklist, ensure_ascii=False) + "\n", encoding="utf-8")
+    return m.copy_result_tree(
+        "pcf",
+        "sub",
+        "case-1",
+        "run-abc",
+        workspace,
+        {"status": "done"},
+        {"workflow": "lci-triage-04"},
+        workflow="lci-triage-04",
+    )
+
+
 @pytest.mark.parametrize("kind", SYNTHETIC_PAIRS)
-def test_executor_skill_documents_synthetic_composition_pairs(kind: str) -> None:
-    """Documents or/and/unknown via paired examples in the skill — does not prove model understanding."""
+def test_executor_skill_documents_fictitious_composition_pairs(kind: str) -> None:
+    """Skill embeds paired fictitious or/and/unknown examples — not model understanding."""
     snippet, label = SYNTHETIC_PAIRS[kind]
     text = _skill_text(FLOW_SKILL)
     assert snippet in text
     assert label in text
+    assert "NaCl" not in text and "SXS" not in text
 
 
 def test_composition_semantics_live_in_t2_04_skills_not_shared_agentic_rule() -> None:
@@ -51,38 +94,76 @@ def test_composition_semantics_live_in_t2_04_skills_not_shared_agentic_rule() ->
     assert "Joint composition" not in mapping
 
 
-@pytest.mark.parametrize(
-    "needle",
-    [
-        "explicit_cover",
-        "not_mentioned",
-        "找不齐可映射拆分路径",
-        "product_information",
-    ],
-)
-def test_executor_skill_incomplete_evidence_and_decompose(needle: str) -> None:
-    assert needle in _skill_text(FLOW_SKILL)
+def test_reviewer_evidence_and_flip_prompt_pairs_in_skill_text() -> None:
+    """Paired concepts documented in reviewer skill — text contract only."""
+    text = _skill_text(REVIEW_SKILL)
+    for a, b in REVIEW_EVIDENCE_PAIRS:
+        assert a in text and b in text
+    assert "product_information" in _skill_text(FLOW_SKILL)
 
 
-@pytest.mark.parametrize(
-    "needle",
-    [
-        "分解未闭合",
-        "机械",
-        "explicit_cover",
-        "机械 approve",
-        "机械因审核",
-    ],
-)
-def test_reviewer_skill_evidence_and_no_mechanical_flip(needle: str) -> None:
-    assert needle in _skill_text(REVIEW_SKILL)
+def test_synthetic_market_in_plan_reaches_executor_injection(tmp_path: Path) -> None:
+    """Build executor user message with fictitious MARKET in plan (prompt plumbing, not judgment)."""
+    ws = tmp_path / "workspace"
+    plan_dir = ws / "artifacts/plan"
+    plan_dir.mkdir(parents=True)
+    market = (
+        "MARKET: fictive-X or fictive-Y (either). "
+        "ROOT: fictive-root-context."
+    )
+    (plan_dir / "case.md").write_text(market, encoding="utf-8")
+    _, nodes = load_workflow(REPO, "lci-triage-04")
+    node = nodes[0]
+    specs = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
+    user = Injector(REPO, workspace=ws)(node, "executor", 1, None, specs)
+    assert "fictive-X or fictive-Y" in user
+    assert "fictive-root-context" in user
 
 
-def test_triage_04_audit_trace_covered_by_copy_result_tree_tests() -> None:
-    """checklist.json promotion is integration-tested in test_run_batch_copy_artifacts."""
-    path = REPO / "src/tests/t_benchmark/test_run_batch_copy_artifacts.py"
-    text = path.read_text(encoding="utf-8")
-    assert "test_copy_result_tree_promotes_triage_04_checklist" in text
+def test_copy_result_tree_keeps_final_triage_and_checklist_after_draft_overwrite(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """
+    Host retains final triage.json + executor checklist after in-workspace revise.
+    Per-attempt triage drafts are not archived by copy_result_tree (documented limit).
+    """
+    draft_checklist = {
+        "axis_a": {"candidates": ["c1"], "reasonable_direct_match": "yes", "reason": "draft-a"},
+        "axis_b": {"must_decompose_first": "yes", "reason": "draft-b"},
+        "decision_preview": False,
+    }
+    final_checklist = {
+        **draft_checklist,
+        "axis_b": {"must_decompose_first": "no", "reason": "after-reviewer-reject"},
+        "decision_preview": True,
+    }
+    workspace = tmp_path / "workspace"
+    ws_cl = workspace / "runs/lci-triage-04/executor/checklist.json"
+    ws_cl.parent.mkdir(parents=True, exist_ok=True)
+    ws_cl.write_text(json.dumps(draft_checklist, ensure_ascii=False) + "\n", encoding="utf-8")
+    triage_path = workspace / "artifacts/triage/triage.json"
+    triage_path.parent.mkdir(parents=True, exist_ok=True)
+    triage_path.write_text(
+        json.dumps({"should_map": False, "rationale": "draft triage"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    ws_cl.write_text(json.dumps(final_checklist, ensure_ascii=False) + "\n", encoding="utf-8")
+    triage_path.write_text(
+        json.dumps({"should_map": True, "rationale": "final after reject"}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    out = _copy_triage04_result(
+        tmp_path,
+        monkeypatch,
+        triage={"should_map": True, "rationale": "final after reject"},
+        checklist=final_checklist,
+    )
+    dest_cl = out / "runs/_run/notes/lci-triage-04/executor/checklist.json"
+    dest_tri = out / "artifacts/triage/triage.json"
+    assert dest_cl.is_file()
+    assert json.loads(dest_cl.read_text(encoding="utf-8"))["decision_preview"] is True
+    assert json.loads(dest_tri.read_text(encoding="utf-8"))["should_map"] is True
+    assert "draft triage" not in dest_tri.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(
@@ -125,15 +206,3 @@ def test_lci_triage_01_uses_official_rule_not_agentic() -> None:
     node = nodes[0]
     assert "rules/lca/pcfbench-triage-official.yaml" in node.agents["executor"].rules
     assert AGENTIC_RULE not in node.agents["executor"].rules
-
-
-def test_injector_includes_skill_path_for_triage04_executor() -> None:
-    """Prompt build wires skill file path; synthetic plan content is benchmark-owned."""
-    from backend.workflow.config import load_spec
-
-    _, nodes = load_workflow(REPO, "lci-triage-04")
-    node = nodes[0]
-    specs = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
-    inj = Injector(REPO)
-    user = inj(node, "executor", 1, None, specs)
-    assert "lci-triage-04" in user

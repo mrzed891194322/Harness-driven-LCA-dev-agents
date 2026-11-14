@@ -10,11 +10,24 @@ import { installSubmitBoundary } from "./submit_boundary.js";
 
 // Real installed AgentSession + extension hooks + SDK tool loop, with only the
 // provider stream replaced. No HTTP, credentials, project workspace or live MCP.
-async function harness(t: any, batches: AssistantMessage[], requireSubmit = true) {
+async function harness(
+  t: any,
+  batches: AssistantMessage[],
+  requireSubmit = true,
+  settleExtra: Record<string, unknown> = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "submit-boundary-"));
   const file = path.join(dir, "submit.json");
-  const guard = new SettleGuard({ submit_file: file, max_nudges: 0, max_turns: 100,
-    timeout_min: 0, max_rejections: 5, model_retry_delays_s: [], require_submit: requireSubmit });
+  const guard = new SettleGuard({
+    submit_file: file,
+    max_nudges: 0,
+    max_turns: 100,
+    timeout_min: 0,
+    max_rejections: 5,
+    model_retry_delays_s: [],
+    require_submit: requireSubmit,
+    ...settleExtra,
+  });
   const calls: string[] = [];
   const loader = new DefaultResourceLoader({ cwd: dir, agentDir: dir, noSkills: true,
     noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt: "offline test",
@@ -104,4 +117,25 @@ test("SDK: required submit missing settles without inventing a handoff", { timeo
   assert.equal(h.requests(), 1);
   assert.equal(h.guard.summary().submitted, false);
   assert.equal(h.guard.summary().log.at(-1)?.kind, "no_submit");
+});
+
+test("SDK: T2-04 opt-in aborts toolUse at budget, allows natural stop", { timeout: 5000 }, async t => {
+  const work = () => fauxToolCall("work", {});
+  const toolBatches = [batch(work()), batch(work()), batch(work())];
+  const h = await harness(t, toolBatches, false, { max_turns: 3, max_turns_allow_terminal_turn: true });
+  await h.run();
+  assert.equal(h.requests(), 3);
+  assert.equal(h.guard.summary().abort_reason, "max_turns");
+  assert.match(h.guard.summary().log.find((e) => e.kind === "abort")?.detail ?? "", /toolUse blocked/);
+
+  const h2 = await harness(
+    t,
+    [batch(work()), batch(work()), fauxAssistantMessage("finished", { stopReason: "stop" })],
+    false,
+    { max_turns: 3, max_turns_allow_terminal_turn: true },
+  );
+  await h2.run();
+  assert.equal(h2.requests(), 3);
+  assert.equal(h2.guard.summary().abort_reason, "");
+  assert.equal(h2.guard.summary().turns, 3);
 });

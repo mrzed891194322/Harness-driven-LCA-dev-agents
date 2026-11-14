@@ -21,7 +21,10 @@ export interface SettlePolicy {
   agent?: string;
   /** When false (assistant), turn may end without submit. Default true. */
   require_submit?: boolean;
-  /** When true, turn N=max_turns may complete without max_turns abort (opt-in per workflow agent only). */
+  /**
+   * When true (T2-04 triage executor only): at turn == max_turns, natural provider stop may end;
+   * stopReason "toolUse" at the budget boundary aborts (no further provider requests).
+   */
   max_turns_allow_terminal_turn?: boolean;
   /** Consecutive identical tool+args calls before abort. 0 = off. Default 3 from host. */
   same_tool_limit?: number;
@@ -183,19 +186,23 @@ export class SettleGuard {
     this.lastError = message?.stopReason === "error" ? message.errorMessage || "provider error" : "";
     // Q1: a failed model request is a network problem, not agent work: it does not count toward max_turns.
     if (!this.lastError) this.turns += 1;
+    const stopReason = message?.stopReason ?? "";
     if (this.tooManyRejections()) this.abort("too_many_rejections", abort);
-    else if (this.hitMaxTurnBudget() && !this.submitted()) this.abort("max_turns", abort);
+    else if (!this.submitted()) {
+      if (this.policy.max_turns_allow_terminal_turn) {
+        if (this.turns > this.policy.max_turns) {
+          this.abort("max_turns", abort);
+        } else if (this.turns >= this.policy.max_turns && stopReason === "toolUse") {
+          this.abort("max_turns", abort, "max_turns: budget exhausted; toolUse blocked");
+        }
+      } else if (this.turns >= this.policy.max_turns) {
+        this.abort("max_turns", abort);
+      }
+    }
   }
 
   submitted(): boolean {
     return this.exists(this.policy.submit_file);
-  }
-
-  private hitMaxTurnBudget(): boolean {
-    if (this.policy.max_turns_allow_terminal_turn) {
-      return this.turns > this.policy.max_turns;
-    }
-    return this.turns >= this.policy.max_turns;
   }
 
   /** agent_before_settle handler body. */
