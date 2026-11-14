@@ -21,8 +21,8 @@ export interface SettlePolicy {
   agent?: string;
   /** When false (assistant), turn may end without submit. Default true. */
   require_submit?: boolean;
-  /** When require_submit is false, paths that must exist before max-turn budget may end the turn. */
-  deliverable_files?: string[];
+  /** When true, turn N=max_turns may complete without max_turns abort (opt-in per workflow agent only). */
+  max_turns_allow_terminal_turn?: boolean;
   /** Consecutive identical tool+args calls before abort. 0 = off. Default 3 from host. */
   same_tool_limit?: number;
 }
@@ -52,9 +52,7 @@ export function settlePolicyOf(turnContext: Record<string, unknown> | undefined)
     agent: typeof raw.agent === "string" ? raw.agent : undefined,
     model_retry_delays_s: Array.isArray(raw.model_retry_delays_s) ? raw.model_retry_delays_s.map(Number) : [10, 30, 60],
     require_submit: raw.require_submit !== false,
-    deliverable_files: Array.isArray(raw.deliverable_files)
-      ? raw.deliverable_files.filter((f): f is string => typeof f === "string" && !!f)
-      : undefined,
+    max_turns_allow_terminal_turn: raw.max_turns_allow_terminal_turn === true,
     same_tool_limit: Number(raw.same_tool_limit ?? 0),
   };
 }
@@ -186,27 +184,15 @@ export class SettleGuard {
     // Q1: a failed model request is a network problem, not agent work: it does not count toward max_turns.
     if (!this.lastError) this.turns += 1;
     if (this.tooManyRejections()) this.abort("too_many_rejections", abort);
-    else if (this.hitMaxTurnBudget() && !this.submitted()) {
-      if (this.policy.require_submit === false) {
-        if (!this.deliverablesReady()) this.abort("max_turns", abort);
-      } else {
-        this.abort("max_turns", abort);
-      }
-    }
+    else if (this.hitMaxTurnBudget() && !this.submitted()) this.abort("max_turns", abort);
   }
 
   submitted(): boolean {
     return this.exists(this.policy.submit_file);
   }
 
-  private deliverablesReady(): boolean {
-    const files = this.policy.deliverable_files;
-    if (!files?.length) return false;
-    return files.every((f) => this.exists(f));
-  }
-
   private hitMaxTurnBudget(): boolean {
-    if (this.policy.require_submit === false) {
+    if (this.policy.max_turns_allow_terminal_turn) {
       return this.turns > this.policy.max_turns;
     }
     return this.turns >= this.policy.max_turns;

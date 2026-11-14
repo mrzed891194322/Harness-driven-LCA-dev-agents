@@ -17,12 +17,6 @@ prompt: |
 
   Use search/inspect or the knowledge file to investigate whether the MARKET can be matched directly to one or more ecoinvent activities at the right granularity. Typically issue at least one search and inspect a few candidates before deciding. Any name you cite must be an exact ``reference_product_name`` from the picklist.
 
-  Interpret the MARKET description before searching:
-    - **Alternative choices** (e.g. "A or B", exchangeable options): treat as selecting one branch; do not require one activity to cover every unused alternative.
-    - **Joint composition** (multiple components that must appear together): a single proxy must reasonably represent the whole item, or decomposition is required.
-    - **Unknown formulation** (undisclosed blend, unspecified ratios): do not invent a fixed recipe or treat unknown identity as a confirmed co-blend.
-  Failing to find a decomposable mapping path does not prove a direct proxy already covers the MARKET.
-
   For the MARKET (not the root material context), the triage decision is:
     - should_map=true  if the MARKET can reasonably be matched directly to an ecoinvent activity you have found.
     - should_map=false if the MARKET is too complex or composite and needs to be decomposed further into sub-components first.

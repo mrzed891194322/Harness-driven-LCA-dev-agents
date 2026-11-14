@@ -171,8 +171,28 @@ test("same_tool_limit blocks consecutive identical tool calls", () => {
   assert.equal(g.summary().abort_reason, "same_tool_limit");
 });
 
-test("assistant: turn max_turns may complete when deliverables exist", () => {
-  const paths = new Set(["/ws/artifacts/triage/triage.json", "/ws/runs/n/executor/checklist.json"]);
+test("default assistant aborts on max_turns inclusive (no opt-in)", () => {
+  let aborted = 0;
+  const g = new SettleGuard(
+    {
+      submit_file: "/nope",
+      max_nudges: 0,
+      max_turns: 3,
+      timeout_min: 1,
+      max_rejections: 5,
+      model_retry_delays_s: [],
+      require_submit: false,
+    },
+    () => false,
+  );
+  g.begin(() => {});
+  for (let i = 0; i < 3; i++) g.onTurnEnd(() => (aborted += 1));
+  assert.equal(aborted, 1);
+  assert.equal(g.summary().abort_reason, "max_turns");
+  g.clear();
+});
+
+test("max_turns_allow_terminal_turn: Nth turn may end; N+1 aborts regardless of stale files", () => {
   let aborted = 0;
   const g = new SettleGuard(
     {
@@ -183,37 +203,15 @@ test("assistant: turn max_turns may complete when deliverables exist", () => {
       max_rejections: 5,
       model_retry_delays_s: [],
       require_submit: false,
-      deliverable_files: [...paths],
+      max_turns_allow_terminal_turn: true,
     },
-    (f) => paths.has(f),
+    () => false,
   );
   g.begin(() => {});
   for (let i = 0; i < 20; i++) g.onTurnEnd(() => (aborted += 1));
   assert.equal(aborted, 0);
   assert.equal(g.summary().abort_reason, "");
   g.onTurnEnd(() => (aborted += 1));
-  assert.equal(aborted, 0);
-  assert.equal(g.summary().abort_reason, "");
-  g.clear();
-});
-
-test("assistant: beyond max_turns without deliverables aborts", () => {
-  let aborted = 0;
-  const g = new SettleGuard(
-    {
-      submit_file: "/nope",
-      max_nudges: 0,
-      max_turns: 20,
-      timeout_min: 1,
-      max_rejections: 5,
-      model_retry_delays_s: [],
-      require_submit: false,
-      deliverable_files: ["/ws/artifacts/triage/triage.json"],
-    },
-    () => false,
-  );
-  g.begin(() => {});
-  for (let i = 0; i < 21; i++) g.onTurnEnd(() => (aborted += 1));
   assert.equal(aborted, 1);
   assert.equal(g.summary().abort_reason, "max_turns");
   g.clear();
