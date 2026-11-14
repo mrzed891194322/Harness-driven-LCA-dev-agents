@@ -18,7 +18,7 @@ LCI / mapping / triage 测评用的 orch / node / spec（与产品 `harness/` �
 | `lci-mapping-03` | 封闭候选集映射（薄注入 + reviewer）；产物 `artifacts/mapping/mapping.json` | 已有 |
 | `lci-mapping-04` | 最好：短指针 spec + `lci-mapping-best` | 已有 |
 | `lci-triage-03` | PCFBench task2 映射分流（薄注入 + reviewer）；产物 `artifacts/triage/triage.json` | 已有 |
-| `lci-triage-04` | 映射分流（官方 rule + orch/exec/rev；`lci-triage-flow-04` / `lci-triage-review`）；产物 `artifacts/triage/triage.json` | 已有 |
+| `lci-triage-04` | 映射分流（agentic rule + picklist knowledge + MCP + orch/exec/rev；`lci-triage-flow-04` / `lci-triage-review`）；产物 `artifacts/triage/triage.json` | 已有 |
 
 **02 / mapping-04 / triage-03** 仍按上表旧语义；**triage-04** 已对齐 bom-extract-04 三角色槽位。`lci-triage-best` 技能仍保留于磁盘，不再挂接 04。
 
