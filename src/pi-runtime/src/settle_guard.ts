@@ -40,6 +40,13 @@ export interface SettleSummary {
   log: { ts: string; kind: string; detail?: string }[];
 }
 
+/** Pi assistantMessage.stopReason values that end work without requesting another provider turn. */
+export const NATURAL_ASSISTANT_STOP_REASONS = new Set(["stop"]);
+
+export function isNaturalAssistantStop(stopReason: string | undefined): boolean {
+  return NATURAL_ASSISTANT_STOP_REASONS.has(stopReason ?? "");
+}
+
 export function settlePolicyOf(turnContext: Record<string, unknown> | undefined): SettlePolicy | null {
   const raw = turnContext?.settle as Partial<SettlePolicy> | undefined;
   if (!raw || typeof raw.submit_file !== "string" || !raw.submit_file) return null;
@@ -192,8 +199,13 @@ export class SettleGuard {
       if (this.policy.max_turns_allow_terminal_turn) {
         if (this.turns > this.policy.max_turns) {
           this.abort("max_turns", abort);
-        } else if (this.turns >= this.policy.max_turns && stopReason === "toolUse") {
-          this.abort("max_turns", abort, "max_turns: budget exhausted; toolUse blocked");
+        } else if (this.turns >= this.policy.max_turns) {
+          if (stopReason === "toolUse") {
+            this.abort("max_turns", abort, "max_turns: budget exhausted; toolUse blocked");
+          } else if (!isNaturalAssistantStop(stopReason)) {
+            const label = stopReason ? stopReason : "(missing)";
+            this.abort("max_turns", abort, `max_turns: non-natural stopReason ${label}`);
+          }
         }
       } else if (this.turns >= this.policy.max_turns) {
         this.abort("max_turns", abort);

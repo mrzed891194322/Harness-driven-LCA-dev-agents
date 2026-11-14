@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SettleGuard, settlePolicyOf } from "./settle_guard.js";
+import { isNaturalAssistantStop, SettleGuard, settlePolicyOf } from "./settle_guard.js";
 
 const policy = { submit_file: "/x/submit.json", max_nudges: 2, max_turns: 3, timeout_min: 45, max_rejections: 5, model_retry_delays_s: [1, 2] };
 
@@ -192,6 +192,15 @@ test("default assistant aborts on max_turns inclusive (no opt-in)", () => {
   g.clear();
 });
 
+test("natural stopReason whitelist matches Pi SDK stop only", () => {
+  assert.equal(isNaturalAssistantStop("stop"), true);
+  assert.equal(isNaturalAssistantStop("toolUse"), false);
+  assert.equal(isNaturalAssistantStop("length"), false);
+  assert.equal(isNaturalAssistantStop("aborted"), false);
+  assert.equal(isNaturalAssistantStop(""), false);
+  assert.equal(isNaturalAssistantStop(undefined), false);
+});
+
 test("max_turns_allow_terminal_turn: budget stop allows end; toolUse at budget aborts", () => {
   let aborted = 0;
   const policy = {
@@ -226,6 +235,53 @@ test("max_turns_allow_terminal_turn: budget stop allows end; toolUse at budget a
   assert.equal(abortedNatural, 1);
   assert.equal(g2.summary().abort_reason, "max_turns");
   g2.clear();
+});
+
+test("max_turns_allow_terminal_turn: length/missing/unknown at budget abort", () => {
+  const policy = {
+    submit_file: "/nope",
+    max_nudges: 0,
+    max_turns: 20,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [] as number[],
+    require_submit: false,
+    max_turns_allow_terminal_turn: true,
+  };
+  for (const bad of ["length", "aborted", "weird", ""] as const) {
+    let aborted = 0;
+    const g = new SettleGuard(policy, () => false);
+    g.begin(() => {});
+    for (let i = 0; i < 19; i++) g.onTurnEnd(() => {}, { stopReason: "toolUse" });
+    g.onTurnEnd(() => (aborted += 1), { stopReason: bad });
+    assert.equal(aborted, 1, bad);
+    assert.equal(g.summary().abort_reason, "max_turns");
+    g.clear();
+  }
+});
+
+test("max_turns_allow_terminal_turn: provider error at budget does not count turn or fake success", () => {
+  let aborted = 0;
+  const g = new SettleGuard(
+    {
+      submit_file: "/nope",
+      max_nudges: 0,
+      max_turns: 20,
+      timeout_min: 1,
+      max_rejections: 5,
+      model_retry_delays_s: [1],
+      require_submit: false,
+      max_turns_allow_terminal_turn: true,
+    },
+    () => false,
+  );
+  g.begin(() => {});
+  for (let i = 0; i < 19; i++) g.onTurnEnd(() => {}, { stopReason: "toolUse" });
+  g.onTurnEnd(() => (aborted += 1), { stopReason: "error", errorMessage: "503" });
+  assert.equal(aborted, 0);
+  assert.equal(g.summary().turns, 19);
+  assert.equal(g.summary().abort_reason, "");
+  g.clear();
 });
 
 test("require_submit false settles without submit file", async () => {
