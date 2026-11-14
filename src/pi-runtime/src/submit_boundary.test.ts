@@ -139,3 +139,17 @@ test("SDK: T2-04 opt-in aborts toolUse at budget, allows natural stop", { timeou
   assert.equal(h2.guard.summary().abort_reason, "");
   assert.equal(h2.guard.summary().turns, 3);
 });
+
+test("SDK: T2-04 opt-in treats length at budget as max_turns failure", { timeout: 5000 }, async t => {
+  const work = () => fauxToolCall("work", {});
+  const h = await harness(
+    t,
+    [batch(work()), batch(work()), fauxAssistantMessage("trunc", { stopReason: "length" })],
+    false,
+    { max_turns: 3, max_turns_allow_terminal_turn: true },
+  );
+  await h.run();
+  assert.equal(h.requests(), 3);
+  assert.equal(h.guard.summary().abort_reason, "max_turns");
+  assert.match(h.guard.summary().log.find((e) => e.kind === "abort")?.detail ?? "", /non-natural/);
+});
