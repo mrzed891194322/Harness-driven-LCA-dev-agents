@@ -26,6 +26,14 @@ from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest
 
 from harness.tools.mcp.submit.schemas import validate as validate_submit
 
+# Later assign_executor summaries become executor rework text. T1 is not included.
+_ASSIGN_SUMMARY_NODES = frozenset({
+    "lci-triage-01",
+    "lci-triage-04",
+    "lci-mapping-01",
+    "lci-mapping-04",
+})
+
 
 class TransientTurnError(RuntimeError):
     """Turn ended with a transport/model error and no submit: retried by RetryPolicy."""
@@ -350,10 +358,34 @@ class NodeGraph:
                 update["feedback"] = self._write_feedback(start_attempt, "reviewer", lead + _issues_text(sub["issues"]))
             if kind == "verdict" and sub["verdict"] == "approve_redo_upstream":
                 ev.emit("redo_approved", target=(executor_last or {}).get("target_node"), comment=sub.get("comment", ""))
+            self._remember_assign_summary(agent, sub, state, update, attempt)
             self._next(agent, sub, state, update)
             return update
 
         return fn
+
+    def _remember_assign_summary(
+        self, agent: str, sub: dict, state: NodeState, update: dict, attempt: int
+    ) -> None:
+        """T2/T3 only: a later assign_executor summary is executor-visible rework text.
+
+        Reviewer issues already stored in feedback stay. The first dispatch is not
+        treated as rework. T1 nodes are not in this set.
+        """
+        if self.node.id not in _ASSIGN_SUMMARY_NODES:
+            return
+        if self.node.kind(agent) != "artifact" or sub.get("status") != "assign_executor":
+            return
+        summary = str(sub.get("summary") or "").strip()
+        if not summary:
+            return
+        prior = str(update.get("feedback") or state.get("feedback") or "").strip()
+        executor_already = int((state.get("attempts") or {}).get("executor") or 0) >= 1
+        if not executor_already and not prior:
+            return
+        block = "编排者派工说明：\n" + summary
+        merged = prior if block in prior else (f"{prior}\n\n{block}".strip() if prior else block)
+        update["feedback"] = self._write_feedback(attempt, "assign_executor", merged)
 
     def _write_feedback(self, attempt: int, source: str, text: str) -> str:
         path = layout.node_feedback_path(

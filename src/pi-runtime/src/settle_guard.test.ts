@@ -284,6 +284,52 @@ test("max_turns_allow_terminal_turn: provider error at budget does not count tur
   g.clear();
 });
 
+test("terminal budget does not open another provider turn", async () => {
+  const g = new SettleGuard(
+    {
+      submit_file: "/nope",
+      max_nudges: 2,
+      max_turns: 3,
+      timeout_min: 1,
+      max_rejections: 5,
+      model_retry_delays_s: [],
+      require_submit: true,
+      max_turns_allow_terminal_turn: true,
+    },
+    () => false,
+  );
+  g.begin(() => {});
+  g.onTurnEnd(() => {}, { stopReason: "stop" });
+  g.onTurnEnd(() => {}, { stopReason: "stop" });
+  g.onTurnEnd(() => {}, { stopReason: "stop" });
+  assert.equal(g.summary().abort_reason, "");
+  assert.equal(g.summary().turns, 3);
+  assert.equal(await g.beforeSettle(), undefined);
+  assert.equal(g.summary().turns, 3);
+  g.clear();
+});
+
+test("a new guard starts at zero after a previous dispatch spent its budget", () => {
+  const policy = {
+    submit_file: "/nope",
+    max_nudges: 0,
+    max_turns: 100,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [] as number[],
+    require_submit: false,
+    max_turns_allow_terminal_turn: true,
+  };
+  const spent = new SettleGuard(policy, () => false);
+  spent.begin(() => {});
+  spent.onTurnEnd(() => {}, { stopReason: "stop" });
+  const fresh = new SettleGuard(policy, () => false);
+  assert.equal(spent.summary().turns, 1);
+  assert.equal(fresh.summary().turns, 0);
+  assert.equal(fresh.summary().abort_reason, "");
+  spent.clear();
+});
+
 test("require_submit false settles without submit file", async () => {
   const g = new SettleGuard({
     submit_file: "/nope",

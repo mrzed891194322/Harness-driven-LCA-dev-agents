@@ -260,7 +260,7 @@ def test_lci_triage_04_mcp_mounting() -> None:
     assert node.agents["orchestrator"].tools.mcp == []
     assert node.agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
     assert node.agents["reviewer"].tools.mcp_allow["pcfbench_ecoinvent"] == ["inspect_ecoinvent"]
-    assert node.agents["executor"].max_turns == 20
+    assert node.agents["executor"].max_turns == 100
     assert node.flow.same_tool_limit == 12
 
 

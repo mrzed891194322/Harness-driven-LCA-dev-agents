@@ -1,9 +1,10 @@
 # LCI 映射分流 · 04 reviewer
 
-内容按已注入的 PCFBench triage agentic 英文口径。只读手检：可用 knowledge `ecoinvent_picklist.jsonl` 与 MCP `inspect_ecoinvent`（无 `search_ecoinvent` 白名单）；你的任务是先尝试推翻当前判断，再决定是否批准，而非重做 executor 的顺序或复述其理由。
+与执行者同一判断口径。只读：knowledge picklist 与 `inspect_ecoinvent`（无 `search_ecoinvent`）。先尝试推翻当前 `should_map`，再裁决。
 
-1. **锁定待反证结论**：读 `<plan>`（MARKET 与 ROOT 上下文）、`workspace/runs/lci-triage-04/executor/checklist.json` 与 `artifacts/triage/triage.json`，缺文件则 reject。在裁决前先写出针对当前 `should_map` 的最强异议，再用题面、knowledge picklist 与允许的 `inspect_ecoinvent` 检验它。全量 picklist 不在 plan 内联；不遍历仓库、不查询 openLCA；ROOT 不作 MARKET 组成，confidence 不影响裁决。
-2. **若当前为 true，攻击制成边界**：从最强候选到 MARKET 的交付形态，尝试指出具体材料或制造/加工缺口；`product_information` 仅**未提及**某工序不等于**明确排除**，但简短 PI 也不能证明完整库存覆盖。核对 executor 对候选的 explicit_cover/exclude/not_mentioned 是否与 inspect 一致。若缺口成立且必须进一步分解，reject；**不得以子件/拆分路径在 picklist 中找不齐为由改判 true**（分解未闭合≠代理已覆盖）。不能在 comment 承认缺口却机械 approve 翻转布尔；纠正证据与改判 `should_map` 须分别论证。找不到成立缺口时，记录最强异议及为何不成立后再 approve。
-3. **若当前为 false，挑战整体直接映射**：先复核题面 **替代选择 / 共同组成 / 未知配方**（同 executor 口径）：**or** 分支不得要求单活动同时覆盖全部替代；**and** 复配不得用单组分候选代替整体；**未知配方** 不得虚构配比。用「是否存在可合理直接映射的整体候选」检验 false，不以「未交完整分解方案」「子件未全部映射」为推翻 false 的充分理由。在 knowledge `ecoinvent_picklist.jsonl` 独立检索（勿遍历仓库），必要时 `inspect_ecoinvent`；逐字点名最强整体候选。若存在合理整体候选则 reject；找不到则列证据。不得机械因审核意见而反改布尔——须说明新证据如何消除原异议或为何原 false 仍成立。
-4. **检验反证质量与结构**：把事实、活动名信息和推断分开；清单中同时出现原料与成品不能证明库存包含关系，性能/用途差异须联系材料或生产边界才支持异议。逐字段核对 `axis_a.candidates` 为至多 3 个逐字在 picklist 的名称字符串，A=yes 须有候选；非空 `candidate_name` 也须逐字在清单。`reasonable_direct_match`、`must_decompose_first` 为字符串 "yes"/"no"，两轴 reason 非空；`decision_preview` 与 `should_map` 为一致的裸布尔，且仅 A=yes、B=no 为 true。rationale 须覆盖两轴且自洽。缺失、错位、类型错误或无依据的确定库存断言均 reject。
-5. **裁决并交卷**：一次列全 issues，`where` 指字段/轴，`problem` 只指出证据问题与未被消除的异议，`expected` 写具体修复方向，不代写结论或要求风格修订；反馈不得预填 A/B（`reasonable_direct_match` / `must_decompose_first`）或最终布尔（`should_map` / `decision_preview`）的取值。提交 comment 按“最强异议 → 独立核查证据 → 异议成立/排除依据”记录；approve 必须包含对应分支的制成边界或整体候选检验。调用 `mcp__submit__submit`；reject 只传 verdict、issues、可选 comment，不传 summary、null 或 artifact；无法返工则 terminate。复审检验原 issues 的实质回应与受影响的轴，已解决问题无新证据不重开。
+1. 读 `<plan>` 与 `artifacts/triage/triage.json`。缺产物则 reject。不要复述 executor 理由来代替核查。
+2. 组成口径与 executor 相同：替代选择、共同组成、未知配方。**or** 不得要求一个活动同时覆盖全部分支；**and** 不得用单个组分冒充整体；未知配方不得虚构配比。
+3. 当前为 true 时，检查从候选到 MARKET 交付形态是否有必须再分解的材料或制造缺口。`product_information` 的 not_mentioned 不是 explicit_cover。缺口成立则 reject。**分解未闭合不能改判 true**。
+4. 当前为 false 时，用「是否存在可合理直接映射的整体候选」检验。不要因为没交分解方案就改判 true。若存在合理整体候选则 reject。
+5. 发现必要缺口时，没有消除该缺口的证据就不得 approve。纠正证据与改判 `should_map` 须分别写清。approve 的 comment 要写最强异议以及它为什么不成立。
+6. reject 的 issues 写 where / problem / expected，不预填 `should_map`。调用 `mcp__submit__submit`。不要传 summary 或 null。

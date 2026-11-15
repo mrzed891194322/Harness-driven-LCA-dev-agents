@@ -167,38 +167,56 @@ def test_copy_result_tree_keeps_final_triage_and_checklist_after_draft_overwrite
 
 
 @pytest.mark.parametrize(
-    "workflow,agent,expect_terminal",
+    "workflow,agent,expect_terminal,expect_turns",
     [
-        ("lci-triage-04", "executor", True),
-        ("lci-mapping-04", "executor", False),
-        ("bom-extract-04", "executor", False),
+        ("lci-triage-01", "executor", True, 100),
+        ("lci-triage-04", "orchestrator", True, 100),
+        ("lci-triage-04", "executor", True, 100),
+        ("lci-triage-04", "reviewer", True, 100),
+        ("lci-mapping-01", "executor", True, 100),
+        ("lci-mapping-04", "orchestrator", True, 100),
+        ("lci-mapping-04", "executor", True, 100),
+        ("lci-mapping-04", "reviewer", True, 100),
+        ("bom-extract-01", "executor", False, 100),
+        ("bom-extract-04", "orchestrator", False, 100),
+        ("bom-extract-04", "executor", False, 30),
+        ("bom-extract-04", "reviewer", False, 100),
     ],
 )
-def test_assistant_settle_terminal_flag_scoped_to_triage04(
-    tmp_path: Path, workflow: str, agent: str, expect_terminal: bool
+def test_terminal_turn_budget_is_t2_t3_only(
+    tmp_path: Path, workflow: str, agent: str, expect_terminal: bool, expect_turns: int
 ) -> None:
+    """Each T2/T3 agent dispatch is 100 turns and may stop naturally on the last one.
+
+    T1 keeps its previous budget and the inclusive max_turns abort.
+    """
     ws = tmp_path / "workspace"
     (ws / "artifacts").mkdir(parents=True)
     _, nodes = load_workflow(REPO, workflow)
     node = nodes[0]
     driver = PiDriver(REPO, MODEL, credentials_dir=tmp_path / "creds")
-    req = TurnRequest(
-        run_id="r1",
-        session_key="s1",
-        node=node,
-        agent=agent,
-        attempt=1,
-        workspace=ws,
-        prompt="u",
-        resume=False,
-        extra={"system": "sys"},
-    )
-    spec, _ = driver.launch_spec(req)
-    settle = spec.turn_context["settle"]
-    assert settle["require_submit"] is (agent != "executor" or node.kind(agent) is not None)
-    if agent == "executor" and node.kind(agent) is None:
+    files = []
+    settle = {}
+    for attempt, resume in ((1, False), (2, True)):
+        req = TurnRequest(
+            run_id="r1",
+            session_key=f"{node.run_key}.{agent}",
+            node=node,
+            agent=agent,
+            attempt=attempt,
+            workspace=ws,
+            prompt="u",
+            resume=resume,
+            extra={"system": "sys"},
+        )
+        spec, _ = driver.launch_spec(req)
+        settle = spec.turn_context["settle"]
+        files.append(spec.session_storage["session_file"])
+        assert settle["max_turns"] == expect_turns
         assert bool(settle.get("max_turns_allow_terminal_turn")) is expect_terminal
         assert "deliverable_files" not in settle
+    assert files[0] == files[1]
+    assert settle["require_submit"] is (agent != "executor" or node.kind(agent) is not None)
 
 
 def test_lci_triage_01_uses_official_rule_not_agentic() -> None:

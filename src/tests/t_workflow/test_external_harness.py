@@ -300,7 +300,7 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
         "inspect_ecoinvent"
     ]
-    assert n04[0].agents["executor"].max_turns == 20
+    assert n04[0].agents["executor"].max_turns == 100
     assert n04[0].flow.same_tool_limit == 12
     assert n04[0].agents["executor"].tools.skills == ["lci-triage-flow-04"]
     assert n04[0].agents["reviewer"].tools.skills == ["lci-triage-review"]
@@ -366,4 +366,7 @@ def test_lci_mapping_04_mirror_bom_extract_04():
     s04 = load_spec(REPO, n04[0].produces[0].spec)
     s01 = load_spec(REPO, ".benchmark/lci/harness/specs/lci-mapping-01.yaml")
     assert s04.schema_["required"] == s01.schema_["required"]
+    assert s04.schema_["properties"] == s01.schema_["properties"]
+    assert "mapping_deliverable" not in s04.prompt
+    assert "selection_reason" not in s04.prompt
 
