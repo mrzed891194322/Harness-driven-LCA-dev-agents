@@ -14,7 +14,7 @@ agents:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-orchestrator-04.yaml
   executor:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-executor-04.yaml
-    max_turns: 20
+    max_turns: 100
     tools:
       skills: [lci-triage-flow-04]
       mcp: [pcfbench_ecoinvent]

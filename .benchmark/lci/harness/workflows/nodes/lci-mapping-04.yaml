@@ -14,7 +14,7 @@ agents:
     agent: .benchmark/lci/harness/workflows/agents/lci-mapping-orchestrator-04.yaml
   executor:
     agent: .benchmark/lci/harness/workflows/agents/lci-mapping-executor-04.yaml
-    max_turns: 20
+    max_turns: 100
     tools:
       skills: [lci-mapping-flow-04]
       mcp: [pcfbench_ecoinvent]

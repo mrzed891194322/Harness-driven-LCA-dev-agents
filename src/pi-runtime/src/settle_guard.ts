@@ -22,8 +22,8 @@ export interface SettlePolicy {
   /** When false (assistant), turn may end without submit. Default true. */
   require_submit?: boolean;
   /**
-   * When true (T2-04 triage executor only): at turn == max_turns, natural provider stop may end;
-   * stopReason "toolUse" at the budget boundary aborts (no further provider requests).
+   * When true (T2/T3 01 and 04): at turn == max_turns, natural provider stop may end;
+   * stopReason "toolUse" at the budget boundary aborts. No further provider turn is opened.
    */
   max_turns_allow_terminal_turn?: boolean;
   /** Consecutive identical tool+args calls before abort. 0 = off. Default 3 from host. */
@@ -243,6 +243,15 @@ export class SettleGuard {
         entries: [{ type: "custom_message", customType: "workflow_nudge", content: `上一次模型请求失败（${err}）。从中断处继续完成任务，完成后调用 submit。`, display: true }],
         continue: true,
       };
+    }
+    if (
+      this.policy.max_turns_allow_terminal_turn &&
+      this.turns >= this.policy.max_turns &&
+      !this.submitted()
+    ) {
+      // Budget turn already counted. Do not nudge or retry into turn max+1.
+      this.note("no_submit", "max_turns: natural end at budget; no further provider turn");
+      return undefined;
     }
     if (this.tooManyRejections()) {
       this.abortReason = "too_many_rejections";

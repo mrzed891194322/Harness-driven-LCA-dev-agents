@@ -183,7 +183,9 @@ class PiDriver:
                   "model_retry_delays_s": model_retry_delays_s(),
                   "require_submit": not is_assistant,
                   "same_tool_limit": 0 if same_tool_limit is None else int(same_tool_limit)}
-        if is_assistant and req.node.id == "lci-triage-04" and req.agent == "executor":
+        # T2/T3 01 and 04 only. Turn 100 may end on a natural stop; toolUse still aborts.
+        # T1 keeps the inclusive max_turns abort.
+        if req.node.id in _T2_T3_TERMINAL_TURN_NODES:
             settle["max_turns_allow_terminal_turn"] = True
         if kind == "verdict" and req.attempt > 1:
             settle["nudge_text"] = (
@@ -413,6 +415,14 @@ class PiDriver:
 # "MCP 服务未就绪" error (node reason mcp_not_ready) arrives instead of a client timeout (I-30).
 CREATE_TIMEOUT_S = 240.0
 
+
+# Per dispatch, not shared across nodes. T1 is intentionally absent.
+_T2_T3_TERMINAL_TURN_NODES = frozenset({
+    "lci-triage-01",
+    "lci-triage-04",
+    "lci-mapping-01",
+    "lci-mapping-04",
+})
 
 SETTLE_KINDS = {"nudge": "nudge", "rejected_retry": "rejected_retry", "no_submit": "no_submit",
                 "abort": "turn_aborted", "model_retry": "model_retry"}
