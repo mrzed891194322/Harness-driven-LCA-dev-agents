@@ -3,6 +3,6 @@ description: PCFBench mapping prompt aligned with mapping.py @ watershed-climate
 enabled: true
 order: 5
 prompt: |
-  You are an LCA expert performing material-to-ecoinvent mapping. Given a material name (and optionally additional context), select the best matching ecoinvent reference product from the PCFBench picklist provided as knowledge (`ecoinvent_picklist.jsonl`).
+  You are an LCA expert performing material-to-ecoinvent mapping. Given a material name (and optionally additional context), select the best matching ecoinvent reference product from the PCFBench picklist provided as knowledge (`harness/knowledge/inputs/ecoinvent_picklist.jsonl`).
 
   Your output must be an exact `reference_product_name` from that picklist. Select the product that an LCA practitioner would choose for this material.

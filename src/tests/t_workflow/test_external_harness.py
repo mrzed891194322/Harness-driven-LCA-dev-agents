@@ -298,12 +298,19 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
     assert n04[0].agents["reviewer"].tools.mcp == ["pcfbench_ecoinvent"]
     assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
-        "inspect_ecoinvent"
+        "search_ecoinvent",
+        "inspect_ecoinvent",
     ]
     assert n04[0].agents["executor"].max_turns == 100
     assert n04[0].flow.same_tool_limit == 12
-    assert n04[0].agents["executor"].tools.skills == ["lci-triage-flow-04"]
-    assert n04[0].agents["reviewer"].tools.skills == ["lci-triage-review"]
+    assert n04[0].agents["executor"].tools.skills == [
+        "pcfbench-executor-note",
+        "lci-triage-flow-04",
+    ]
+    assert n04[0].agents["reviewer"].tools.skills == [
+        "pcfbench-review-evidence",
+        "lci-triage-review",
+    ]
     rsf = "rules/delivery/read-skills-first.yaml"
     for role in ("executor", "reviewer"):
         assert n04[0].agents[role].rules == [rsf, official_rule]
@@ -349,11 +356,18 @@ def test_lci_mapping_04_mirror_bom_extract_04():
     assert n04[0].kind("orchestrator") == "artifact"
     assert n04[0].kind("executor") is None
     assert n04[0].kind("reviewer") == "verdict"
-    assert n04[0].agents["executor"].tools.skills == ["lci-mapping-flow-04"]
-    assert n04[0].agents["reviewer"].tools.skills == ["lci-mapping-review"]
+    assert n04[0].agents["executor"].tools.skills == [
+        "pcfbench-executor-note",
+        "lci-mapping-flow-04",
+    ]
+    assert n04[0].agents["reviewer"].tools.skills == [
+        "pcfbench-review-evidence",
+        "lci-mapping-review",
+    ]
     assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
     assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
-        "inspect_ecoinvent"
+        "search_ecoinvent",
+        "inspect_ecoinvent",
     ]
     rsf = "rules/delivery/read-skills-first.yaml"
     for role in ("executor", "reviewer"):

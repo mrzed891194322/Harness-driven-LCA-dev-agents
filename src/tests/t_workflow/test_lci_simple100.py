@@ -19,6 +19,8 @@ FLOW = REPO / "harness/tools/skills/lci-triage-flow-04/SKILL.md"
 REVIEW = REPO / "harness/tools/skills/lci-triage-review/SKILL.md"
 MAP_FLOW = REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md"
 MAP_REVIEW = REPO / "harness/tools/skills/lci-mapping-review/SKILL.md"
+EXEC_NOTE = REPO / "harness/tools/skills/pcfbench-executor-note/SKILL.md"
+REVIEW_EVIDENCE = REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md"
 
 # Diagnostic materials and case ids must not become skill rules.
 _BANNED = (
@@ -205,7 +207,9 @@ def test_mapping_schema_matches_01_minimum() -> None:
     assert "checklist" not in t04.prompt
 
 
-@pytest.mark.parametrize("path", [FLOW, REVIEW, MAP_FLOW, MAP_REVIEW])
+@pytest.mark.parametrize(
+    "path", [FLOW, REVIEW, MAP_FLOW, MAP_REVIEW, EXEC_NOTE, REVIEW_EVIDENCE]
+)
 def test_skills_drop_checklist_and_case_specials(path: Path) -> None:
     text = _text(path)
     assert "checklist.json" not in text
