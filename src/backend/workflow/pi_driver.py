@@ -73,6 +73,19 @@ def is_auth_error(text: str) -> bool:
     return bool(text and AUTH_RE.search(text))
 
 
+# Fast-fail connection errors only. Timeouts and 502/503/504 stay on the graph's single retry.
+# This does not change MODEL_RETRY_DELAYS_S (in-turn provider backoff) or LangGraph max_attempts.
+CONNECTION_RETRY_DELAYS_S = (10, 30)
+CONNECTION_RE = re.compile(
+    r"connection error|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|fetch failed",
+    re.I,
+)
+
+
+def is_connection_error(text: str) -> bool:
+    return bool(text) and not is_auth_error(text) and bool(CONNECTION_RE.search(text))
+
+
 def _sha(text: str) -> str:
     import hashlib
 
@@ -268,80 +281,101 @@ class PiDriver:
                     return TurnResult(error="previous turn was still active; automatic retry suppressed", aborted=True)
             except Exception as exc:  # noqa: BLE001
                 return TurnResult(error=f"previous turn did not settle: {exc}", aborted=True)
-        events = EventLog(req.workspace).bind(node=req.node.id, rev=req.node.rev, agent=req.agent,
-                                              attempt=req.attempt, step=req.step or None)
-        spec, submit_file = self.launch_spec(req)
-        recovered = was_live and submit_file.is_file()
-        if not recovered:
-            submit_file.unlink(missing_ok=True)
-        rejections = submit_file.with_name("submit_rejections.jsonl")
-        seen_rejections = _count_lines(rejections)
-        payload = {"launch_spec": spec.to_dict()}
-        try:
-            if spec.session_key in self.live:
-                pass  # Re-entry and transport retries both keep the live history.
-            elif Path(spec.session_storage["session_file"]).is_file():
-                self.runtime.request("session.resume", {"session_key": spec.session_key, **payload}, timeout=CREATE_TIMEOUT_S)
-                self.live.add(spec.session_key)
-            else:
-                self.runtime.request("session.create", payload, timeout=CREATE_TIMEOUT_S)
-                self.live.add(spec.session_key)
-            events.emit("session_ready", session_key=spec.session_key, tools=spec.permission_policy.allowed_tools,
-                        mcp=sorted(spec.mcp_bindings))
-            self.active = spec.session_key
-            streamed = self._stream_settle(spec.session_key, req, events)
+        force_recovered = False
+        connection_attempt = 0
+        while True:
+            events = EventLog(req.workspace).bind(node=req.node.id, rev=req.node.rev, agent=req.agent,
+                                                  attempt=req.attempt, step=req.step or None)
+            spec, submit_file = self.launch_spec(req)
+            recovered = (was_live or force_recovered) and submit_file.is_file()
+            if not recovered:
+                submit_file.unlink(missing_ok=True)
+            rejections = submit_file.with_name("submit_rejections.jsonl")
+            seen_rejections = _count_lines(rejections)
+            payload = {"launch_spec": spec.to_dict()}
             try:
-                if recovered:
-                    # The previous segment committed before losing its RPC reply.
-                    # Consume it once; do not ask the model to dispatch again.
-                    result = {"status": "ok", "outcome": {"stop_reason": "stop"}}
+                if spec.session_key in self.live:
+                    pass  # Re-entry and transport retries both keep the live history.
+                elif Path(spec.session_storage["session_file"]).is_file():
+                    self.runtime.request("session.resume", {"session_key": spec.session_key, **payload}, timeout=CREATE_TIMEOUT_S)
+                    self.live.add(spec.session_key)
                 else:
-                    result = self.runtime.request("session.run_turn",
-                                                  {"session_key": spec.session_key, "prompt": req.prompt}, timeout=7200.0)
-            finally:
-                self.active = None
-                streamed.close()
-        except Exception as exc:  # noqa: BLE001 - surface as a turn error
-            msg = str(exc)
-            return TurnResult(error=msg, fatal=is_auth_error(msg))
-        outcome = result.get("outcome") if isinstance(result, dict) else None
-        outcome = outcome if isinstance(outcome, dict) else {}
-        err = str(result.get("message") or outcome.get("error_message") or "")
-        status = str(result.get("status") or "ok")
-        aborted = str(outcome.get("stop_reason") or "") == "aborted"
-        submit = None
-        if submit_file.is_file():
-            try:
-                submit = json.loads(submit_file.read_text(encoding="utf-8"))
-            except json.JSONDecodeError:
-                submit = None
-            else:
-                keep = submit_file.parent / f"attempt_{req.attempt}" / "submit.json"
-                keep.parent.mkdir(parents=True, exist_ok=True)
-                submit_file.replace(keep)
-        settle = result.get("settle") if isinstance(result, dict) else None
-        settle = settle if isinstance(settle, dict) else {}
-        for item in settle.get("log") or []:
-            if (item.get("kind"), item.get("ts")) in streamed.seen:
-                continue  # already written live (I-31)
-            kind = SETTLE_KINDS.get(item.get("kind"), "settle")
-            events.emit(kind, detail=item.get("detail"), at=item.get("ts"))
-        for line in _read_lines(rejections)[seen_rejections:]:
-            events.emit("submit_rejected", by="mcp", **line)
-        abort_reason = str(settle.get("abort_reason") or "")
-        if not abort_reason and submit is None and err.startswith("MCP 服务未就绪"):
-            abort_reason = "mcp_not_ready"  # the agent never had a submit tool; not its fault
-        if abort_reason == "too_many_rejections":
-            events.emit("too_many_rejections", rejections=int(settle.get("rejections") or 0))
-        fatal = submit is None and is_auth_error(err)
-        if submit is not None:
-            # An accepted submit means the turn succeeded; a provider error it recovered from lives only in the
-            # model_retry event (I-32).
-            err = ""
-        return TurnResult(submit=submit, aborted=aborted or bool(abort_reason),
-                          error=err if (status != "ok" or err) else "", fatal=fatal,
-                          session_id=str(result.get("pi_session_id") or spec.session_key),
-                          nudges=int(settle.get("nudges") or 0), abort_reason=abort_reason)
+                    self.runtime.request("session.create", payload, timeout=CREATE_TIMEOUT_S)
+                    self.live.add(spec.session_key)
+                events.emit("session_ready", session_key=spec.session_key, tools=spec.permission_policy.allowed_tools,
+                            mcp=sorted(spec.mcp_bindings))
+                self.active = spec.session_key
+                streamed = self._stream_settle(spec.session_key, req, events)
+                try:
+                    if recovered:
+                        # The previous segment committed before losing its RPC reply.
+                        # Consume it once; do not ask the model to dispatch again.
+                        result = {"status": "ok", "outcome": {"stop_reason": "stop"}}
+                    else:
+                        result = self.runtime.request("session.run_turn",
+                                                      {"session_key": spec.session_key, "prompt": req.prompt}, timeout=7200.0)
+                finally:
+                    self.active = None
+                    streamed.close()
+            except Exception as exc:  # noqa: BLE001 - surface as a turn error
+                msg = str(exc)
+                if is_connection_error(msg) and connection_attempt < len(CONNECTION_RETRY_DELAYS_S):
+                    if spec.session_key in self.live:
+                        try:
+                            fence = self.runtime.request(
+                                "session.cancel", {"session_key": spec.session_key}, timeout=30.0)
+                        except Exception as cancel_exc:  # noqa: BLE001
+                            return TurnResult(error=f"previous turn did not settle: {cancel_exc}", aborted=True)
+                        if fence.get("was_active"):
+                            return TurnResult(
+                                error="previous turn was still active; automatic retry suppressed", aborted=True)
+                    if submit_file.is_file():
+                        if force_recovered:
+                            return TurnResult(error=msg, fatal=is_auth_error(msg))
+                        force_recovered = True
+                        continue
+                    getattr(self, "_sleep", time.sleep)(CONNECTION_RETRY_DELAYS_S[connection_attempt])
+                    connection_attempt += 1
+                    continue
+                return TurnResult(error=msg, fatal=is_auth_error(msg))
+            outcome = result.get("outcome") if isinstance(result, dict) else None
+            outcome = outcome if isinstance(outcome, dict) else {}
+            err = str(result.get("message") or outcome.get("error_message") or "")
+            status = str(result.get("status") or "ok")
+            aborted = str(outcome.get("stop_reason") or "") == "aborted"
+            submit = None
+            if submit_file.is_file():
+                try:
+                    submit = json.loads(submit_file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError:
+                    submit = None
+                else:
+                    keep = submit_file.parent / f"attempt_{req.attempt}" / "submit.json"
+                    keep.parent.mkdir(parents=True, exist_ok=True)
+                    submit_file.replace(keep)
+            settle = result.get("settle") if isinstance(result, dict) else None
+            settle = settle if isinstance(settle, dict) else {}
+            for item in settle.get("log") or []:
+                if (item.get("kind"), item.get("ts")) in streamed.seen:
+                    continue  # already written live (I-31)
+                kind = SETTLE_KINDS.get(item.get("kind"), "settle")
+                events.emit(kind, detail=item.get("detail"), at=item.get("ts"))
+            for line in _read_lines(rejections)[seen_rejections:]:
+                events.emit("submit_rejected", by="mcp", **line)
+            abort_reason = str(settle.get("abort_reason") or "")
+            if not abort_reason and submit is None and err.startswith("MCP 服务未就绪"):
+                abort_reason = "mcp_not_ready"  # the agent never had a submit tool; not its fault
+            if abort_reason == "too_many_rejections":
+                events.emit("too_many_rejections", rejections=int(settle.get("rejections") or 0))
+            fatal = submit is None and is_auth_error(err)
+            if submit is not None:
+                # An accepted submit means the turn succeeded; a provider error it recovered from lives only in the
+                # model_retry event (I-32).
+                err = ""
+            return TurnResult(submit=submit, aborted=aborted or bool(abort_reason),
+                              error=err if (status != "ok" or err) else "", fatal=fatal,
+                              session_id=str(result.get("pi_session_id") or spec.session_key),
+                              nudges=int(settle.get("nudges") or 0), abort_reason=abort_reason)
 
     def _stream_settle(self, session_key: str, req: TurnRequest, events: EventLog) -> _SettleStream:
         """Write settle-guard entries (model_retry, nudge, ...) to the event log as pi-runtime streams them."""

@@ -8,8 +8,15 @@ import sys
 from pathlib import Path
 
 from backend.core.contracts.session_launch_spec import ModelProfile
-from backend.workflow.config import load_node
-from backend.workflow.pi_driver import PiDriver, is_auth_error, is_transient_error
+from backend.workflow.config import DEFAULT_MAX_TURNS, load_node
+from backend.workflow.pi_driver import (
+    CONNECTION_RETRY_DELAYS_S,
+    MODEL_RETRY_DELAYS_S,
+    PiDriver,
+    is_auth_error,
+    is_connection_error,
+    is_transient_error,
+)
 from backend.workflow.runner import TurnRequest
 from tests.t_workflow.conftest import REPO, make_node, write_yaml, node_ref, spec_ref
 
@@ -295,3 +302,130 @@ def test_cancelled_inflight_segment_never_reuses_commit_slot(wf_root):
     assert result.aborted and "retry suppressed" in result.error
     assert target.exists()
     assert len(runtime.calls) == 1
+
+
+def _configured_max_turns(node) -> int:
+    agent = node.agents["executor"]
+    deliver = agent.definition.deliver
+    return agent.max_turns or (deliver.max_turns if deliver else DEFAULT_MAX_TURNS)
+
+
+def test_connection_error_retries_then_submits(wf_root):
+    """First RPC connection failure waits 10s and the next run_turn can submit."""
+    node = _setup(wf_root)
+
+    class Flaky(FakeRuntime):
+        def __init__(self):
+            super().__init__(submit={"status": "done", "summary": "s", "artifacts": ["out/p.md"]})
+            self.turns = 0
+
+        def request(self, method, params=None, *, timeout=0):
+            if method == "session.run_turn":
+                self.turns += 1
+                if self.turns == 1:
+                    self.calls.append((method, params or {}))
+                    raise RuntimeError("Connection error.")
+            return super().request(method, params, timeout=timeout)
+
+    waits: list[int] = []
+    runtime = Flaky()
+    driver = PiDriver(wf_root, MODEL, runtime=runtime)
+    driver._sleep = waits.append
+    result = driver.run_turn(_req(wf_root, node))
+    assert waits == [10]
+    assert runtime.turns == 2
+    assert [m for m, _ in runtime.calls].count("session.run_turn") == 2
+    assert result.submit["status"] == "done" and result.error == "" and not result.fatal
+    created = next(p for m, p in runtime.calls if m == "session.create")
+    settle = created["launch_spec"]["turn_context"]["settle"]
+    assert settle["max_turns"] == _configured_max_turns(node)
+    assert MODEL_RETRY_DELAYS_S == (10, 30, 60)
+    assert settle["model_retry_delays_s"] == list(MODEL_RETRY_DELAYS_S)
+    assert CONNECTION_RETRY_DELAYS_S == (10, 30)
+
+
+def test_connection_error_exhausted_stays_nonfatal(wf_root):
+    node = _setup(wf_root)
+
+    class Always(FakeRuntime):
+        def request(self, method, params=None, *, timeout=0):
+            if method == "session.run_turn":
+                self.calls.append((method, params or {}))
+                raise RuntimeError("Connection error.")
+            return super().request(method, params, timeout=timeout)
+
+    waits: list[int] = []
+    runtime = Always()
+    driver = PiDriver(wf_root, MODEL, runtime=runtime)
+    driver._sleep = waits.append
+    result = driver.run_turn(_req(wf_root, node))
+    assert waits == [10, 30]
+    assert [m for m, _ in runtime.calls].count("session.run_turn") == 3
+    assert "Connection error" in result.error and not result.fatal and not result.aborted
+
+
+def test_connection_retry_skips_auth_timeout_and_503(wf_root):
+    node = _setup(wf_root)
+    assert is_connection_error("Connection error.")
+    assert not is_connection_error("503 Service Unavailable")
+    assert not is_connection_error("timed out")
+    assert not is_connection_error("401 Unauthorized")
+    for message, fatal in (("401 Unauthorized", True), ("timed out", False), ("503 Service Unavailable", False)):
+        class Once(FakeRuntime):
+            def request(self, method, params=None, *, timeout=0, message=message):
+                if method == "session.run_turn":
+                    self.calls.append((method, params or {}))
+                    raise RuntimeError(message)
+                return super().request(method, params, timeout=timeout)
+
+        waits: list[int] = []
+        runtime = Once()
+        driver = PiDriver(wf_root, MODEL, runtime=runtime)
+        driver._sleep = waits.append
+        result = driver.run_turn(_req(wf_root, node))
+        assert waits == []
+        assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
+        assert message in result.error
+        assert result.fatal is fatal
+
+
+def test_connection_retry_aborts_when_cancel_is_still_active(wf_root):
+    node = _setup(wf_root)
+
+    class ActiveOnCancel(FakeRuntime):
+        def request(self, method, params=None, *, timeout=0):
+            self.calls.append((method, params or {}))
+            if method == "session.run_turn":
+                raise RuntimeError("Connection error.")
+            if method == "session.cancel":
+                return {"cancelled": True, "was_active": True}
+            return self.result
+
+    waits: list[int] = []
+    runtime = ActiveOnCancel()
+    driver = PiDriver(wf_root, MODEL, runtime=runtime)
+    driver._sleep = waits.append
+    result = driver.run_turn(_req(wf_root, node))
+    assert waits == []
+    assert result.aborted and "retry suppressed" in result.error
+    assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
+
+
+def test_connection_error_after_submit_reads_file_without_second_prompt(wf_root):
+    node = _setup(wf_root)
+
+    class WriteThenDrop(FakeRuntime):
+        def request(self, method, params=None, *, timeout=0):
+            result = super().request(method, params, timeout=timeout)
+            if method == "session.run_turn":
+                raise RuntimeError("Connection error.")
+            return result
+
+    waits: list[int] = []
+    runtime = WriteThenDrop(submit={"status": "done", "summary": "kept", "artifacts": ["out/p.md"]})
+    driver = PiDriver(wf_root, MODEL, runtime=runtime)
+    driver._sleep = waits.append
+    result = driver.run_turn(_req(wf_root, node))
+    assert waits == []
+    assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
+    assert result.submit["summary"] == "kept" and result.error == ""

@@ -225,7 +225,39 @@ def test_t2_skill_keeps_composition_and_proxy_rules() -> None:
     assert "采购粒度" in flow
     assert "合理的整体代理" in flow
     assert "本身不等于必须分解" in flow
-    assert "必要缺口" in review and "不得 approve" in review
+    assert "fictive-X or fictive-Y (either)" in flow
+    assert "替代选择" in flow and "替代选择" in review
+    assert "不要靠改措辞把必要缺口说成已覆盖" in flow
+    for phrase in ("not_mentioned", "explicit_conflict", "封闭", "功能部件"):
+        assert phrase in flow
+    # The prescribed review paragraph names this check as 一部分材料或工序, not 功能部件.
+    for phrase in ("not_mentioned", "explicit_conflict", "封闭", "一部分材料或工序"):
+        assert phrase in review
+    assert "不得因未覆盖其余分支" in review
+    assert "不要默认拒绝" in review
+    evidence = _text(REVIEW_EVIDENCE)
+    assert "必须 reject" in evidence and "必须 approve" in evidence
+    for path in (
+        MAP_FLOW,
+        MAP_REVIEW,
+        REPO / "harness/rules/lca/pcfbench-mapping-agentic.yaml",
+    ):
+        text = _text(path)
+        assert "功能部件" not in text and "封闭名单" not in text
+    banned = ("金标", "triage-", "glycine", "NaCl", "SXS")
+    rule = _text(REPO / "harness/rules/lca/pcfbench-triage-agentic.yaml")
+    for text in (flow, review, rule):
+        for word in banned:
+            assert word not in text
+        assert re.search(r"(?i)(map|triage)-[0-9a-f]{8}", text) is None
+    _, bom_nodes = load_workflow(REPO, "bom-extract-04")
+    bom = Injector(REPO)
+    for agent in bom_nodes[0].agents:
+        system = bom.system(bom_nodes[0], agent)
+        assert "功能部件" not in system
+        assert "explicit_conflict" not in system
+        assert "封闭名单" not in system
+        assert "Apply these checks to the MARKET only" not in system
 
 
 def test_t3_skill_does_not_treat_first_hit_as_correct() -> None:

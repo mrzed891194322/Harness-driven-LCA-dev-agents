@@ -32,8 +32,9 @@ SYNTHETIC_PAIRS = {
 # Text-contract pairs for evidence / review (no runtime classifier).
 REVIEW_EVIDENCE_PAIRS = [
     ("explicit_cover", "not_mentioned"),
-    ("纠正证据", "改判 `should_map`"),
+    ("explicit_conflict", "一部分材料或工序"),
     ("分解未闭合", "改判 true"),
+    ("不得因未覆盖其余分支", "不要默认拒绝"),
 ]
 
 
@@ -217,6 +218,54 @@ def test_terminal_turn_budget_is_t2_t3_only(
         assert "deliverable_files" not in settle
     assert files[0] == files[1]
     assert settle["require_submit"] is (agent != "executor" or node.kind(agent) is not None)
+
+
+def test_attribute_comparison_stays_in_t2_skills_and_out_of_t1_t3() -> None:
+    """R1–R5 live in the T2 triage rule and both T2 skills. T1 injection and T3 mapping stay clear."""
+    flow = _skill_text(FLOW_SKILL)
+    review = _skill_text(REVIEW_SKILL)
+    rule = load_rule(REPO, AGENTIC_RULE).prompt
+    mapping_rule = load_rule(REPO, MAPPING_RULE).prompt
+    mapping_flow = _skill_text(REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md")
+    mapping_review = _skill_text(REPO / "harness/tools/skills/lci-mapping-review/SKILL.md")
+    evidence = _skill_text(REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md")
+    for phrase in ("not_mentioned", "explicit_conflict", "封闭", "功能部件"):
+        assert phrase in flow
+    # The prescribed review paragraph names this check as 一部分材料或工序, not 功能部件.
+    for phrase in ("not_mentioned", "explicit_conflict", "封闭", "一部分材料或工序"):
+        assert phrase in review
+    assert "fictive-X or fictive-Y (either)" in flow
+    assert "替代选择" in flow and "替代选择" in review
+    assert "采购粒度" in flow
+    assert "合理的整体代理" in flow
+    assert "本身不等于必须分解" in flow
+    assert "不得因未覆盖其余分支" in review
+    assert "不要默认拒绝" in review
+    assert "Apply these checks to the MARKET only" in rule
+    assert "not_mentioned" in rule and "explicit_conflict" in rule
+    assert "必须 reject" in evidence and "必须 approve" in evidence
+    for text in (mapping_rule, mapping_flow, mapping_review):
+        assert "功能部件" not in text
+        assert "封闭名单" not in text
+        assert "Apply these checks to the MARKET only" not in text
+    banned = ("金标", "glycine", "jute", "silicon", "cationic", "polyvinyl", "NaCl", "SXS", "triage-")
+    for text in (flow, review, rule):
+        for word in banned:
+            assert word not in text
+    _, nodes = load_workflow(REPO, "bom-extract-04")
+    node = nodes[0]
+    inj = Injector(REPO)
+    markers = (
+        "explicit_conflict",
+        "not_mentioned",
+        "功能部件",
+        "封闭名单",
+        "Apply these checks to the MARKET only",
+    )
+    for agent in node.agents:
+        system = inj.system(node, agent)
+        for marker in markers:
+            assert marker not in system
 
 
 def test_lci_triage_01_uses_official_rule_not_agentic() -> None:

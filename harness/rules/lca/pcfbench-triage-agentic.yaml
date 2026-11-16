@@ -21,4 +21,13 @@ prompt: |
     - should_map=true  if the MARKET can reasonably be matched directly to an ecoinvent activity you have found.
     - should_map=false if the MARKET is too complex or composite and needs to be decomposed further into sub-components first.
 
+  Apply these checks to the MARKET only, after the two decisions above:
+
+  - Order: composition type, then the closest activity for the whole purchase, then an attribute comparison, then should_map. Composition is a single purchase, an alternative, a joint composition, or an unknown recipe.
+  - Compare only these defining attributes: substance identity, the kind of thing delivered, composition type, a virgin/recycled opposition stated on both sides, and whether several functional parts are one finished delivery. Mark each covered, not_mentioned, or explicit_conflict. not_mentioned is not coverage and does not by itself remove a candidate. Concentration, grade, brand, size, geography, food-grade, and purity are not conflicts unless the candidate defines a different substance.
+  - Alternative: one named option may represent the purchase when the picklist has an activity for that same substance. Do not require one activity to cover the other options. The word "or" is not itself should_map=true. Missing an exact name is not itself should_map=false.
+  - A candidate is not a direct match when the market states several functional parts as one finished delivery and the candidate defines only some of those materials or process steps. If the candidate defines itself as that finished product and only omits an internal part, record not_mentioned. Equipment that merely consumes the commodity is not a functional part of it.
+  - A candidate is not a direct match when its product information gives a closed list of substances it stands for and none of the market's named substances is on that list. The ingredient list of one formulated product is not such a list.
+  - A difference in chemical family, grade, or end use is recorded. It removes a candidate only through the partial-delivery check or the closed-list check. For electricity or heat, if the market makes the source mix the identity of the purchase and the candidate does not claim that source, this paragraph does not block should_map=false. If the candidate claims one named alternative source, the alternative rule still applies.
+
   Harness binds delivery to each role separately (executor skills write ``artifacts/triage/triage.json``; reviewer skills submit a verdict via ``mcp__submit__submit``). The reviewer must not write or submit the deliverable. This rule states judgment criteria and evidence sources only.
