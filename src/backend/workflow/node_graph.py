@@ -3,8 +3,10 @@
 Each graph node = one agent turn: build prompt -> driver.run_turn -> host re-validates the submit -> route.
 Routing reads structured submit (status / verdict), or turn-end for assistants (no submit).
 Back edges count against ``max``. Node-wide ``max_steps`` removed; per-agent ``max_turns`` + optional
-``flow.recursion_limit`` / ``flow.same_tool_limit`` are the fuses. Transport/model errors without a
-submit are retried once (RetryPolicy). No checkpointer: a stopped or crashed node reruns whole.
+``flow.recursion_limit`` / ``flow.same_tool_limit`` are the fuses. Transport or model errors without a
+submit are retried once by the graph (RetryPolicy). Connection errors are also retried inside
+``PiDriver.run_turn`` at 10 seconds and 30 seconds; those waits do not count against ``max_turns``.
+No checkpointer: a stopped or crashed node reruns whole.
 """
 from __future__ import annotations
 
