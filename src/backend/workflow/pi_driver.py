@@ -36,6 +36,30 @@ FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
 
 
+def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
+    """MCP tool ids granted to this agent, excluding submit.
+
+    Verdict agents with no ``mcp_allow`` keep the server's ``readonly_tools``.
+    An explicit ``mcp_allow`` list is used as written for every role.
+    """
+    spec = node.agents[agent]
+    allowed: list[str] = []
+    for name in spec.tools.mcp:
+        cfg_path = root / layout.TOOLS_MCP / name / "v5.yaml"
+        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        whitelist = spec.tools.mcp_allow.get(name)
+        if node.kind(agent) == "verdict" and not whitelist and cfg.get("readonly_tools"):
+            whitelist = list(cfg["readonly_tools"])
+        if whitelist:
+            allowed += [f"mcp__{name}__{t}" for t in whitelist if t not in (cfg.get("deny_tools") or [])]
+        elif cfg.get("deny_tools"):
+            allowed += [f"mcp__{name}__{t}" for t in (cfg.get("readonly_tools") or [])]
+            allowed += [f"mcp__{name}__{t}" for t in (cfg.get("write_tools") or [])]
+        else:
+            allowed.append(f"mcp__{name}__*")
+    return allowed
+
+
 def effective_file_tools(node, agent: str) -> list[str]:
     """File tools from access.write.produces and deliver.submit kind (not slot names)."""
     if node.is_writer(agent):
@@ -93,18 +117,7 @@ class PiDriver:
             env = {"PYTHONPATH": str(self.root), **{k: str(v) for k, v in (cfg.get("env") or {}).items()}}
             bindings[name] = {"command": command, "args": args, "env": env,
                               "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000, "exposure": "direct"}
-            whitelist = agent.tools.mcp_allow.get(name)
-            if req.node.kind(req.agent) == "verdict" and not whitelist and cfg.get("readonly_tools"):
-                whitelist = list(cfg["readonly_tools"])
-            if whitelist:
-                allowed += [f"mcp__{name}__{t}" for t in whitelist if t not in (cfg.get("deny_tools") or [])]
-            elif cfg.get("deny_tools"):
-                # explicit list of everything except denied tools is not known statically;
-                # fall back to the read-only list plus write tools named in the config
-                allowed += [f"mcp__{name}__{t}" for t in (cfg.get("readonly_tools") or [])]
-                allowed += [f"mcp__{name}__{t}" for t in (cfg.get("write_tools") or [])]
-            else:
-                allowed.append(f"mcp__{name}__*")
+        allowed += mcp_permission_tools(self.root, req.node, req.agent)
         return bindings, allowed
 
     # ---------- launch spec ----------

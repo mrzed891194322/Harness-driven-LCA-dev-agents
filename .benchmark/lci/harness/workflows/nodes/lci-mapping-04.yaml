@@ -16,7 +16,7 @@ agents:
     agent: .benchmark/lci/harness/workflows/agents/lci-mapping-executor-04.yaml
     max_turns: 100
     tools:
-      skills: [lci-mapping-flow-04]
+      skills: [pcfbench-executor-note, lci-mapping-flow-04]
       mcp: [pcfbench_ecoinvent]
     rules:
       - rules/delivery/read-skills-first.yaml
@@ -24,10 +24,10 @@ agents:
   reviewer:
     agent: .benchmark/lci/harness/workflows/agents/lci-mapping-reviewer-04.yaml
     tools:
-      skills: [lci-mapping-review]
+      skills: [pcfbench-review-evidence, lci-mapping-review]
       mcp: [pcfbench_ecoinvent]
       mcp_allow:
-        pcfbench_ecoinvent: [inspect_ecoinvent]
+        pcfbench_ecoinvent: [search_ecoinvent, inspect_ecoinvent]
     rules:
       - rules/delivery/read-skills-first.yaml
       - rules/lca/pcfbench-mapping-agentic.yaml

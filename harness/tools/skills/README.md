@@ -16,10 +16,12 @@
 | `bom-claims-ops` | （档内保留；04 不挂） | 单位 / 只交所问 / 交卷 |
 | `bom-claims-best` | （无挂接） | **兼容别名** |
 | `lci-mapping-best` | `lci-mapping-04`（历史） | 04 改用 `lci-mapping-flow-04` + `lci-mapping-review` |
+| `pcfbench-executor-note` | `lci-triage-04` / `lci-mapping-04` executor | 决策记录（候选、证据、为何选定）；不是交付物 |
+| `pcfbench-review-evidence` | `lci-triage-04` / `lci-mapping-04` reviewer | 先独立检索并写下裁定，再比对交付物；与执行者相同的只读 search/inspect |
 | `lci-mapping-flow-04` | `lci-mapping-04` | executor |
 | `lci-mapping-review` | `lci-mapping-04` | reviewer |
-| `lci-triage-flow-04` | `lci-triage-04` executor | 写 triage 前双轴 checklist → 合成 should_map |
-| `lci-triage-review` | `lci-triage-04` reviewer | 手检 picklist 逐字 + FP/FN 闸；knowledge picklist + MCP 仅 `inspect_ecoinvent` |
+| `lci-triage-flow-04` | `lci-triage-04` executor | 组成口径后写 triage.json；决策记录见 `pcfbench-executor-note` |
+| `lci-triage-review` | `lci-triage-04` reviewer | 分流口径；取证顺序见 `pcfbench-review-evidence`；search + inspect |
 | `lci-triage-best` | （无挂接） | 兼容保留；04 已改 flow/review 分挂 |
 
 04 executor/reviewer 另挂 MCP `pcfbench_ecoinvent`（见 `harness/tools/mcp/pcfbench_ecoinvent/README.md`）。

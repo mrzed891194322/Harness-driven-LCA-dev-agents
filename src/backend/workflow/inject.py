@@ -186,8 +186,9 @@ class Injector:
         system_ok = bool(system_text.strip()) and not system_errors
 
         tools = node.agents[agent].tools
-        from backend.workflow.pi_driver import effective_file_tools
+        from backend.workflow.pi_driver import effective_file_tools, mcp_permission_tools
         file_tools = effective_file_tools(node, agent)
+        mcp_tools = mcp_permission_tools(self.root, node, agent)
         # Report tools must match real MCP/permission: submit only for primary or verdict.
         report_file_tools = list(file_tools) + ([layout.SUBMIT_TOOL] if node.kind(agent) is not None else [])
         skill_rows: list[dict[str, Any]] = []
@@ -229,6 +230,7 @@ class Injector:
                 "label": "工具",
                 "file_tools": report_file_tools,
                 "mcp": list(tools.mcp),
+                "mcp_tools": mcp_tools,
                 "skills": skill_rows,
                 "errors": tool_errors,
             },
@@ -319,6 +321,15 @@ class Injector:
                  f"- 文件工具：{tool_bits}；{finish}"]
         if tools.mcp:
             lines.append("- MCP：" + "、".join(tools.mcp))
+        # Explicit allow-lists are part of the model-facing tool list. Verdict
+        # readonly fallback stays in the permission policy only, so roles without
+        # mcp_allow (including T1) keep their previous system-prompt line.
+        if any(tools.mcp_allow.get(name) for name in tools.mcp):
+            from backend.workflow.pi_driver import mcp_permission_tools
+
+            listed = mcp_permission_tools(self.root, node, agent)
+            if listed:
+                lines.append("- MCP 工具：" + "、".join(listed))
         for skill in tools.skills:
             rel, label = _skill_prompt_path(skill)
             lines.append(f"- 技能 {label}：`{rel}`（需要时自己读取）")
@@ -420,11 +431,21 @@ class Injector:
         out.append(_section("host_feedback", fb_body))
         if role == "reviewer" and attempt > 1:
             # Cursor B: re-review must newly submit; prior reject issues optional.
-            parts = [
-                "执行者已按上轮 issues 改过产物；请重读当前交付文件，"
-                f"**本回合必须再次调用 {layout.SUBMIT_TOOL} 提交新的 verdict**；"
-                "上轮已接受的 verdict 不算本回合交付。"
-            ]
+            # T2/T3 04 form a new independent ruling before re-reading the deliverable.
+            # Other nodes, including T1, keep the previous wording.
+            if node.id in ("lci-triage-04", "lci-mapping-04"):
+                parts = [
+                    "执行者已按上轮 issues 改过产物。复审必须重新独立裁定，不得因为已经 reject 过而降低标准。",
+                    "先读 `<plan>`，独立检索并在审核笔记写下独立裁定，然后再读当前交付物比对。",
+                    f"**本回合必须再次调用 {layout.SUBMIT_TOOL} 提交新的 verdict**；"
+                    "上轮已接受的 verdict 不算本回合交付。",
+                ]
+            else:
+                parts = [
+                    "执行者已按上轮 issues 改过产物；请重读当前交付文件，"
+                    f"**本回合必须再次调用 {layout.SUBMIT_TOOL} 提交新的 verdict**；"
+                    "上轮已接受的 verdict 不算本回合交付。"
+                ]
             if rework:
                 parts.append("上轮 reject 要点：\n" + rework.strip())
             out.append(_section("re_review", "\n\n".join(parts)))
@@ -493,6 +514,8 @@ def render_session_injection_md(report: dict[str, Any]) -> str:
         elif key == "tools":
             lines.append(f"- 文件工具：{', '.join(sec.get('file_tools') or []) or '（无）'}")
             lines.append(f"- MCP：{', '.join(sec.get('mcp') or []) or '（无）'}")
+            if sec.get("mcp_tools"):
+                lines.append(f"- MCP 工具：{', '.join(sec.get('mcp_tools') or [])}")
             skills = sec.get("skills") or []
             if not skills:
                 lines.append("- 技能：（无）")
@@ -616,6 +639,7 @@ def injection_event_payload(report: dict[str, Any], *, session_doc: str = "") ->
                 {
                     "file_tools": sec.get("file_tools") or [],
                     "mcp": sec.get("mcp") or [],
+                    "mcp_tools": sec.get("mcp_tools") or [],
                     "skills": sec.get("skills") or [],
                 }
             )
