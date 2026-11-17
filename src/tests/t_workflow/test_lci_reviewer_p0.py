@@ -17,9 +17,12 @@ from tests.t_workflow.conftest import REPO
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
 RIGHT = "harness/knowledge/inputs/ecoinvent_picklist.jsonl"
+# fourfix-business-20261117: 04 审核者额外获得只读 check_picklist。
+# 字符串不同不再强制 reject，但可核事实的必须 approve / 必须 reject 仍保留。
 READONLY = (
     "mcp__pcfbench_ecoinvent__search_ecoinvent",
     "mcp__pcfbench_ecoinvent__inspect_ecoinvent",
+    "mcp__pcfbench_picklist_check__check_picklist",
 )
 
 PROMPT_FILES = [
