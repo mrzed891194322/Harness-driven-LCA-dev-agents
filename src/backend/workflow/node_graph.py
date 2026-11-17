@@ -4,9 +4,24 @@ Each graph node = one agent turn: build prompt -> driver.run_turn -> host re-val
 Routing reads structured submit (status / verdict), or turn-end for assistants (no submit).
 Back edges count against ``max``. Node-wide ``max_steps`` removed; per-agent ``max_turns`` + optional
 ``flow.recursion_limit`` / ``flow.same_tool_limit`` are the fuses. Transport or model errors without a
-submit are retried once by the graph (RetryPolicy). Connection errors are also retried inside
-``PiDriver.run_turn`` at 10 seconds and 30 seconds; those waits do not count against ``max_turns``.
+submit and without ``abort_reason`` are retried once by the graph (RetryPolicy, ``max_attempts=2``).
 No checkpointer: a stopped or crashed node reruns whole.
+
+Connection-error budgets (the two paths are alternatives, not a product):
+
+* Provider path, one host turn: settle_guard waits 10s, 30s, 60s, then a fourth provider
+  error sets ``abort_reason=model_error``. That return is not an RPC exception, so
+  ``PiDriver`` does not also apply its 10s/30s RPC waits.
+* Flow path, T2/T3 orchestrator and reviewer only: after that exhaustion, one more host
+  turn (``FLOW_CONNECTION_MAX_ATTEMPTS=2``). The second turn has its own settle_guard
+  budget. Worst case on this path: 2 × 4 = 8 provider requests, waits
+  2 × (10+30+60) seconds plus one existing graph ``retry_interval`` (default 2s).
+* RPC path, unchanged: ``session.run_turn`` raises, ``PiDriver`` waits 10s then 30s
+  (3 calls), then the graph retries that function once. Worst case: 2 × 3 = 6 RPCs.
+  settle_guard waits do not run on a raised RPC.
+* Shared graph cap: ``max_attempts=2``. A provider retry and an RPC retry cannot open
+  a third graph attempt. Auth, quota, capacity, and timeout with ``model_error`` are
+  not flow-retried. An existing artifact without submit is not success. T1 is unchanged.
 """
 from __future__ import annotations
 
@@ -20,9 +35,10 @@ from langgraph.graph import END, StateGraph
 from langgraph.types import RetryPolicy
 
 from backend.workflow import layout
-from backend.workflow.config import SUBMIT_FIELD, TERMINALS, Node, Spec
-from backend.workflow.events import EventLog
 from backend.workflow.checks import review_claims_gate_errors
+from backend.workflow.config import SUBMIT_FIELD, TERMINALS, Node, Spec
+from backend.workflow.connection_errors import is_confirmed_connection_error
+from backend.workflow.events import EventLog
 from backend.workflow.inject import injection_event_payload, write_session_injection_doc
 from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest
 
@@ -35,6 +51,11 @@ _ASSIGN_SUMMARY_NODES = frozenset({
     "lci-mapping-01",
     "lci-mapping-04",
 })
+
+# One extra host turn after settle_guard exhausts a confirmed connection error.
+# Equivalent to RetryPolicy max_attempts=2, and it shares that graph cap.
+FLOW_CONNECTION_MAX_ATTEMPTS = 2
+_FLOW_CONNECTION_AGENTS = frozenset({"orchestrator", "reviewer"})
 
 
 class TransientTurnError(RuntimeError):
@@ -125,10 +146,19 @@ def _submit_event(sub: dict) -> dict:
     return keep
 
 
+def _t2_t3_connection_flow(node_id: str, agent: str) -> bool:
+    """T2/T3 reviewer and orchestrator only. T1 and executors stay on the old path."""
+    if agent not in _FLOW_CONNECTION_AGENTS:
+        return False
+    return node_id.startswith("lci-triage-") or node_id.startswith("lci-mapping-")
+
+
 class NodeGraph:
     def __init__(self, node: Node, ctx: NodeContext) -> None:
         self.node, self.ctx = node, ctx
         self.art = ctx.workspace / "artifacts"
+        # Agents whose current graph attempt already spent the one connection retry.
+        self._conn_flow_open: set[str] = set()
         graph = StateGraph(NodeState)
         retry = RetryPolicy(max_attempts=2, initial_interval=ctx.retry_interval, jitter=False,
                             retry_on=TransientTurnError)
@@ -281,12 +311,20 @@ class NodeGraph:
             ev.emit("turn_end", submitted=result.submit is not None, abort_reason=result.abort_reason,
                     error=result.error[:500], aborted=result.aborted, nudges=result.nudges)
             if result.fatal:
+                self._conn_flow_open.discard(agent)
                 raise NodeFatal(f"{node.run_key} 致命错误：{result.error}")
+            if result.submit is not None:
+                self._conn_flow_open.discard(agent)
             if result.submit is None:
                 if ctx.stop_requested():
                     raise NodeStopped(f"{node.run_key} 被用户停止（{agent} 第 {attempt} 轮中断）")
+                flow = self._connection_flow_decision(agent, result, ev)
+                if flow == "retry":
+                    raise TransientTurnError(result.error or "connection error")
                 if result.error and not result.abort_reason and not result.aborted:
+                    self._conn_flow_open.discard(agent)
                     raise TransientTurnError(result.error)
+                self._conn_flow_open.discard(agent)
                 if kind is None and not result.aborted and not result.abort_reason:
                     # assistant: turn end without submit → unconditional route
                     attempts[agent] = attempt
@@ -296,6 +334,12 @@ class NodeGraph:
                     return update
                 why = result.abort_reason or ("aborted" if result.aborted else "no_submit")
                 detail = f"no_submit: {agent} 未成功提交（{why}）" + (f"：{result.error}" if result.error else "")
+                if flow == "exhausted":
+                    detail += (
+                        f"；连接中断，流程层已重试 1 次仍失败"
+                        f"（flow_attempt={FLOW_CONNECTION_MAX_ATTEMPTS}/{FLOW_CONNECTION_MAX_ATTEMPTS}，"
+                        f"classification=connection）"
+                    )
                 return {"attempts": {**attempts, agent: attempt}, "step": step,
                         "outcome": {"kind": "failed", "reason": detail, "code": why}}
             if kind is None:
@@ -365,6 +409,42 @@ class NodeGraph:
             return update
 
         return fn
+
+    def _connection_flow_decision(self, agent: str, result, ev) -> str:
+        """``retry`` raises one graph retry; ``exhausted`` keeps the original no_submit.
+
+        An artifact on disk does not count: this only runs when ``submit`` is missing.
+        Auth, quota, capacity, and timeout are not confirmed connection errors.
+        """
+        if result.submit is not None or result.fatal:
+            return ""
+        if result.abort_reason != "model_error":
+            return ""
+        if not _t2_t3_connection_flow(self.node.id, agent):
+            return ""
+        if not is_confirmed_connection_error(result.error):
+            return ""
+        original = (result.error or "")[:500]
+        if agent not in self._conn_flow_open:
+            self._conn_flow_open.add(agent)
+            ev.emit(
+                "connection_flow_retry",
+                classification="connection",
+                flow_attempt=1,
+                max_attempts=FLOW_CONNECTION_MAX_ATTEMPTS,
+                abort_reason=result.abort_reason,
+                error=original,
+            )
+            return "retry"
+        ev.emit(
+            "connection_flow_exhausted",
+            classification="connection",
+            flow_attempt=FLOW_CONNECTION_MAX_ATTEMPTS,
+            max_attempts=FLOW_CONNECTION_MAX_ATTEMPTS,
+            abort_reason=result.abort_reason,
+            error=original,
+        )
+        return "exhausted"
 
     def _remember_assign_summary(
         self, agent: str, sub: dict, state: NodeState, update: dict, attempt: int

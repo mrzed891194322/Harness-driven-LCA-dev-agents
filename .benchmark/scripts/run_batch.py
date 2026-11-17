@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import mimetypes
 import re
@@ -33,6 +34,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / ".benchmark" / "scripts"))
 import pcfbench_case_inputs as pci  # noqa: E402
+from token_aggregate import aggregate_token_rows  # noqa: E402
 
 DEFAULT_API = "http://127.0.0.1:8800"
 DEFAULT_WORKFLOW = "bom-extract-03"
@@ -369,19 +371,27 @@ def collect_token_usage(
     return _finalize_tokens(bucket)
 
 
-def sum_token_field(rows: list[dict[str, Any]], key: str) -> int | str:
-    """Batch total for one token field; unavailable if no case had a number."""
-    total = 0
-    any_num = False
-    for row in rows:
-        tok = row.get("tokens")
-        if not isinstance(tok, dict):
-            continue
-        val = tok.get(key)
-        if isinstance(val, int):
-            total += val
-            any_num = True
-    return total if any_num else TOKEN_UNAVAILABLE
+def sum_token_field(rows: list[dict[str, Any]], key: str) -> int | float | str:
+    """Complete total only. A mix of numbers and unavailable is not a total."""
+    field = aggregate_token_rows(rows, keys=(key,))["fields"][key]
+    if field["complete"] and field["known"] is not None:
+        return field["known"]
+    return TOKEN_UNAVAILABLE
+
+
+def _connection_errors():
+    """Load the classifier without importing backend.workflow (that pops env keys)."""
+    name = "harness_connection_errors"
+    cached = sys.modules.get(name)
+    if cached is not None:
+        return cached
+    path = REPO / "src" / "backend" / "workflow" / "connection_errors.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec is not None and spec.loader is not None
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def resolve_workspace(repo: Path) -> Path:
@@ -702,6 +712,77 @@ def sleep_with_log(tee: Tee, seconds: float, why: str) -> None:
         return
     tee.log(f"PACE sleep_s={seconds:.0f} reason={why}")
     time.sleep(seconds)
+
+
+class ConnectionCircuit:
+    """Consecutive terminal connection failures: backoff between cases, then stop.
+
+    Opening the circuit does not rerun failed cases. 429 streaks are separate.
+    ``threshold <= 0`` disables both the backoff and the stop.
+    """
+
+    def __init__(self, threshold: int, base_s: float, max_s: float) -> None:
+        self.threshold = threshold
+        self.base_s = base_s
+        self.max_s = max_s
+        self.streak = 0
+        self.opened = False
+        self.reason = ""
+        self.last_error = ""
+        self.not_started: list[str] = []
+
+    def backoff_s(self) -> float:
+        if self.streak <= 0:
+            return 0.0
+        return min(self.max_s, self.base_s * (2 ** (self.streak - 1)))
+
+    def observe(self, row: dict[str, Any]) -> str:
+        if self.opened:
+            return "open"
+        if row.get("terminal_connection"):
+            self.streak += 1
+            self.last_error = str(row.get("notes") or "")[:300]
+            if self.threshold > 0 and self.streak >= self.threshold:
+                self.opened = True
+                self.reason = (
+                    "consecutive_terminal_connection_errors "
+                    f"streak={self.streak} threshold={self.threshold}"
+                )
+                return "open"
+            return "connection"
+        self.streak = 0
+        return "reset"
+
+
+def inter_case_waits(
+    *,
+    pace_s: float,
+    rate_streak: int,
+    rate_base_s: float,
+    rate_max_s: float,
+    circuit: ConnectionCircuit,
+) -> list[tuple[float, str]]:
+    """429 backoff and connection backoff stay on separate counters."""
+    waits: list[tuple[float, str]] = []
+    if pace_s > 0:
+        waits.append((float(pace_s), "pace"))
+    if rate_streak > 0:
+        delay = min(rate_max_s, rate_base_s * (2 ** (rate_streak - 1)))
+        waits.append((delay, f"rate_limit_backoff streak={rate_streak}"))
+    if circuit.threshold > 0 and circuit.streak > 0 and not circuit.opened:
+        waits.append((circuit.backoff_s(), f"connection_backoff streak={circuit.streak}"))
+    return waits
+
+
+def note_case_terminal(
+    rate_streak: int, circuit: ConnectionCircuit, row: dict[str, Any]
+) -> tuple[int, str]:
+    """Update the 429 streak and the connection circuit. Never schedules a rerun."""
+    if row.get("rate_limit"):
+        rate_streak += 1
+    else:
+        rate_streak = 0
+    return rate_streak, circuit.observe(row)
 
 
 def api_multipart(
@@ -1408,6 +1489,10 @@ def run_one(
     if reason:
         notes_parts.append(f"reason={reason}")
 
+    finished_ok = (status or "").lower() == "completed" or bool(success_with_artifact)
+    terminal_connection = _connection_errors().is_terminal_connection_failure(
+        st, success=finished_ok, rate_limit=bool(rate_limit)
+    )
     row = {
         "case": case_id,
         "workflow": workflow,
@@ -1420,6 +1505,7 @@ def run_one(
         "model_disconnect": disc,
         "transient_hit": transient_hit,
         "rate_limit": rate_limit,
+        "terminal_connection": terminal_connection,
         "ops_ok": ops_ok,
         "result_dir": str(out_dir.relative_to(REPO)),
         "notes": "; ".join(notes_parts),
@@ -1498,7 +1584,25 @@ def main(argv: list[str] | None = None) -> int:
         "--backoff-max-s",
         type=float,
         default=300.0,
-        help="单次退避上限秒（默认 300）",
+        help="单次 429 退避上限秒（默认 300）",
+    )
+    parser.add_argument(
+        "--conn-circuit-threshold",
+        type=int,
+        default=3,
+        help="连续终态 Connection error 达到此次数后停止后续案例（默认 3；0 关闭）",
+    )
+    parser.add_argument(
+        "--conn-backoff-base-s",
+        type=float,
+        default=30.0,
+        help="连续终态连接错误的批间退避首段秒（指数倍增；默认 30；与 429 退避分开）",
+    )
+    parser.add_argument(
+        "--conn-backoff-max-s",
+        type=float,
+        default=120.0,
+        help="单次连接错误批间退避上限秒（默认 120）",
     )
     parser.add_argument(
         "--log-dir",
@@ -1514,6 +1618,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.repeat < 1:
         raise SystemExit("--repeat 须 >= 1")
+    if args.conn_circuit_threshold < 0:
+        raise SystemExit("--conn-circuit-threshold 须 >= 0")
+    if args.conn_backoff_base_s < 0 or args.conn_backoff_max_s < 0:
+        raise SystemExit("连接错误退避秒数须 >= 0")
 
     workflow = args.workflow.strip()
     mapping = WORKFLOW_CASE_ROOTS.get(workflow)
@@ -1557,9 +1665,15 @@ def main(argv: list[str] | None = None) -> int:
     log_path = log_dir / f"batch-{workflow}-{ts}.log"
     tee = Tee(log_path)
     script_broken = False
+    circuit_exit = 0
     rows: list[dict[str, Any]] = []
     tip = serve_tip(REPO)
     workspace = resolve_workspace(REPO)
+    circuit = ConnectionCircuit(
+        args.conn_circuit_threshold,
+        args.conn_backoff_base_s,
+        args.conn_backoff_max_s,
+    )
 
     try:
         tee.log(f"=== batch {ts} ===")
@@ -1577,71 +1691,82 @@ def main(argv: list[str] | None = None) -> int:
             f"pace_s={args.pace_s} backoff_base_s={args.backoff_base_s} "
             f"backoff_max_s={args.backoff_max_s}"
         )
+        tee.log(
+            f"conn_circuit_threshold={args.conn_circuit_threshold} "
+            f"conn_backoff_base_s={args.conn_backoff_base_s} "
+            f"conn_backoff_max_s={args.conn_backoff_max_s}"
+        )
         tee.log(f"auto_references={not args.no_auto_references}")
         tee.log(f"early_stop_on_length={bool(args.early_stop_on_length)}")
         rate_streak = 0
         started_any = False
+        schedule = [(case, rep) for case in cases for rep in range(1, args.repeat + 1)]
 
-        for case in cases:
-            for rep in range(1, args.repeat + 1):
-                if started_any:
-                    sleep_with_log(tee, args.pace_s, "pace")
-                    if rate_streak > 0:
-                        delay = min(
-                            args.backoff_max_s,
-                            args.backoff_base_s * (2 ** (rate_streak - 1)),
-                        )
-                        sleep_with_log(
-                            tee, delay, f"rate_limit_backoff streak={rate_streak}"
-                        )
-                tee.log("")
-                tee.log(f"======== CASE {case['id']} repeat={rep}/{args.repeat} ========")
-                try:
-                    row = run_one(
-                        api=api,
-                        case=case,
-                        workflow=workflow,
-                        model=model,
-                        repeat_i=rep,
-                        repeat_n=args.repeat,
-                        category=category,
-                        subcategory=subcategory,
-                        workspace=workspace,
-                        tee=tee,
-                        poll_s=args.poll,
-                        max_s=args.max_s,
-                        auto_references=not args.no_auto_references,
-                        early_stop_on_length=bool(args.early_stop_on_length),
-                    )
-                    rows.append(row)
-                    if row.get("rate_limit"):
-                        rate_streak += 1
-                        tee.log(f"RATE_LIMIT streak={rate_streak}")
-                    else:
-                        rate_streak = 0
-                    if row.get("transient_hit"):
-                        tee.log("TRANSIENT_HIT (no backoff)")
-                except Exception as e:
-                    tee.log(f"CASE_EXCEPTION {case['id']} repeat={rep}: {e}")
-                    tee.log(traceback.format_exc())
-                    rows.append(
-                        {
-                            "case": case["id"],
-                            "workflow": workflow,
-                            "model": model,
-                            "repeat": rep,
-                            "run_id": None,
-                            "status": "script_error",
-                            "claims": False,
-                            "model_disconnect": False,
-                            "transient_hit": False,
-                            "rate_limit": False,
-                            "ops_ok": False,
-                            "notes": f"exception:{e}",
-                        }
-                    )
-                    rate_streak = 0
-                started_any = True
+        for index, (case, rep) in enumerate(schedule):
+            if started_any:
+                for delay, why in inter_case_waits(
+                    pace_s=args.pace_s,
+                    rate_streak=rate_streak,
+                    rate_base_s=args.backoff_base_s,
+                    rate_max_s=args.backoff_max_s,
+                    circuit=circuit,
+                ):
+                    sleep_with_log(tee, delay, why)
+            tee.log("")
+            tee.log(f"======== CASE {case['id']} repeat={rep}/{args.repeat} ========")
+            try:
+                row = run_one(
+                    api=api,
+                    case=case,
+                    workflow=workflow,
+                    model=model,
+                    repeat_i=rep,
+                    repeat_n=args.repeat,
+                    category=category,
+                    subcategory=subcategory,
+                    workspace=workspace,
+                    tee=tee,
+                    poll_s=args.poll,
+                    max_s=args.max_s,
+                    auto_references=not args.no_auto_references,
+                    early_stop_on_length=bool(args.early_stop_on_length),
+                )
+            except Exception as e:
+                tee.log(f"CASE_EXCEPTION {case['id']} repeat={rep}: {e}")
+                tee.log(traceback.format_exc())
+                row = {
+                    "case": case["id"],
+                    "workflow": workflow,
+                    "model": model,
+                    "repeat": rep,
+                    "run_id": None,
+                    "status": "script_error",
+                    "claims": False,
+                    "model_disconnect": False,
+                    "transient_hit": False,
+                    "rate_limit": False,
+                    "terminal_connection": _connection_errors().is_confirmed_connection_error(str(e)),
+                    "ops_ok": False,
+                    "notes": f"exception:{e}",
+                }
+            rows.append(row)
+            if row.get("rate_limit"):
+                tee.log(f"RATE_LIMIT streak={rate_streak + 1}")
+            if row.get("transient_hit"):
+                tee.log("TRANSIENT_HIT (no backoff)")
+            rate_streak, decision = note_case_terminal(rate_streak, circuit, row)
+            if decision == "connection":
+                tee.log(f"CONNECTION_TERMINAL streak={circuit.streak} case={case['id']}")
+            elif decision == "open":
+                circuit.not_started = [item[0]["id"] for item in schedule[index + 1 :]]
+                circuit_exit = 3
+                tee.log(
+                    f"CIRCUIT_OPEN {circuit.reason} last_case={case['id']} "
+                    f"not_started={circuit.not_started} rerun=[]"
+                )
+                tee.log("已跑结果保留；失败题不自动重跑")
+                break
+            started_any = True
 
         tee.log("")
         tee.log("======== SUMMARY ========")
@@ -1678,21 +1803,14 @@ def main(argv: list[str] | None = None) -> int:
                 f"{str(r.get('outcome') or '-'):<14} "
                 f"{r.get('notes', '')}"
             )
-        token_totals = {
-            "input": sum_token_field(rows, "input"),
-            "output": sum_token_field(rows, "output"),
-            "cache": sum_token_field(rows, "cache"),
-            "cache_read": sum_token_field(rows, "cache_read"),
-            "cache_write": sum_token_field(rows, "cache_write"),
-            "prompt": sum_token_field(rows, "prompt"),
-            "completion": sum_token_field(rows, "completion"),
-        }
+        token_totals = aggregate_token_rows(rows)
         tee.log(
             "tokens_total "
-            f"input={token_totals['input']} output={token_totals['output']} "
-            f"cache={token_totals['cache']} "
-            f"(cache_read={token_totals['cache_read']} "
-            f"cache_write={token_totals['cache_write']})"
+            + " ".join(
+                f"{key}=known:{field['known']}/unknown:{field['unknown']}"
+                f"/coverage:{field['coverage']}/complete:{field['complete']}"
+                for key, field in token_totals["fields"].items()
+            )
         )
         summary = {
             "tip": tip,
@@ -1702,6 +1820,18 @@ def main(argv: list[str] | None = None) -> int:
             "pace_s": args.pace_s,
             "backoff_base_s": args.backoff_base_s,
             "backoff_max_s": args.backoff_max_s,
+            "conn_circuit_threshold": args.conn_circuit_threshold,
+            "conn_backoff_base_s": args.conn_backoff_base_s,
+            "conn_backoff_max_s": args.conn_backoff_max_s,
+            "connection_circuit": {
+                "opened": circuit.opened,
+                "streak": circuit.streak,
+                "threshold": circuit.threshold,
+                "reason": circuit.reason,
+                "last_error": circuit.last_error,
+                "not_started": circuit.not_started,
+                "rerun": [],
+            },
             "log": str(log_path.relative_to(REPO)),
             "counts": counts,
             "tokens_total": token_totals,
@@ -1720,7 +1850,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         tee.close()
 
-    return 2 if script_broken else 0
+    return 2 if script_broken else circuit_exit
 
 
 if __name__ == "__main__":
