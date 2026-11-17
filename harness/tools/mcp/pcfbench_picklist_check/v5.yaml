@@ -1,0 +1,8 @@
+# Read-only picklist name check for lci 04. Warn-only; no writes; no verdict.
+id: pcfbench_picklist_check
+command: uv
+args: [run, python, harness/tools/mcp/pcfbench_picklist_check/main.py]
+tool_timeout_sec: 60
+readonly_tools: [check_picklist]
+write_tools: []
+deny_tools: []

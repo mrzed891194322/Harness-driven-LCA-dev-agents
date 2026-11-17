@@ -258,10 +258,17 @@ def test_embeddings_cache_not_model_readable() -> None:
 def test_lci_triage_04_mcp_mounting() -> None:
     node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-04.yaml")
     assert node.agents["orchestrator"].tools.mcp == []
-    assert node.agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
+    # fourfix-business-20261117: 04 执行者与审核者加挂只读清单校验，检索 MCP 仍在。
+    assert node.agents["executor"].tools.mcp == [
+        "pcfbench_ecoinvent",
+        "pcfbench_picklist_check",
+    ]
     assert node.agents["reviewer"].tools.mcp_allow["pcfbench_ecoinvent"] == [
         "search_ecoinvent",
         "inspect_ecoinvent",
+    ]
+    assert node.agents["reviewer"].tools.mcp_allow["pcfbench_picklist_check"] == [
+        "check_picklist",
     ]
     assert node.agents["executor"].max_turns == 100
     assert node.flow.same_tool_limit == 12
@@ -332,6 +339,115 @@ assert names == {{"search_ecoinvent", "inspect_ecoinvent"}}
         cwd=REPO,
         env={**dict(**__import__("os").environ), "PYTHONPATH": str(REPO / "src")},
     )
+
+
+def _write_rows(path: Path, rows: list[dict]) -> None:
+    path.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+
+def test_keyword_default_matches_explicit_25(tmp_path: Path) -> None:
+    rows = [
+        {
+            "activity_uuid_product_uuid": f"n{i:02d}",
+            "activity_name": f"market for item {i:02d}",
+            "reference_product_name": f"item {i:02d}",
+            "product_information": "plain",
+        }
+        for i in range(30)
+    ]
+    rows.append(
+        {
+            "activity_uuid_product_uuid": "info-only",
+            "activity_name": "market for other good",
+            "reference_product_name": "other good",
+            "product_information": "item gloss",
+        }
+    )
+    path = tmp_path / "many.jsonl"
+    _write_rows(path, rows)
+    lib = MaterialLibrary.load_picklist(path)
+    omitted = [m.activity_uuid_product_uuid for m in lib.search_keyword("item")]
+    explicit = [m.activity_uuid_product_uuid for m in lib.search_keyword("item", max_results=25)]
+    assert omitted == explicit
+    assert omitted == [f"n{i:02d}" for i in range(25)]
+    assert "info-only" not in omitted
+    assert [m.activity_uuid_product_uuid for m in lib.search_keyword("gloss")] == ["info-only"]
+    assert lib.search_keyword.__kwdefaults__["max_results"] == 25
+    assert lib.search_combined.__kwdefaults__["max_keyword_search_results"] == 25
+    assert lib.search_combined.__kwdefaults__["max_vector_search_results"] == 10
+    assert SearchMaterialTracker.search_materials.__defaults__ == (25, 10)
+    from harness.tools.mcp.pcfbench_ecoinvent.main import search_ecoinvent
+
+    assert search_ecoinvent.__defaults__ == (25, 10)
+
+
+def test_keyword_intent_does_not_drop_recycled(tmp_path: Path) -> None:
+    rows = [
+        ("v", "sample pellet, virgin", "virgin form"),
+        ("r", "sample pellet, recycled", "recycled form"),
+        ("w", "sample pellet, waste", "waste flow"),
+    ]
+    path = tmp_path / "intent.jsonl"
+    _write_rows(
+        path,
+        [
+            {
+                "activity_uuid_product_uuid": uid,
+                "activity_name": f"market for {name}",
+                "reference_product_name": name,
+                "product_information": info,
+            }
+            for uid, name, info in rows
+        ],
+    )
+    lib = MaterialLibrary.load_picklist(path)
+    assert [m.activity_uuid_product_uuid for m in lib.search_keyword("sample pellet")] == ["v", "r", "w"]
+    recycled = [m.activity_uuid_product_uuid for m in lib.search_keyword("recycled sample pellet")]
+    assert recycled[0] == "r"
+    assert recycled[1:] == ["v", "w"]
+    virgin = [m.activity_uuid_product_uuid for m in lib.search_keyword("virgin sample pellet")]
+    assert virgin[0] == "v" and "r" in virgin
+    waste = [m.activity_uuid_product_uuid for m in lib.search_keyword("waste sample pellet")]
+    assert waste[0] == "w"
+
+
+def test_keyword_dedup_keeps_first_row(tmp_path: Path) -> None:
+    path = tmp_path / "dup.jsonl"
+    _write_rows(
+        path,
+        [
+            {
+                "activity_uuid_product_uuid": "same",
+                "activity_name": "market for first sample",
+                "reference_product_name": "first sample pellet",
+                "product_information": "one",
+            },
+            {
+                "activity_uuid_product_uuid": "same",
+                "activity_name": "market for second sample",
+                "reference_product_name": "second sample pellet",
+                "product_information": "two",
+            },
+        ],
+    )
+    hits = MaterialLibrary.load_picklist(path).search_keyword("sample pellet")
+    assert [m.reference_product_name for m in hits] == ["first sample pellet"]
+
+
+def test_keyword_search_does_not_call_vector_encoder(
+    tiny_picklist: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _boom(*_args: object, **_kwargs: object) -> list[float]:
+        raise AssertionError("vector auth called")
+
+    monkeypatch.setattr(
+        "harness.tools.shared.pcfbench_ecoinvent.library.encode_query",
+        _boom,
+    )
+    lib = _lib(tiny_picklist)
+    assert [m.reference_product_name for m in lib.search_keyword("steel")] == ["beta steel, unalloyed"]
+    combined = lib.search_combined(keyword_queries=["steel"], vector_queries=[])
+    assert [m.reference_product_name for m in combined] == ["beta steel, unalloyed"]
 
 
 def test_real_picklist_row_count() -> None:

@@ -22,7 +22,10 @@ from harness.tools.shared.pcfbench_ecoinvent.descriptions import (  # noqa: E402
     INSPECT_DESCRIPTION,
     SEARCH_DESCRIPTION,
 )
-from harness.tools.shared.pcfbench_ecoinvent.library import MaterialLibrary  # noqa: E402
+from harness.tools.shared.pcfbench_ecoinvent.library import (  # noqa: E402
+    DEFAULT_KEYWORD_LIMIT,
+    MaterialLibrary,
+)
 from harness.tools.shared.pcfbench_ecoinvent.tracker import SearchMaterialTracker  # noqa: E402
 
 mcp = MCPServer("pcfbench_ecoinvent", instructions=SEARCH_DESCRIPTION)
@@ -57,7 +60,7 @@ def _tracker() -> SearchMaterialTracker:
 def search_ecoinvent(
     keyword_queries: list[str],
     vector_queries: list[str],
-    max_keyword_search_results: int = 10,
+    max_keyword_search_results: int = DEFAULT_KEYWORD_LIMIT,
     max_vector_search_results: int = 10,
 ) -> dict[str, Any]:
     return _tracker().search_materials(

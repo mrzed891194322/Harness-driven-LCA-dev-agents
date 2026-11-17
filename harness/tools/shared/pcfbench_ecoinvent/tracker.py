@@ -9,7 +9,10 @@ from typing import Any
 
 from harness.tools.shared.pcfbench_ecoinvent.embed import vector_requires_credentials
 from harness.tools.shared.pcfbench_ecoinvent.paths import default_keyfile
-from harness.tools.shared.pcfbench_ecoinvent.library import MaterialLibrary
+from harness.tools.shared.pcfbench_ecoinvent.library import (
+    DEFAULT_KEYWORD_LIMIT,
+    MaterialLibrary,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +72,7 @@ class SearchMaterialTracker:
         self,
         keyword_queries: list[str],
         vector_queries: list[str],
-        max_keyword_search_results: int = 10,
+        max_keyword_search_results: int = DEFAULT_KEYWORD_LIMIT,
         max_vector_search_results: int = 10,
     ) -> dict[str, Any]:
         new_keyword_queries = [

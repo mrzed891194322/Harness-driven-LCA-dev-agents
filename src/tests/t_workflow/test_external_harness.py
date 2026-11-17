@@ -295,8 +295,15 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].kind("executor") is None
     assert n04[0].kind("reviewer") == "verdict"
     assert n04[0].agents["orchestrator"].tools.mcp == []
-    assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
-    assert n04[0].agents["reviewer"].tools.mcp == ["pcfbench_ecoinvent"]
+    # fourfix-business-20261117: 04 加挂只读 check_picklist，不改变 T1。
+    assert n04[0].agents["executor"].tools.mcp == [
+        "pcfbench_ecoinvent",
+        "pcfbench_picklist_check",
+    ]
+    assert n04[0].agents["reviewer"].tools.mcp == [
+        "pcfbench_ecoinvent",
+        "pcfbench_picklist_check",
+    ]
     assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
         "search_ecoinvent",
         "inspect_ecoinvent",
@@ -364,7 +371,11 @@ def test_lci_mapping_04_mirror_bom_extract_04():
         "pcfbench-review-evidence",
         "lci-mapping-review",
     ]
-    assert n04[0].agents["executor"].tools.mcp == ["pcfbench_ecoinvent"]
+    # fourfix-business-20261117: 映射 04 与分流 04 使用同一只读校验。
+    assert n04[0].agents["executor"].tools.mcp == [
+        "pcfbench_ecoinvent",
+        "pcfbench_picklist_check",
+    ]
     assert n04[0].agents["reviewer"].tools.mcp_allow.get("pcfbench_ecoinvent") == [
         "search_ecoinvent",
         "inspect_ecoinvent",
