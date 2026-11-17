@@ -27,10 +27,10 @@ from backend.core.contracts.session_launch_spec import (
 from backend.workflow import layout
 from backend.workflow.access import compute_scope
 from backend.workflow.config import load_spec
+from backend.workflow.connection_errors import is_auth_error, is_connection_error
 from backend.workflow.events import EventLog
 from backend.workflow.turn import TurnRequest, TurnResult
 
-AUTH_RE = re.compile(r"\b(401|403)\b|api[_ ]?key|unauthori[sz]ed|authentication|expired", re.I)
 FILE_TOOLS_EXEC = ["read", "ls", "grep", "find", "write", "edit"]
 FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
@@ -69,21 +69,11 @@ def effective_file_tools(node, agent: str) -> list[str]:
     return list(FILE_TOOLS_READ)
 
 
-def is_auth_error(text: str) -> bool:
-    return bool(text and AUTH_RE.search(text))
-
-
 # Fast-fail connection errors only. Timeouts and 502/503/504 stay on the graph's single retry.
 # This does not change MODEL_RETRY_DELAYS_S (in-turn provider backoff) or LangGraph max_attempts.
+# These waits apply only when session.run_turn raises. A provider error that returns
+# abort_reason=model_error does not enter this loop (see node_graph flow retry).
 CONNECTION_RETRY_DELAYS_S = (10, 30)
-CONNECTION_RE = re.compile(
-    r"connection error|ECONNRESET|ECONNREFUSED|EAI_AGAIN|socket hang up|fetch failed",
-    re.I,
-)
-
-
-def is_connection_error(text: str) -> bool:
-    return bool(text) and not is_auth_error(text) and bool(CONNECTION_RE.search(text))
 
 
 def _sha(text: str) -> str:
@@ -319,6 +309,8 @@ class PiDriver:
                     streamed.close()
             except Exception as exc:  # noqa: BLE001 - surface as a turn error
                 msg = str(exc)
+                # RPC path only. A returned provider Connection error is not an exception
+                # and must not be retried here as well as in settle_guard and the flow layer.
                 if is_connection_error(msg) and connection_attempt < len(CONNECTION_RETRY_DELAYS_S):
                     if spec.session_key in self.live:
                         try:

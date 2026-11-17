@@ -429,3 +429,24 @@ def test_connection_error_after_submit_reads_file_without_second_prompt(wf_root)
     assert waits == []
     assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
     assert result.submit["summary"] == "kept" and result.error == ""
+
+
+def test_returned_provider_connection_error_does_not_use_rpc_retries(wf_root):
+    """settle_guard already spent 10/30/60. A returned model_error must not add 10/30."""
+    node = _setup(wf_root)
+    runtime = FakeRuntime(result={
+        "status": "error",
+        "message": "Connection error.",
+        "outcome": {"stop_reason": "error", "error_message": "Connection error."},
+        "settle": {"abort_reason": "model_error", "nudges": 0, "model_errors": 3, "log": []},
+    })
+    waits: list[int] = []
+    driver = PiDriver(wf_root, MODEL, runtime=runtime)
+    driver._sleep = waits.append
+    result = driver.run_turn(_req(wf_root, node, agent="reviewer"))
+    assert waits == []
+    assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
+    assert result.submit is None
+    assert result.abort_reason == "model_error"
+    assert result.error == "Connection error."
+    assert not result.fatal
