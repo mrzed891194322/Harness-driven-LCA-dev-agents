@@ -1,0 +1,144 @@
+"""compile_binding pure function (§3.5)."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from backend.workflow.config import Spec
+_LEGACY_WRITER = Path(__file__).with_name("legacy_writer_submit.json")
+
+
+@dataclass
+class SpecBinding:
+    spec: Spec
+    spec_ref: str | dict[str, Any]
+    route_field: str
+    tool_name: str = "submit"
+    tool_description: str = ""
+    input_schema: dict[str, Any] = field(default_factory=dict)
+    outcomes: dict[str, dict[str, Any]] = field(default_factory=dict)
+    binding_hash: str = ""
+    review_target: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "protocol": 3,
+            "spec": {
+                "id": self.spec.id,
+                "version": self.spec.version,
+                "path": self.spec.path,
+                "package_hash": self.spec.package_hash,
+                "form": self.spec.form,
+                "review_target": self.review_target,
+            },
+            "tool": {
+                "name": self.tool_name,
+                "description": self.tool_description,
+                "input_schema": self.input_schema,
+            },
+            "route_field": self.route_field,
+            "outcomes": self.outcomes,
+            "binding_hash": self.binding_hash,
+        }
+
+
+def _canonical(data: object) -> str:
+    return json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _binding_hash(body: dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()
+
+
+def _outcome_enabled(name: str, meta: dict[str, Any], enabled: set[str]) -> bool:
+    if name in enabled:
+        return True
+    pattern = meta.get("pattern")
+    if isinstance(pattern, str):
+        rx = re.compile(pattern)
+        return any(rx.fullmatch(x) for x in enabled)
+    return False
+
+
+def _legacy_writer_overlay(spec: Spec) -> dict[str, Any]:
+    if spec.format != "legacy" or spec.form != "workspace":
+        return {}
+    if spec.submit:
+        return {}
+    raw = json.loads(_LEGACY_WRITER.read_text(encoding="utf-8"))
+    return raw
+
+
+def compile_binding(
+    spec: Spec,
+    out_edges: list[str],
+    *,
+    root: Path | None = None,
+    targets_on_enter: bool | None = None,
+    node_ctx: dict[str, Any] | None = None,
+) -> SpecBinding:
+    """Intersect enabled outcomes with flow edges; emit flat submit schema."""
+    _ = node_ctx
+    submit = dict(spec.submit or {})
+    overlay = _legacy_writer_overlay(spec)
+    if overlay:
+        submit = {**overlay, **submit}
+    route_field = str(submit.get("route_field") or "status")
+    outcomes_raw = dict(submit.get("outcomes") or {})
+    enabled = {w for w in out_edges if w}
+    compiled_outcomes: dict[str, dict[str, Any]] = {}
+    for name, meta in outcomes_raw.items():
+        if not isinstance(meta, dict):
+            continue
+        if not _outcome_enabled(name, meta, enabled):
+            continue
+        compiled_outcomes[name] = copy.deepcopy(meta)
+    template_path = submit.get("template")
+    properties: dict[str, Any] = {}
+    if template_path and spec.path and root is not None:
+        tpath = root / spec.path / str(template_path)
+        if tpath.is_file():
+            tpl = json.loads(tpath.read_text(encoding="utf-8"))
+            properties = dict(tpl.get("properties") or {})
+    elif overlay.get("template_properties"):
+        properties = dict(overlay["template_properties"])
+
+    route_enum = sorted(compiled_outcomes.keys())
+    if route_enum:
+        properties[route_field] = {"type": "string", "enum": route_enum}
+    input_schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": properties,
+        "required": [route_field] if route_enum else [],
+    }
+    review_target = bool((getattr(spec, "on_enter", None) or {}).get("review_target"))
+    if targets_on_enter is not None:
+        review_target = targets_on_enter
+
+    binding = SpecBinding(
+        spec=spec,
+        spec_ref=spec.path or spec.id,
+        route_field=route_field,
+        input_schema=input_schema,
+        outcomes=compiled_outcomes,
+        review_target=review_target,
+    )
+    body = {
+        "route_field": binding.route_field,
+        "outcomes": binding.outcomes,
+        "input_schema": binding.input_schema,
+        "spec_id": spec.id,
+    }
+    binding.binding_hash = _binding_hash(body)
+    return binding
+
+
+ALL_ARTIFACT_OUTCOMES = ["done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"]
+ALL_VERDICT_OUTCOMES = ["approve", "reject", "approve_redo_upstream", "terminate"]
+ALL_HANDOFF_OUTCOMES = ["done", "blocked"]

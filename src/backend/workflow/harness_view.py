@@ -80,13 +80,16 @@ def harness_view(root: Path) -> dict[str, Any]:
             if stem in seen_specs:
                 continue
             seen_specs.add(stem)
-            spec_files.append(p.parent)
+            spec_files.append(p)
     specs = [
         _entry(
             root,
             p,
             "specs",
-            lambda p=p: config.load_spec(root, p.relative_to(root).as_posix()),
+            lambda p=p: config.load_spec(
+                root,
+                (p.parent if p.name == "spec.yaml" else p).relative_to(root).as_posix(),
+            ),
         )
         for p in spec_files
     ]

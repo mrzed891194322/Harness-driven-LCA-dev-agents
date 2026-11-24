@@ -9,6 +9,7 @@ access:
     artifacts: true
   write:
     produces: true
+spec: {from: produces}
 deliver:
   submit: artifact
   spec: null

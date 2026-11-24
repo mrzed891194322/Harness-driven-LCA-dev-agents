@@ -282,6 +282,7 @@ def load_spec_package(root: Path, pkg_dir: Path) -> Spec:
     pkg_hash = canonical_package_hash(pkg_dir)
     r_hash = rules_hash(shared_rules, usage_rel, pkg_dir)
 
+    on_enter = data.get("on_enter") if isinstance(data.get("on_enter"), dict) else None
     return Spec(
         id=data["id"],
         path=rel,
@@ -302,6 +303,7 @@ def load_spec_package(root: Path, pkg_dir: Path) -> Spec:
         shared_rules=shared_rules,
         package_hash=pkg_hash,
         rules_hash=r_hash,
+        on_enter=on_enter,
     )
 
 

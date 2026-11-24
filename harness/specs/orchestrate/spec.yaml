@@ -1,0 +1,34 @@
+id: orchestrate
+version: 1.0.0
+format: spec-package/v1
+title: Orchestrator receipt
+delivery:
+  form: receipt
+prompt: prompt.md
+usage: usage.yaml
+prompt_status: deferred
+submit:
+  template: template/submit.schema.json
+  route_field: status
+  outcomes:
+    done:
+      required: [summary, artifacts]
+    blocked:
+      required: [reason]
+      escape: true
+    redo_upstream:
+      required: [target_node, artifact, field, evidence, requested_change]
+      redo_request: true
+    assign_executor:
+      pattern: "^assign_executor$"
+      optional: [summary, task]
+      forward:
+        tag: task
+        fields: [task]
+    assign_reviewer:
+      pattern: "^assign_reviewer$"
+      optional: [summary]
+checks:
+  - entry: checks/always_ok.py:check
+    severity: block
+    on: [done]

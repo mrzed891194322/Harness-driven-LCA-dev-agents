@@ -54,6 +54,8 @@ def wf_root(tmp_path: Path) -> Path:
     (root / "harness/knowledge").mkdir(parents=True)
     (root / "harness/tools/skills").mkdir(parents=True)
     (root / "harness/specs").mkdir(parents=True)
+    for pkg in ("orchestrate", "review-verdict", "exec-handoff"):
+        shutil.copytree(REPO / "harness/specs" / pkg, root / "harness/specs" / pkg)
     for spec in ("paragraph", "summary"):
         write_yaml(root / "harness/specs" / f"{spec}.yaml", {"description": f"写一份 {spec}。\n", "schema": None, "checks": []})
     (root / "workspace").mkdir()

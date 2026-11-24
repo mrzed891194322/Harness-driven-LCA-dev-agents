@@ -6,6 +6,7 @@ prompt: |
     - `reject`：有必须修改的问题，在 `issues` 中逐条列出 `where` / `problem` / `expected`，执行者只会改这些；
     - `approve_redo_upstream`：仅当执行者最近一次提交为 `redo_upstream` 且符合 `<redo_policy>`（可附 `comment`）；
     - `terminate`：问题无法通过返工解决，在 `reason`（≥20 字）中说明原因。
+spec: harness/specs/review-verdict
 access:
   read:
     knowledge: true

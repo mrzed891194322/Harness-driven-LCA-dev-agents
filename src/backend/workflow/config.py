@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
@@ -51,6 +51,7 @@ class Tools(_Strict):
 
 class Agent(_Strict):
     agent: str = ""  # template short name or repo-rel path; "" = inline definition
+    spec: str | dict[str, Any] | None = None
     model: str = ""
     thinking: str = ""
     max_turns: int | None = Field(default=None, ge=1)  # per-node override of the template's deliver.max_turns (Q1)
@@ -89,6 +90,9 @@ class Flow(_Strict):
 
 
 DEFAULT_MAX_TURNS = 30  # per-agent turn budget default (Deliver.max_turns / assistant fallback)
+DEFAULT_MAX_NUDGES = 2
+DEFAULT_MAX_REJECTIONS = 5
+DEFAULT_TIMEOUT_MIN = 120.0
 
 
 def default_flow(agents: dict) -> dict:
@@ -191,6 +195,33 @@ class Node(_Strict):
 
     def outgoing(self, agent: str) -> list[Edge]:
         return [e for e in self.flow.edges if e.from_ == agent]
+
+    def spec_binding_ref(self, agent: str) -> str | dict[str, Any]:
+        from backend.workflow.legacy_binding_adapter import infer_spec_ref
+
+        ag = self.agents[agent]
+        ref = ag.spec if ag.spec is not None else ag.definition.spec
+        if ref is not None:
+            return ref
+        ref, _implicit = infer_spec_ref(self, agent)
+        if ref is None:
+            raise ConfigError(f"node {self.id!r} agent {agent!r}: spec_binding_missing")
+        return ref
+
+    def spec_binding(self, root: Path, agent: str, *, implicit_warnings: list[str] | None = None) -> Spec:
+        from backend.workflow.legacy_binding_adapter import infer_spec_ref, resolve_spec_ref
+
+        ag = self.agents[agent]
+        ref = ag.spec if ag.spec is not None else ag.definition.spec
+        implicit = False
+        if ref is None:
+            ref, implicit = infer_spec_ref(self, agent)
+            if implicit and implicit_warnings is not None:
+                implicit_warnings.append("legacy_implicit_spec_binding")
+        if ref is None:
+            raise ConfigError(f"node {self.id!r} agent {agent!r}: spec_binding_missing")
+        path = resolve_spec_ref(self, agent, ref, root=root)
+        return load_spec(root, path)
 
 
 def validate_flow(node: Node, path: Path) -> None:
@@ -353,15 +384,16 @@ class Spec(_Strict):
     shared_rules: list[str] = Field(default_factory=list)
     package_hash: str = ""
     rules_hash: str = ""
+    on_enter: dict[str, Any] | None = None
 
 
 class Deliver(_Strict):
     submit: Literal["artifact", "verdict"]
     spec: str | None = None
-    max_nudges: int = Field(default=2, ge=0)
+    max_nudges: int = Field(default=DEFAULT_MAX_NUDGES, ge=0)
     max_turns: int = Field(default=DEFAULT_MAX_TURNS, ge=1)
-    timeout_min: float = Field(default=120, gt=0)
-    max_rejections: int = Field(default=5, ge=1)
+    timeout_min: float = Field(default=DEFAULT_TIMEOUT_MIN, gt=0)
+    max_rejections: int = Field(default=DEFAULT_MAX_REJECTIONS, ge=1)
 
 
 class AgentDef(_Strict):
@@ -369,6 +401,7 @@ class AgentDef(_Strict):
     prompt: str
     access: Access = Field(default_factory=Access)
     deliver: Deliver | None = None  # None = assistant (in-flow, no submit)
+    spec: str | dict[str, Any] | None = None
 
 
 class PromptItem(_Strict):
@@ -516,7 +549,7 @@ def _normalize_agents(data: dict, path: Path) -> dict[str, "AgentDef"]:
             if "prompt" not in value:
                 raise ConfigError(f"{where}: inline agent {key!r} needs 'prompt' "
                                   f"(omit deliver for assistant; or give a template name: `{key}: executor`)")
-            tpl = {k: value[k] for k in ("title", "prompt", "access", "deliver") if k in value}
+            tpl = {k: value[k] for k in ("title", "prompt", "access", "deliver", "spec") if k in value}
             try:
                 definition = AgentDef.model_validate(tpl)
             except ValueError as exc:
@@ -659,6 +692,24 @@ def _legacy_spec(spec_id: str, path: Path, root: Path, raw: SpecFile) -> Spec:
     )
 
 
+def validate_spec_bindings(root: Path, node: Node, node_path: Path) -> None:
+    """I6: writer produces spec match; non-writers cannot bind workspace delivery."""
+    for agent in node.agents:
+        bound = node.spec_binding(root, agent)
+        if node.is_writer(agent):
+            prod_specs = {load_spec(root, p.spec).id for p in node.produces if p.spec}
+            if bound.form == "workspace" and bound.id not in prod_specs and prod_specs:
+                raise ConfigError(
+                    f"{node_path}: produces_spec_mismatch for writer {agent!r}: "
+                    f"bound {bound.id!r} vs produces {sorted(prod_specs)}"
+                )
+        elif bound.form == "workspace":
+            raise ConfigError(f"{node_path}: workspace_spec_without_write: agent {agent!r} bound {bound.id!r}")
+        explicit = node.agents[agent].spec
+        if isinstance(explicit, dict) and explicit.get("from") == "produces" and not node.is_writer(agent):
+            raise ConfigError(f"{node_path}: from_produces_non_writer: agent {agent!r}")
+
+
 def validate_produces_slots(root: Path, node: Node, node_path: Path) -> None:
     """Package specs: produces[].output must cover every delivery.outputs slot."""
     by_spec: dict[str, set[str]] = {}
@@ -709,6 +760,7 @@ def load_node(root: Path, node_id: str) -> Node:
         raise ConfigError(f"{path}: id {data['id']!r} != file name {short!r}")
     node = _build_node(root, data, path)
     validate_produces_slots(root, node, path)
+    validate_spec_bindings(root, node, path)
     return node
 
 
@@ -749,6 +801,7 @@ def load_workflow(root: Path, name: str) -> tuple[Workflow, list[Node]]:
         if i in inline_objs:
             built = _build_node(root, inline_objs[i], path)
             validate_produces_slots(root, built, path)
+            validate_spec_bindings(root, built, path)
             nodes.append(built)
         else:
             nodes.append(load_node(root, path_refs[i]))
