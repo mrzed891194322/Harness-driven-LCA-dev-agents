@@ -22,4 +22,4 @@ submit:
 checks:
   - entry: checks/handoff.py:note_well_formed
     severity: block
-    on: [done]
+    "on": [done]

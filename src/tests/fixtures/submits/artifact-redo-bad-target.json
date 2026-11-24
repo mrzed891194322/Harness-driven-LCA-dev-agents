@@ -1,0 +1,8 @@
+{
+  "status": "redo_upstream",
+  "target_node": "ghost",
+  "artifact": "bom/bom.json",
+  "field": "x",
+  "evidence": "aaaaaaaaaaaaaaaaaaaa",
+  "requested_change": "yyyyyyyyyy"
+}

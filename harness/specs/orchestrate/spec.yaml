@@ -29,6 +29,6 @@ submit:
       pattern: "^assign_reviewer$"
       optional: [summary]
 checks:
-  - entry: checks/always_ok.py:check
+  - entry: checks/dispatch.py:task_well_formed
     severity: block
-    on: [done]
+    "on": [assign_executor, assign_reviewer]
