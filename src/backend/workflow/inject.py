@@ -22,9 +22,14 @@ from backend.workflow.config import (
     Node,
     Spec,
     assemble_rule_prompt,
+    bound_spec_for_agent,
+    inject_when_matches,
     load_global_rules,
     load_rule,
+    load_spec,
     merged_rules_policy,
+    package_template_vars,
+    render_package_text,
     resolve_spec_path,
     rule_skipped,
     rule_trim_ids,
@@ -167,6 +172,9 @@ class Injector:
                     if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
                         skipped_rules.append({"path": rel, "error": "disabled_or_not_applicable"})
                         continue
+                    if not inject_when_matches(node, agent, rule.inject_when, bound=None):
+                        skipped_rules.append({"path": rel, "error": "inject_when"})
+                        continue
                     if rule_skipped(rule.id, skip_files):
                         skipped_rules.append({"path": rel, "error": "rules_skip"})
                         continue
@@ -177,10 +185,21 @@ class Injector:
         except Exception as exc:  # noqa: BLE001
             rule_failed.append({"path": "rules/global/*", "error": str(exc)[:300]})
 
+        specs_map: dict[str, Spec] = {}
+        for prod in node.produces:
+            if prod.spec and prod.spec not in specs_map:
+                try:
+                    specs_map[prod.spec] = load_spec(self.root, prod.spec)
+                except Exception:  # noqa: BLE001
+                    pass
+        bound = bound_spec_for_agent(node, agent, specs_map) if specs_map else None
+        spec_id = bound.id if bound else ""
+        package_hash = (bound.package_hash or "") if bound else ""
+        rules_hash = (bound.rules_hash or "") if bound else ""
         system_text = ""
         system_errors: list[dict[str, str]] = list(rule_failed)
         try:
-            system_text = self.system(node, agent)
+            system_text = self.system(node, agent, specs=specs_map or None)
         except Exception as exc:  # noqa: BLE001
             system_errors.append({"path": "(system)", "error": str(exc)[:300]})
         system_ok = bool(system_text.strip()) and not system_errors
@@ -263,6 +282,9 @@ class Injector:
                 "failed": rule_failed,
                 "system_chars": len(system_text),
                 "ok": overall,
+                "spec_id": spec_id,
+                "package_hash": package_hash,
+                "rules_hash": rules_hash,
             },
             "sections": sections,
             "ok": overall,
@@ -286,19 +308,44 @@ class Injector:
                     text = text.replace(old, new)
         return text
 
-    # ---- system prompt (1, 3, 4) ----
-    def system(self, node: Node, agent: str) -> str:
+    def _package_spec_block(self, node: Node, agent: str, specs: dict[str, Spec]) -> str:
+        bound = bound_spec_for_agent(node, agent, specs)
+        if bound is None or bound.format != "package" or bound.prompt_status == "deferred":
+            return ""
+        variables = package_template_vars(node)
+        prompt_body = render_package_text(bound.prompt_template, bound.path, variables).strip()
+        lines = [
+            f"<spec id={bound.id} version={bound.version} form={bound.form}>",
+            prompt_body,
+            "</spec>",
+        ]
+        return "\n".join(lines)
+
+    # ---- system prompt (1–3 spec/rules, 4 agent, 5 tools) ----
+    def system(self, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> str:
         parts = []
         role = node.role(agent)
         skip_files, trim_map = merged_rules_policy(node, agent)
+        bound = bound_spec_for_agent(node, agent, specs) if specs else None
         for rule in load_global_rules(self.root, node=node, agent=agent):
             text = self._rule_prompt_text(node, agent, rule, skip_files=skip_files, trim_map=trim_map)
             if text:
                 parts.append(f"# {rule.title}\n{text}")
+        if specs:
+            spec_block = self._package_spec_block(node, agent, specs)
+            if spec_block:
+                parts.append(spec_block)
+        seen_rule_ids: set[str] = set()
         for extra in node.inject + node.agents[agent].rules:
             rule = load_rule(self.root, extra)
             if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
                 continue
+            if not inject_when_matches(node, agent, rule.inject_when, bound=bound):
+                continue
+            rid = rule.id or extra
+            if rid in seen_rule_ids:
+                continue
+            seen_rule_ids.add(rid)
             text = self._rule_prompt_text(node, agent, rule, skip_files=skip_files, trim_map=trim_map)
             if text:
                 parts.append(f"# {rule.title}\n{text}")
@@ -373,22 +420,50 @@ class Injector:
         run_deliverables = layout.node_uses_run_deliverables(node)
         runs = layout.node_dir(self.ws, node.run_key)
         fb_dir = layout.node_feedback_dir(self.ws, node.run_key, node.id)
+        grouped: dict[str, list] = {}
+        spec_by_id: dict[str, Spec] = {}
         for prod in node.produces:
             spec = specs[prod.spec]
-            body = [f"交付路径：`{layout.produce_target(self.ws, node, prod.path)}`", spec.prompt.strip()]
-            if node.rev:
-                n = node.rev
-                body.insert(1, f"本次是第 {n} 版（rev {n}）：原文件和更早版本保持不动（只读）。本节点在产出目录写的每个文件/目录都在扩展名前加 "
-                               f"`.rev{n}`（如 `bom.rev{n}.md`、`LCI.rev{n}/`、`results.rev{n}.json`、`raw.rev{n}/`），"
-                               f"规格里写的无后缀文件名都按此改名；文件内互相引用的路径也用改名后的。")
+            grouped.setdefault(spec.id, []).append(prod)
+            spec_by_id[spec.id] = spec
+        bound = bound_spec_for_agent(node, agent, specs)
+        pkg_vars = package_template_vars(node)
+        rev_note = ""
+        if node.rev:
+            n = node.rev
+            rev_note = (
+                f"本次是第 {n} 版（rev {n}）：原文件和更早版本保持不动（只读）。本节点在产出目录写的每个文件/目录都在扩展名前加 "
+                f"`.rev{n}`（如 `bom.rev{n}.md`、`LCI.rev{n}/`、`results.rev{n}.json`、`raw.rev{n}/`），"
+                f"规格里写的无后缀文件名都按此改名；文件内互相引用的路径也用改名后的。"
+            )
+        for spec_id in sorted(grouped):
+            prods = grouped[spec_id]
+            spec = spec_by_id[spec_id]
+            prod = prods[0]
+            path_line = f"交付路径：`{layout.produce_target(self.ws, node, prod.path)}`"
+            if spec.format == "package" and bound is not None and spec.id == bound.id:
+                body = [path_line]
+                if rev_note:
+                    body.insert(1, rev_note)
+                body.append("交付说明见系统提示词中的 `<spec id=…>`。")
+            elif spec.format == "package":
+                body = [path_line]
+                if rev_note:
+                    body.insert(1, rev_note)
+                ref = render_package_text(spec.prompt_template, spec.path, pkg_vars).strip()
+                if ref:
+                    body.append(ref)
+            else:
+                body = [path_line, spec.prompt.strip()]
+                if rev_note:
+                    body.insert(1, rev_note)
             summary = schema_summary(spec.schema_)
             if summary:
-                # Spec.id is the file stem; resolve via produce path / Spec.path (repo-root-relative).
                 spec_rel = spec.path or resolve_spec_path(self.root, prod.spec).relative_to(self.root).as_posix()
                 body.append(f"结构摘要（完整 schema：`{spec_rel}` 的 schema）：\n{summary}")
             if role == "reviewer":
                 body.insert(0, "审核对象：")
-            out.append(_section(f"deliverable_{spec.id}", "\n\n".join(body)))
+            out.append(_section(f"deliverable_{spec_id}", "\n\n".join(body)))
         policy = redo_policy(node, specs, ctx.get("redo_targets") or {}, role)
         if policy and "redo_policy" not in omit:
             out.append(_section("redo_policy", policy))

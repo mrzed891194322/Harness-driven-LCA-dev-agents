@@ -133,6 +133,7 @@ def default_flow(agents: dict) -> dict:
 class Produce(_Strict):
     spec: str = ""  # empty: the executor agent's deliver.spec
     path: str  # relative to workspace/artifacts, e.g. "bom" or "bom/bom.json"
+    output: str = ""  # package output slot; legacy uses implicit ``main``
 
 
 class UserInject(_Strict):
@@ -323,13 +324,35 @@ class Upstream(_Strict):
     not_upstream: list[str] = Field(default_factory=list)
 
 
+class InjectWhen(_Strict):
+    spec: str | None = None
+    delivery_form: Literal["workspace", "receipt", "results"] | None = None
+    outcome_enabled: list[str] | None = None
+    outcome_flag: Literal["delivers", "escape", "review", "forward", "redo_request"] | None = None
+    is_writer: bool | None = None
+    node_rev_gt: int | None = Field(default=None, ge=0)
+
+
 class Spec(_Strict):
     id: str
-    path: str = ""  # repo-root-relative path of the YAML file
-    prompt: str  # the spec's description (shared by executor and reviewer)
+    path: str = ""  # repo-root-relative path of the YAML file or package dir
+    format: Literal["legacy", "package"] = "legacy"
+    version: str = ""
+    form: Literal["workspace", "receipt", "results"] = "workspace"
+    prompt: str = ""  # legacy: rendered description; package: empty (use templates)
+    prompt_template: str = ""
+    usage_template: str = ""
+    prompt_status: str | None = None
     schema_: dict | None = None
     checks: list[dict] = Field(default_factory=list)
     upstream: Upstream = Field(default_factory=Upstream)
+    outputs: dict[str, dict] = Field(default_factory=dict)
+    result: dict | None = None
+    submit: dict | None = None
+    render: dict | None = None
+    shared_rules: list[str] = Field(default_factory=list)
+    package_hash: str = ""
+    rules_hash: str = ""
 
 
 class Deliver(_Strict):
@@ -364,7 +387,7 @@ class Rule(_Strict):
     #   writer  → access.write.produces ∧ is_primary（薄档写+交卷文案）
     #   primary → is_primary ∧ ¬access.write.produces（主交卷不写产物，如 03 orch）
     #   verdict → kind == verdict
-    inject_when: Literal["primary", "writer", "verdict"] | None = None
+    inject_when: Literal["primary", "writer", "verdict"] | InjectWhen | None = None
     prompt: str = ""
     prompt_items: list[PromptItem] = Field(default_factory=list)
     _source_path: str = PrivateAttr(default="")
@@ -374,6 +397,10 @@ class Rule(_Strict):
         if not self.prompt_items and not (self.prompt or "").strip():
             raise ValueError("rule needs 'prompt' or 'prompt_items'")
         return self
+
+
+class UsageRule(Rule):
+    audience: Literal["bound", "observer", "all"] = "bound"
 
 
 class SpecFile(_Strict):
@@ -408,6 +435,7 @@ def template_vars(env_file: Path | None = None) -> dict[str, str]:
 
 
 _VAR = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
+_PKG_VAR = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
 
 
 def render(text: str, source: Path | str, variables: dict[str, str] | None = None) -> str:
@@ -420,6 +448,28 @@ def render(text: str, source: Path | str, variables: dict[str, str] | None = Non
         return values[name]
 
     return _VAR.sub(sub, text)
+
+
+def render_package_text(text: str, source: Path | str, variables: dict[str, str]) -> str:
+    """Delayed rendering for package prompt/usage only (§3.4)."""
+
+    def sub(match: re.Match) -> str:
+        name = match.group(1)
+        if name not in variables:
+            raise ConfigError(f"{source}: undefined package variable {{{{{name}}}}}")
+        return variables[name]
+
+    return _PKG_VAR.sub(sub, text)
+
+
+def package_template_vars(node: Node) -> dict[str, str]:
+    out = dict(template_vars())
+    out["node_id"] = node.id
+    out["submit_tool"] = layout.SUBMIT_TOOL
+    for prod in node.produces:
+        slot = (prod.output or "main").strip() or "main"
+        out[f"outputs.{slot}"] = prod.path
+    return out
 
 
 def _load_yaml(path: Path) -> dict:
@@ -574,7 +624,80 @@ def resolve_node_path(root: Path, node_id: str) -> Path:
 
 
 def resolve_spec_path(root: Path, spec_id: str) -> Path:
+    if not _is_path_ref(spec_id):
+        raise ConfigError(
+            f"spec {spec_id!r}: use a repo-root-relative path (e.g. harness/specs/foo.yaml), not a short name"
+        )
+    from harness.tools.shared.spec_runtime.package import resolve_package_dir
+
+    pkg = resolve_package_dir(root, spec_id)
+    if pkg is not None:
+        return pkg / "spec.yaml"
     return _resolve_repo_rel(root, spec_id, "spec")
+
+
+def _legacy_spec(spec_id: str, path: Path, root: Path, raw: SpecFile) -> Spec:
+    short = path.stem
+    rel = path.relative_to(root).as_posix()
+    checks = [{**c, "severity": c.get("severity", "block")} if isinstance(c, dict) else c for c in raw.checks]
+    schema = raw.schema_
+    outputs: dict[str, dict] = {"main": {"role": "authority"}}
+    if schema is not None:
+        outputs["main"]["schema"] = rel
+    return Spec(
+        id=short,
+        path=rel,
+        format="legacy",
+        version="0.0.0-legacy",
+        form="workspace",
+        prompt=render(raw.description, path),
+        prompt_template=raw.description,
+        schema_=schema,
+        checks=checks,
+        upstream=raw.upstream,
+        outputs=outputs,
+    )
+
+
+def validate_produces_slots(root: Path, node: Node, node_path: Path) -> None:
+    """Package specs: produces[].output must cover every delivery.outputs slot."""
+    by_spec: dict[str, set[str]] = {}
+    for prod in node.produces:
+        if not prod.spec:
+            continue
+        spec = load_spec(root, prod.spec)
+        if spec.format != "package":
+            continue
+        slot = (prod.output or "").strip()
+        if not slot:
+            raise ConfigError(
+                f"{node_path}: produce {prod.path!r} needs output slot for package spec {spec.id!r}"
+            )
+        by_spec.setdefault(spec.id, set()).add(slot)
+    for prod in node.produces:
+        if not prod.spec:
+            continue
+        spec = load_spec(root, prod.spec)
+        if spec.format != "package":
+            continue
+        needed = set(spec.outputs.keys())
+        have = by_spec.get(spec.id, set())
+        if have != needed:
+            raise ConfigError(
+                f"{node_path}: produces_slots_incomplete for spec {spec.id!r}: "
+                f"need {sorted(needed)}, have {sorted(have)}"
+            )
+
+
+def bound_spec_for_agent(node: Node, agent: str, specs: dict[str, Spec]) -> Spec | None:
+    """P2 hook: writers bind their produces spec; observers bind None (§3.4)."""
+    if not node.is_writer(agent):
+        return None
+    for prod in node.produces:
+        spec = specs.get(prod.spec)
+        if spec is not None:
+            return spec
+    return None
 
 
 def load_node(root: Path, node_id: str) -> Node:
@@ -584,7 +707,9 @@ def load_node(root: Path, node_id: str) -> Node:
     data.setdefault("id", short)
     if data["id"] != short:
         raise ConfigError(f"{path}: id {data['id']!r} != file name {short!r}")
-    return _build_node(root, data, path)
+    node = _build_node(root, data, path)
+    validate_produces_slots(root, node, path)
+    return node
 
 
 def load_workflow(root: Path, name: str) -> tuple[Workflow, list[Node]]:
@@ -619,10 +744,14 @@ def load_workflow(root: Path, name: str) -> tuple[Workflow, list[Node]]:
         workflow = Workflow.model_validate(data)
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
-    nodes = [
-        _build_node(root, inline_objs[i], path) if i in inline_objs else load_node(root, path_refs[i])
-        for i, _node_id in enumerate(workflow.nodes)
-    ]
+    nodes: list[Node] = []
+    for i, _node_id in enumerate(workflow.nodes):
+        if i in inline_objs:
+            built = _build_node(root, inline_objs[i], path)
+            validate_produces_slots(root, built, path)
+            nodes.append(built)
+        else:
+            nodes.append(load_node(root, path_refs[i]))
     for node in nodes:
         for produce in node.produces:
             load_spec(root, produce.spec)
@@ -654,12 +783,14 @@ def _validate(model, data: dict, path: Path):
 
 
 def load_spec(root: Path, spec_id: str) -> Spec:
+    from harness.tools.shared.spec_runtime.package import load_spec_package, resolve_package_dir
+
+    pkg_dir = resolve_package_dir(root, spec_id)
+    if pkg_dir is not None:
+        return load_spec_package(root, pkg_dir)
     path = resolve_spec_path(root, spec_id)
     raw = _validate(SpecFile, _load_yaml(path), path)
-    short = path.stem
-    rel = path.relative_to(root).as_posix()
-    return Spec(id=short, path=rel, prompt=render(raw.description, path), schema_=raw.schema_,
-                checks=raw.checks, upstream=raw.upstream)
+    return _legacy_spec(spec_id, path, root, raw)
 
 
 def load_agent_def(root: Path, name: str) -> AgentDef:
@@ -738,9 +869,25 @@ def rule_trim_ids(rule_rel: str, trim: dict[str, set[str]]) -> set[str]:
     return out
 
 
-def inject_when_matches(node: Node, agent: str, gate: str | None) -> bool:
+def inject_when_matches(
+    node: Node,
+    agent: str,
+    gate: Literal["primary", "writer", "verdict"] | InjectWhen | None,
+    *,
+    bound: Spec | None = None,
+) -> bool:
     """Match Rule.inject_when against deliver.submit + access.write.produces (via Node.is_writer / is_primary)."""
     if gate is None:
+        return True
+    if isinstance(gate, InjectWhen):
+        if gate.is_writer is not None and gate.is_writer != node.is_writer(agent):
+            return False
+        if gate.spec and (bound is None or bound.id != gate.spec):
+            return False
+        if gate.delivery_form and (bound is None or bound.form != gate.delivery_form):
+            return False
+        if gate.node_rev_gt is not None and node.rev <= gate.node_rev_gt:
+            return False
         return True
     if gate == "writer":
         return node.is_writer(agent) and node.is_primary(agent)
@@ -772,7 +919,7 @@ def load_global_rules(
     if node is not None and agent is not None:
         role = node.role(agent)
         rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
-        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when)]
+        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when, bound=None)]
     elif role is not None:
         rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
         rules = [r for r in rules if r.inject_when is None]
