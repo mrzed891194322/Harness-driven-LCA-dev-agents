@@ -1,0 +1,94 @@
+{
+  "agent": "reviewer",
+  "binding_hash": "0522a005fd4fb057a7798632f6f3de94d65dd718fb9792ff9aa158ea9469db69",
+  "node_id": "bom-extract-03",
+  "outcomes": {
+    "approve": {
+      "optional": [
+        "summary",
+        "comment"
+      ],
+      "required": [],
+      "review": "approve"
+    },
+    "approve_redo_upstream": {
+      "optional": [
+        "comment"
+      ],
+      "required": []
+    },
+    "reject": {
+      "escape": true,
+      "forward": {
+        "fields": [
+          "issues",
+          "comment"
+        ]
+      },
+      "optional": [
+        "comment"
+      ],
+      "required": [
+        "issues"
+      ],
+      "review": "reject"
+    },
+    "terminate": {
+      "escape": true,
+      "optional": [
+        "comment"
+      ],
+      "required": [
+        "reason"
+      ]
+    }
+  },
+  "protocol": 3,
+  "route_field": "verdict",
+  "spec": {
+    "form": "receipt",
+    "id": "review-verdict",
+    "package_hash": "608e94cb36681e683c55b6522a240237639cf0c60948ed6abe1040db52823535",
+    "path": "harness/specs/review-verdict",
+    "review_target": true,
+    "version": "1.0.0"
+  },
+  "tool": {
+    "description": "",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "comment": {
+          "type": "string"
+        },
+        "issues": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "verdict": {
+          "enum": [
+            "approve",
+            "approve_redo_upstream",
+            "reject",
+            "terminate"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "name": "submit"
+  },
+  "workflow_id": "bom-extract-03"
+}

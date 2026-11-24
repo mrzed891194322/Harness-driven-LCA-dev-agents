@@ -1,0 +1,90 @@
+{
+  "agent": "executor",
+  "binding_hash": "b01b137607c95ead63743d4435f8c73b7c161a5f7b56132f9dc0a15845613e4c",
+  "node_id": "summarize",
+  "outcomes": {
+    "blocked": {
+      "required": [
+        "reason"
+      ]
+    },
+    "done": {
+      "required": [
+        "summary",
+        "artifacts"
+      ]
+    },
+    "redo_upstream": {
+      "redo_request": true,
+      "required": [
+        "target_node",
+        "artifact",
+        "field",
+        "evidence",
+        "requested_change"
+      ]
+    }
+  },
+  "protocol": 3,
+  "route_field": "status",
+  "spec": {
+    "form": "workspace",
+    "id": "summary",
+    "package_hash": "",
+    "path": "harness/specs/summary.yaml",
+    "review_target": false,
+    "version": "0.0.0-legacy"
+  },
+  "tool": {
+    "description": "",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "artifacts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requested_change": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "blocked",
+            "done",
+            "redo_upstream"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "target_node": {
+          "type": "string"
+        },
+        "task": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "name": "submit"
+  },
+  "workflow_id": "demo-single"
+}
