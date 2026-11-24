@@ -763,7 +763,18 @@ export async function handleRuntimeMethod(
     }
     if (live.settle) {
       live.settle.notify = (entry) =>
-        emitEvent("turn.event", { session_key: key, kind: "settle", settle_kind: entry.kind, detail: entry.detail, ts: entry.ts }, peer);
+        emitEvent(
+          "turn.event",
+          {
+            session_key: key,
+            kind: "settle",
+            settle_kind: entry.kind,
+            detail: entry.detail,
+            ts: entry.ts,
+            ...(entry.phase ? { phase: entry.phase } : {}),
+          },
+          peer,
+        );
     }
     if (live.injectionSink) {
       live.injectionSink.emit = (record) =>

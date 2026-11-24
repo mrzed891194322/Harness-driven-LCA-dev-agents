@@ -5,6 +5,7 @@
  */
 import fs from "node:fs";
 
+import { isHandoffTool } from "./activity.js";
 import { stableToolInputFingerprint } from "./tool_call_fingerprint.js";
 
 export interface SettlePolicy {
@@ -39,7 +40,7 @@ export interface SettleSummary {
   abort_reason: "" | "max_turns" | "timeout" | "too_many_rejections" | "model_error" | "same_tool_limit";
   model_errors: number;
   rejections: number;
-  log: { ts: string; kind: string; detail?: string }[];
+  log: { ts: string; kind: string; detail?: string; phase?: "soft" | "hard" }[];
 }
 
 /** Pi assistantMessage.stopReason values that end work without requesting another provider turn. */
@@ -80,7 +81,7 @@ export class SettleGuard {
   private lastToolFp = "";
   private sameToolStreak = 0;
   /** Live listener for each log entry (I-31): pi-runtime streams it to the host as it happens. */
-  notify: ((entry: { ts: string; kind: string; detail?: string }) => void) | null = null;
+  notify: ((entry: { ts: string; kind: string; detail?: string; phase?: "soft" | "hard" }) => void) | null = null;
   private lastError = "";
   private handoffRequested = false;
 
@@ -143,8 +144,8 @@ export class SettleGuard {
     this.timer = null;
   }
 
-  private note(kind: string, detail?: string): void {
-    const entry = { ts: new Date().toISOString(), kind, detail };
+  private note(kind: string, detail?: string, extra: { phase?: "soft" | "hard" } = {}): void {
+    const entry = { ts: new Date().toISOString(), kind, detail, ...extra };
     this.log.push(entry);
     try {
       this.notify?.(entry);
@@ -154,10 +155,19 @@ export class SettleGuard {
   }
 
   /** Consecutive identical tool calls (name+args). Returns block reason when limit hit. */
-  onToolCall(toolName: string, input: Record<string, unknown>, abort?: () => void): { block: true; reason: string } | undefined {
+  onToolCall(
+    toolName: string,
+    input: Record<string, unknown>,
+    abort?: () => void,
+  ): { block: true; reason: string; phase?: "soft" | "hard" } | undefined {
     if (this.submitted()) {
       this.onToolResult(abort ?? (() => {}));
       return { block: true, reason: "accepted submit: host handoff" };
+    }
+    if (isHandoffTool(toolName)) {
+      this.lastToolFp = "";
+      this.sameToolStreak = 0;
+      return undefined;
     }
     const limit = this.policy.same_tool_limit ?? 0;
     if (!limit || limit < 1) return undefined;
@@ -172,10 +182,16 @@ export class SettleGuard {
       this.lastToolFp = fp;
       this.sameToolStreak = 1;
     }
-    if (this.sameToolStreak >= limit) {
+    if (this.sameToolStreak > limit) {
       const reason = `same_tool_limit: 连续 ${this.sameToolStreak} 次相同工具调用（${toolName}）`;
       this.abort("same_tool_limit", abort ?? (() => {}), reason);
-      return { block: true, reason };
+      this.note("same_tool_limit", reason, { phase: "hard" });
+      return { block: true, reason, phase: "hard" };
+    }
+    if (this.sameToolStreak === limit) {
+      const reason = `same_tool_limit_soft: 连续 ${this.sameToolStreak} 次相同工具调用（${toolName}）`;
+      this.note("same_tool_limit", reason, { phase: "soft" });
+      return { block: true, reason, phase: "soft" };
     }
     return undefined;
   }
