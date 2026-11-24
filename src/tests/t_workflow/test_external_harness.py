@@ -1,6 +1,7 @@
 """Workflow YAML node/spec refs are repo-root-relative paths (no short-name fallback)."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -191,6 +192,8 @@ def test_repo_full_lca_product_path_refs():
 
 def test_path_ref_spec_relative_to_repo_root(tmp_path: Path):
     root = tmp_path / "proj"
+    for pkg in ("orchestrate", "review-verdict", "exec-handoff"):
+        shutil.copytree(REPO / "harness/specs" / pkg, root / "harness/specs" / pkg)
     (root / "harness/workflows/agents").mkdir(parents=True)
     write_yaml(
         root / "harness/workflows/agents/executor.yaml",
