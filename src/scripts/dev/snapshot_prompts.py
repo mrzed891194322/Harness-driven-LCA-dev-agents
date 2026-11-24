@@ -68,9 +68,12 @@ def _prepare_workspace(ws: Path, node: Node) -> None:
     (ws / "artifacts/plan").mkdir(parents=True, exist_ok=True)
     plan = ws / "artifacts/plan/main_plan.md"
     if not plan.is_file():
-        plan.write_text("# 快照夹具计划\n\n固定内容。\n", encoding="utf-8")
+        plan.write_text("# 快照夹具计划\n\n固定内容，用于离线提示词快照生成。\n\nfixture\n", encoding="utf-8")
     art = ws / "artifacts"
     for req in node.requires:
+        # plan/*.md besides main_plan are inputs-only; materializing them duplicates <plan> content.
+        if req.startswith("plan/") and req != "plan/main_plan.md":
+            continue
         target = art / req
         if req.endswith("/"):
             target.mkdir(parents=True, exist_ok=True)
