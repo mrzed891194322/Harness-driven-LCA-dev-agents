@@ -5,6 +5,8 @@
  */
 import fs from "node:fs";
 
+import { stableToolInputFingerprint } from "./tool_call_fingerprint.js";
+
 export interface SettlePolicy {
   submit_file: string;
   max_nudges: number;
@@ -161,7 +163,7 @@ export class SettleGuard {
     if (!limit || limit < 1) return undefined;
     let fp = toolName;
     try {
-      fp = `${toolName}:${JSON.stringify(input, Object.keys(input).sort())}`;
+      fp = `${toolName}:${stableToolInputFingerprint(input)}`;
     } catch {
       fp = `${toolName}:[unstringifiable]`;
     }

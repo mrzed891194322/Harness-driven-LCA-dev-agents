@@ -171,6 +171,32 @@ test("same_tool_limit blocks consecutive identical tool calls", () => {
   assert.equal(g.summary().abort_reason, "same_tool_limit");
 });
 
+test("same_tool_limit resets streak when nested edit args differ", () => {
+  const policy = {
+    submit_file: "/nope",
+    max_nudges: 2,
+    max_turns: 30,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [1],
+    require_submit: true,
+    same_tool_limit: 3,
+  };
+  const g = new SettleGuard(policy);
+  g.begin(() => {});
+  const path = "workspace/artifacts/mapping/human_readable_mapping.md";
+  const a = { path, edits: [{ oldText: "foo", newText: "bar" }] };
+  const b = { path, edits: [{ oldText: "baz", newText: "qux" }] };
+  const c = { edits: [{ oldText: "foo", newText: "bar" }], path };
+  assert.equal(g.onToolCall("edit", a), undefined);
+  assert.equal(g.onToolCall("edit", b), undefined);
+  assert.equal(g.onToolCall("edit", a), undefined);
+  assert.equal(g.onToolCall("edit", c), undefined);
+  const block = g.onToolCall("edit", a);
+  assert.equal(block?.block, true);
+  assert.match(block!.reason, /same_tool_limit/);
+});
+
 test("default assistant aborts on max_turns inclusive (no opt-in)", () => {
   let aborted = 0;
   const g = new SettleGuard(
