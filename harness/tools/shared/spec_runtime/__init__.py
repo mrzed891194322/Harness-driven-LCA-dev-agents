@@ -1,5 +1,7 @@
-"""Spec package loading and hashing (v2.1 §3.1, §5.4 P2)."""
+"""Spec package loading, hashing, and validation kernel (v2.1 §3.1, §5.4–5.5)."""
 
+from harness.tools.shared.spec_runtime.digest import outputs_digest
+from harness.tools.shared.spec_runtime.evaluate import evaluate_outputs, node_gate
 from harness.tools.shared.spec_runtime.package import (
     canonical_package_hash,
     load_spec_package,
@@ -9,7 +11,10 @@ from harness.tools.shared.spec_runtime.package import (
 
 __all__ = [
     "canonical_package_hash",
+    "evaluate_outputs",
     "load_spec_package",
+    "node_gate",
+    "outputs_digest",
     "rules_hash",
     "scan_spec_id_conflicts",
 ]

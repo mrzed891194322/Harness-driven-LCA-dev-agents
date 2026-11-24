@@ -372,49 +372,14 @@ def check_bom_claims_hard_warns(
 
 
 def run_spec_checks(workspace: Path, node: Node, specs: dict[str, Spec]) -> list[str]:
-    """Execute ``spec.checks`` declared on each produce (generic host check interface).
+    """Execute ``spec.checks`` declared on each produce (generic host check interface)."""
+    from harness.tools.shared.spec_runtime.evaluate import evaluate_outputs
 
-    Each check is a dict with at least ``id``. Built-ins are registered via
-    :func:`register_check`; unknown ids without ``module`` become errors.
-    """
-    errors: list[str] = []
-    artifacts = workspace / "artifacts"
-    ran: set[str] = set()
-    for prod in node.produces:
-        spec = specs.get(prod.spec)
-        if spec is None or not spec.checks:
-            continue
-        if spec.id in ran:
-            continue
-        ran.add(spec.id)
-        target = layout.produce_target(workspace, node, prod.path)
-        for raw in spec.checks:
-            if not isinstance(raw, dict):
-                errors.append(f"{prod.path}: check 必须是 object，收到 {type(raw).__name__}")
-                continue
-            cid = raw.get("id") or raw.get("check")
-            if not cid:
-                errors.append(f"{prod.path}: check 缺少 id")
-                continue
-            runner = _resolve_runner(raw)
-            if runner is None:
-                errors.append(f"{prod.path}: 未知 check id={cid!r}")
-                continue
-            try:
-                got = runner(target, raw, artifacts=artifacts, produce_path=prod.path, node=node)
-            except TypeError:
-                try:
-                    got = runner(target, raw, artifacts=artifacts, produce_path=prod.path)
-                except TypeError:
-                    got = runner(target, raw)  # allow simple (path, check) signatures
-            except Exception as exc:  # noqa: BLE001 — surface to host feedback
-                errors.append(f"{prod.path} check {cid}: 执行失败：{type(exc).__name__}: {exc}")
-                continue
-            for msg in got or []:
-                errors.append(str(msg))
-    return errors
+    return evaluate_outputs(workspace, node, specs, mode="host", purpose="node_gate", schema=False, checks=True)
 
 
 def host_produce_errors(workspace: Path, node: Node, specs: dict[str, Spec]) -> list[str]:
     """Schema validate produces, then run ``spec.checks`` (post-deliver host gate)."""
-    return produce_errors(workspace, node, specs) + run_spec_checks(workspace, node, specs)
+    from harness.tools.shared.spec_runtime.evaluate import evaluate_outputs
+
+    return evaluate_outputs(workspace, node, specs, mode="host", purpose="node_gate", schema=True, checks=True)
