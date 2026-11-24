@@ -2,6 +2,11 @@
 
 Authority: ``harness/tools/mcp/submit/schemas.py`` — same strings live ``validate()`` emits
 today; evaluate must stay accept/reject-aligned without replacing validate().
+
+**Limitation (HEAD 50662373):** ``validate()`` has no ``outcome_field_forbidden``; forbidden
+fields on a submit branch surface as jsonschema ``additionalProperties`` errors and map to
+``outcome_field_missing``. Only ``evaluate()`` with explicit binding ``forbidden`` emits
+``outcome_field_forbidden`` (see ``test_outcome_field_forbidden.py``).
 """
 from __future__ import annotations
 

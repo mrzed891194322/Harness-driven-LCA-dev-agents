@@ -108,6 +108,15 @@ def evaluate(
     except jsonschema.ValidationError as exc:
         path = "/".join(str(p) for p in exc.absolute_path) or route
         findings.append(Finding("outcome_field_missing", "protocol", f"{path}: {exc.message}"))
+    route_value = payload.get(route)
+    outcome_meta = binding.outcomes.get(route_value) if route_value is not None else None
+    if not findings and isinstance(outcome_meta, dict):
+        for key in outcome_meta.get("required") or []:
+            if key not in payload:
+                findings.append(Finding("outcome_field_missing", "protocol", f"缺少必填字段 {key}"))
+        for key in outcome_meta.get("forbidden") or []:
+            if key in payload:
+                findings.append(Finding("outcome_field_forbidden", "protocol", f"禁止字段 {key}"))
     if not findings and route in payload:
         kind = "artifact" if route == "status" else ("verdict" if route == "verdict" else "")
         if kind:
@@ -129,20 +138,12 @@ def evaluate(
                     Finding("route_not_allowed", "protocol", f"{key} 必须是 {' | '.join(allowed)} 之一（收到 {value!r}）")
                 )
     route_value = payload.get(route)
-    outcome_meta = binding.outcomes.get(route_value)
+    outcome_meta = binding.outcomes.get(route_value) if route_value is not None else None
     if route_value is None:
         findings.append(Finding("outcome_field_missing", "protocol", f"{route} required"))
     elif outcome_meta is None:
         allowed = sorted(binding.outcomes.keys())
         findings.append(Finding("route_not_allowed", "protocol", f"{route} 必须是 {' | '.join(allowed)} 之一（收到 {route_value!r}）"))
-    elif isinstance(outcome_meta, dict):
-        for key in outcome_meta.get("required") or []:
-            if key not in payload:
-                findings.append(Finding("outcome_field_missing", "protocol", f"缺少必填字段 {key}"))
-        forbidden = set(outcome_meta.get("forbidden") or [])
-        for key in forbidden:
-            if key in payload:
-                findings.append(Finding("outcome_field_forbidden", "protocol", f"禁止字段 {key}"))
     error_class: ErrorClass = "protocol" if findings else "none"
     root = str(ctx.get("artifacts_root") or "")
     if not findings and route_value == "done" and binding.route_field == "status":
