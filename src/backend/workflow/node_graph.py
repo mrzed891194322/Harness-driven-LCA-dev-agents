@@ -39,6 +39,12 @@ from backend.workflow.checks import review_claims_gate_errors
 from backend.workflow.config import SUBMIT_FIELD, TERMINALS, Node, Spec
 from backend.workflow.connection_errors import is_confirmed_connection_error
 from backend.workflow.events import EventLog
+from backend.workflow.host_blocks import (
+    KIND_CHECK_FAILURE,
+    KIND_REWORK,
+    HostBlockStore,
+    ReviewState,
+)
 from backend.workflow.inject import injection_event_payload, write_session_injection_doc
 from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest
 
@@ -78,6 +84,8 @@ class NodeState(TypedDict, total=False):
     last: dict[str, dict]
     history: Annotated[list[dict], operator.add]
     feedback: str | None
+    host_blocks: list[dict]
+    review: dict | None
     edges: dict[str, int]  # back-edge use counts, "from|when"
     checks: int  # host-check failures so far
     next: str
@@ -224,6 +232,7 @@ class NodeGraph:
         def fn(state: NodeState) -> dict:
             if ctx.stop_requested():
                 raise NodeStopped(f"{node.run_key} 被用户停止")
+            blocks = HostBlockStore.from_state(state.get("host_blocks"), state.get("review"))
             attempts = dict(state.get("attempts") or {})
             step = int(state.get("step") or 0) + 1
             attempt = attempts.get(agent, 0) + 1
@@ -366,6 +375,10 @@ class NodeGraph:
                     return update
                 # Resolved review: do not carry stale reject text into the orchestrator <rework>.
                 update["feedback"] = None
+                blocks.review = ReviewState(status="approved", mode=blocks.review.mode or "review")
+                closed = blocks.close_rework_and_check_failures(by=agent, reason="review_approve")
+                if closed:
+                    ev.emit("host_blocks_closed", ids=closed, reason="review_approve")
             if kind == "artifact" and sub["status"] == "done":
                 gate = _review_gate_blocks_done(node, state)
                 if gate:
@@ -388,10 +401,25 @@ class NodeGraph:
                     if checks > node.flow.max_check_retries:
                         update["outcome"] = {"kind": "failed", "reason": "host_checks_limit: " + "; ".join(errs[:5])}
                         return update
-                    update["feedback"] = self._write_feedback(attempt, "host_checks",
-                                                              "宿主检查未通过，只改这些问题，其他保持不变：\n"
-                                                              + "\n".join(f"- {e}" for e in errs))
-                    fix = "executor" if ("executor" in node.agents and node.kind("executor") is None) else agent
+                    fb_text = self._write_feedback(
+                        attempt,
+                        "host_checks",
+                        "宿主检查未通过，只改这些问题，其他保持不变：\n"
+                        + "\n".join(f"- {e}" for e in errs),
+                    )
+                    update["feedback"] = fb_text
+                    fb_path = layout.node_feedback_path(
+                        self.ctx.workspace, node.run_key, attempt, node.id
+                    )
+                    target = "executor" if ("executor" in node.agents and node.kind("executor") is None) else agent
+                    blocks.open_check_failure(
+                        target_agent=target,
+                        node_run_key=node.run_key,
+                        source_agent=agent,
+                        feedback_path=str(fb_path),
+                        round=attempt,
+                    )
+                    fix = target
                     ev.emit("route", frm=agent, when="checks_failed", to=fix, back_edge_count=checks,
                             max=node.flow.max_check_retries)
                     update["next"] = fix
@@ -403,10 +431,27 @@ class NodeGraph:
                         if (executor_last or {}).get("status") == "redo_upstream"
                         else "审核者送回，只改这些问题，其他保持不变：\n")
                 start_attempt = attempts.get(node.flow.start, 1)
-                update["feedback"] = self._write_feedback(start_attempt, "reviewer", lead + _issues_text(sub["issues"]))
+                fb_text = self._write_feedback(start_attempt, "reviewer", lead + _issues_text(sub["issues"]))
+                update["feedback"] = fb_text
+                fb_path = layout.node_feedback_path(
+                    self.ctx.workspace, node.run_key, start_attempt, node.id
+                )
+                edge = next((e for e in node.outgoing(agent) if e.when == "reject"), None)
+                target = edge.to if edge else node.flow.start
+                blocks.open_rework(
+                    target_agent=target,
+                    node_run_key=node.run_key,
+                    source_agent=agent,
+                    feedback_path=str(fb_path),
+                    round=start_attempt,
+                )
+                blocks.review = ReviewState(status="rejected", mode=blocks.review.mode or "review")
             if kind == "verdict" and sub["verdict"] == "approve_redo_upstream":
                 ev.emit("redo_approved", target=(executor_last or {}).get("target_node"), comment=sub.get("comment", ""))
             self._remember_assign_summary(agent, sub, state, update, attempt)
+            blk, rev = blocks.to_state()
+            update["host_blocks"] = blk
+            update["review"] = rev
             self._next(agent, sub, state, update)
             return update
 
@@ -494,8 +539,20 @@ class NodeGraph:
         return max(total * 2 + 10, 32)
 
     def run(self) -> NodeOutcome:
-        init: NodeState = {"node": self.node.id, "rev": self.node.rev, "step": 0, "attempts": {}, "last": {},
-                           "history": [], "feedback": None, "edges": {}, "checks": 0, "outcome": None}
+        init: NodeState = {
+            "node": self.node.id,
+            "rev": self.node.rev,
+            "step": 0,
+            "attempts": {},
+            "last": {},
+            "history": [],
+            "feedback": None,
+            "host_blocks": [],
+            "review": None,
+            "edges": {},
+            "checks": 0,
+            "outcome": None,
+        }
         limit = self._recursion_limit()
         try:
             final = self.graph.invoke(init, {"recursion_limit": limit})
