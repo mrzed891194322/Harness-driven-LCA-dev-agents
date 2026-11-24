@@ -265,7 +265,9 @@ def get_flow_providers(
         "lci_dir must be readable by the caller and operation_dir must be inside the "
         "caller's own workspace/runs/<node>/ directory; the returned preflight_id is "
         "required by import_lci. "
-        "Optional timeout_sec (300-7200) sets the IPC session budget for slow databases."
+        "Optional timeout_sec (300-7200) sets the IPC session budget for slow databases. "
+        "database_name: active DB label when known; else OPENLCA_DATABASE_NAME (env, "
+        "including from config.toml via MCP startup) or openlca.database_name in config.toml."
     ),
     annotations=READ_ONLY_ANNOTATIONS,
     structured_output=True,
@@ -302,7 +304,7 @@ def preflight_import_lci(
         "change within the same run and updates entities by UUID in the target category. "
         "Use resume_operation_id after partial_failure; resume skips unchanged entities. "
         "Optional timeout_sec (300-7200) extends the IPC session budget; do not wrap "
-        "this tool in shell timeout."
+        "this tool in shell timeout. database_name identity resolution matches preflight_import_lci."
     ),
     annotations=DESTRUCTIVE_ANNOTATIONS,
     structured_output=True,

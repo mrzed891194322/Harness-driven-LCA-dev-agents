@@ -98,6 +98,13 @@ class PiDriver:
 
     # ---------- MCP ----------
     def _mcp_bindings(self, req: TurnRequest, submit_file: Path) -> tuple[dict, list[str]]:
+        openlca_env: dict[str, str] = {}
+        if (self.root / "config.toml").is_file():
+            from backend.settings import load_flat
+
+            openlca_env = {
+                k: v for k, v in load_flat(self.root).items() if k.startswith("OPENLCA_")
+            }
         bindings: dict[str, dict[str, Any]] = {
             "submit": {
                 "command": sys.executable,
@@ -117,7 +124,11 @@ class PiDriver:
             command = cfg.get("command")
             if command == "uv" and args[:2] == ["run", "python"]:
                 command, args = sys.executable, [str(self.root / args[2]), *args[3:]]
-            env = {"PYTHONPATH": str(self.root), **{k: str(v) for k, v in (cfg.get("env") or {}).items()}}
+            env = {
+                "PYTHONPATH": str(self.root),
+                **openlca_env,
+                **{k: str(v) for k, v in (cfg.get("env") or {}).items()},
+            }
             bindings[name] = {"command": command, "args": args, "env": env,
                               "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000, "exposure": "direct"}
         allowed += mcp_permission_tools(self.root, req.node, req.agent)

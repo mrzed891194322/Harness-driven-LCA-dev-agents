@@ -7,6 +7,7 @@ from typing import Any
 
 import olca_schema
 
+from .category import configured_database_name
 from .connection import (
     build_endpoint,
     close_ipc_client,
@@ -666,12 +667,16 @@ def _database_snapshot(
 
 
 def _active_database_label(endpoint: str, database_name: str | None) -> tuple[str, str]:
+    """Resolve active database label: tool argument, then env, then config.toml [openlca].database_name."""
     explicit = (database_name or "").strip()
     if explicit:
         return explicit, "argument"
     configured = os.getenv("OPENLCA_DATABASE_NAME", "").strip()
     if configured:
         return configured, "OPENLCA_DATABASE_NAME"
+    from_config = (configured_database_name() or "").strip()
+    if from_config:
+        return from_config, "config.toml"
     return "", "missing"
 
 
@@ -750,8 +755,8 @@ def _inspect_import(
     active_database, identity_source = _active_database_label(endpoint, database_name)
     if not active_database:
         errors.append(
-            "Active database identity is required; pass database_name or set "
-            "OPENLCA_DATABASE_NAME"
+            "Active database identity is required: pass database_name on the tool call, "
+            "set OPENLCA_DATABASE_NAME, or configure openlca.database_name in config.toml"
         )
 
     if errors:
