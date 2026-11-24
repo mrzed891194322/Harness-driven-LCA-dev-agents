@@ -82,6 +82,15 @@ def test_three_sessions_survive_reject_host_checks_and_transport_retry(wf_root, 
         assert all(r.resume for r in turns if r.attempt > 1)
     assert any("review gate failure" in r.prompt for r in requests if r.agent == "reviewer")
     assert any("host check failure" in r.prompt for r in requests if r.agent == "executor")
+    orch_after_reject = [
+        r.prompt for r in requests if r.agent == "orchestrator" and "missing evidence" in r.prompt
+    ]
+    assert orch_after_reject, "reject feedback should reach orchestrator during rework"
+    orch_after_approve = [
+        r.prompt for r in requests
+        if r.agent == "orchestrator" and r.attempt > 1 and "missing evidence" not in r.prompt
+    ]
+    assert orch_after_approve, "approve should clear stale reject from orchestrator prompt"
     driver.release_all()
     assert {p["session_key"] for m, p in runtime.calls if m == "session.release"} == {s["session_key"] for s in creates}
     assert not driver.live
