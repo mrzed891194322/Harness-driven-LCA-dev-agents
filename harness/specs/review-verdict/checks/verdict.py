@@ -12,7 +12,10 @@ def approve_preconditions(ctx: CheckContext) -> list[Finding]:
         return [
             Finding("review_approve_blocked", "block", f"审查批准门禁未通过（{gate.block_count} 项）")
         ]
-    if review.target_digest and review.target_digest != ctx.outputs_digest:
+    target_digest = review.target_digest
+    if not isinstance(target_digest, str) or not target_digest.strip():
+        return [Finding("review_digest_missing", "block", "审查目标摘要未设置")]
+    if target_digest != ctx.outputs_digest:
         return [Finding("review_digest_mismatch", "block", "审查目标摘要与当前产物不一致")]
     return []
 
