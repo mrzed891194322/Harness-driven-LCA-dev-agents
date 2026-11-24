@@ -364,6 +364,8 @@ class NodeGraph:
                     update["feedback"] = self._write_feedback(attempt, "review_claims_gate", lead)
                     update["next"] = agent
                     return update
+                # Resolved review: do not carry stale reject text into the orchestrator <rework>.
+                update["feedback"] = None
             if kind == "artifact" and sub["status"] == "done":
                 gate = _review_gate_blocks_done(node, state)
                 if gate:
