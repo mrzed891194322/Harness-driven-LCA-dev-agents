@@ -67,7 +67,7 @@ def next_rev(art: Path, node: Node) -> int:
 def at_rev(art: Path, node: Node, rev: int) -> Node:
     """Node copy for one queue item: produces at rev ``rev``, requires at their latest existing version."""
     requires = [latest(art, r) for r in node.requires]
-    produces = [Produce(spec=p.spec, path=rev_path(p.path, rev)) for p in node.produces]
+    produces = [p.model_copy(update={"path": rev_path(p.path, rev)}) for p in node.produces]
     return node.model_copy(update={"requires": requires, "produces": produces, "rev": rev})
 
 

@@ -1,0 +1,19 @@
+id: pkg_no_escape
+version: 0.0.1-test
+format: spec-package/v1
+delivery:
+  form: receipt
+prompt: prompt.md
+usage: usage.yaml
+submit:
+  template: template/submit.schema.json
+  route_field: verdict
+  outcomes:
+    reject:
+      required: [issues]
+      escape: true
+      delivers: true
+checks:
+  - entry: checks/always_ok.py:check
+    severity: block
+    on: [reject]

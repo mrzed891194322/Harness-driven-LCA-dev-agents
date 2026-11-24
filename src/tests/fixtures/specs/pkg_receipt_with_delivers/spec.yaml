@@ -1,0 +1,17 @@
+id: pkg_receipt_with_delivers
+version: 0.0.1-test
+format: spec-package/v1
+delivery:
+  form: receipt
+prompt: prompt.md
+usage: usage.yaml
+submit:
+  template: template/submit.schema.json
+  route_field: verdict
+  outcomes:
+    approve:
+      delivers: true
+checks:
+  - entry: checks/always_ok.py:check
+    severity: block
+    on: [approve]

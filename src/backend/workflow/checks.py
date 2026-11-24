@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -142,6 +143,31 @@ def produce_errors(workspace: Path, node: Node, specs: dict[str, Spec]) -> list[
 
 
 def _resolve_runner(check: dict[str, Any]) -> CheckRunner | None:
+    entry = check.get("entry")
+    if isinstance(entry, str) and ":" in entry:
+        mod_path, _, attr = entry.partition(":")
+        if mod_path and attr:
+            cache_key = entry
+            if cache_key in _CHECK_RUNNERS:
+                return _CHECK_RUNNERS[cache_key]
+            rel = Path(mod_path)
+            if rel.suffix == ".py":
+                spec = importlib.util.spec_from_file_location(f"spec_check_{attr}", mod_path)
+                if spec and spec.loader:
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                    fn = getattr(module, attr, None)
+                    if callable(fn):
+                        _CHECK_RUNNERS[cache_key] = fn
+                        return fn
+            try:
+                module = importlib.import_module(mod_path.replace("/", ".") if "/" in mod_path else mod_path)
+                fn = getattr(module, attr, None)
+                if callable(fn):
+                    _CHECK_RUNNERS[cache_key] = fn
+                    return fn
+            except ModuleNotFoundError:
+                pass
     cid = check.get("id") or check.get("check")
     if not cid or not isinstance(cid, str):
         return None
@@ -353,10 +379,14 @@ def run_spec_checks(workspace: Path, node: Node, specs: dict[str, Spec]) -> list
     """
     errors: list[str] = []
     artifacts = workspace / "artifacts"
+    ran: set[str] = set()
     for prod in node.produces:
         spec = specs.get(prod.spec)
         if spec is None or not spec.checks:
             continue
+        if spec.id in ran:
+            continue
+        ran.add(spec.id)
         target = layout.produce_target(workspace, node, prod.path)
         for raw in spec.checks:
             if not isinstance(raw, dict):

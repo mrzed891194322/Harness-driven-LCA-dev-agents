@@ -75,8 +75,19 @@ def harness_view(root: Path) -> dict[str, Any]:
                 continue
             seen_specs.add(p.stem)
             spec_files.append(p)
+        for p in sorted(folder.glob("*/spec.yaml")):
+            stem = p.parent.name
+            if stem in seen_specs:
+                continue
+            seen_specs.add(stem)
+            spec_files.append(p.parent)
     specs = [
-        _entry(root, p, "specs", lambda p=p: config.load_spec(root, p.relative_to(root).as_posix()))
+        _entry(
+            root,
+            p,
+            "specs",
+            lambda p=p: config.load_spec(root, p.relative_to(root).as_posix()),
+        )
         for p in spec_files
     ]
     orch_files: list[Path] = []

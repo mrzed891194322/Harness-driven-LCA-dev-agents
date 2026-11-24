@@ -1,0 +1,22 @@
+id: pkg_bad_skeleton
+version: 0.0.1-test
+format: spec-package/v1
+delivery:
+  form: workspace
+  outputs:
+    main:
+      role: authority
+      schema: template/main.schema.json
+      skeleton: template/main.skeleton.json
+prompt: prompt.md
+usage: usage.yaml
+submit:
+  template: template/submit.schema.json
+  route_field: status
+  outcomes:
+    done:
+      required: [summary]
+checks:
+  - entry: checks/always_ok.py:check
+    severity: block
+    on: [done]

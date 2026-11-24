@@ -1,0 +1,1 @@
+Write {{outputs.main}}.
