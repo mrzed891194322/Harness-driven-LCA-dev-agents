@@ -95,6 +95,14 @@ class OutputReaders:
 
 
 @dataclass
+class ReviewView:
+    status: str | None = None
+    mode: str = "review"
+    target_digest: str = ""
+    approved_digest: str | None = None
+
+
+@dataclass
 class CheckContext:
     mode: Mode
     purpose: Purpose
@@ -110,6 +118,9 @@ class CheckContext:
     outputs_digest: str = ""
     escape: bool = False
     review_approve_fn: Callable[..., list[str]] | None = None
+    pending_redo: dict[str, Any] | None = None
+    review: ReviewView | None = None
+    entered_from: dict[str, Any] | None = None
     _gate_cache: dict[str, GateResult] = field(default_factory=dict, repr=False)
 
     def node_gate(self, purpose: Purpose = "node_gate") -> GateResult:

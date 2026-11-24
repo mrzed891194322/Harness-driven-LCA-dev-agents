@@ -91,6 +91,17 @@ def evaluate(
     findings: list[Finding] = []
     payload = coerce_stringified_arrays(_clean(dict(raw_submit)))
     route = binding.route_field
+    route_value = payload.get(route)
+    if route_value is not None and route_value not in binding.outcomes:
+        allowed = sorted(binding.outcomes.keys())
+        findings.append(
+            Finding(
+                "route_not_allowed",
+                "protocol",
+                f"{route} 必须是 {' | '.join(allowed)} 之一（收到 {route_value!r}）",
+            )
+        )
+        return Decision(ok=False, error_class="protocol", findings=findings, outcome=str(route_value))
     schema = binding.input_schema
     try:
         jsonschema.Draft202012Validator(schema).validate(payload)
@@ -147,11 +158,25 @@ def evaluate(
         targets: dict[str, list[str]] = ctx.get("redo_targets") or {}
         target = payload.get("target_node")
         if target not in targets:
-            findings.append(Finding("redo_target_invalid", "gate", f"target_node {target!r} 不可回溯"))
+            findings.append(
+                Finding(
+                    "redo_target_invalid",
+                    "gate",
+                    f"target_node {target!r} 不可回溯：只能是本次运行中位于当前节点之前且允许回溯的节点 "
+                    f"({', '.join(targets) or '无'})",
+                )
+            )
         else:
             want = _REV.sub("", _norm(str(payload.get("artifact") or ""), root))
+            art_raw = payload.get("artifact")
             if want not in targets[target]:
-                findings.append(Finding("redo_artifact_invalid", "gate", f"artifact 不是 {target} 的交付物"))
+                findings.append(
+                    Finding(
+                        "redo_artifact_invalid",
+                        "gate",
+                        f"artifact {art_raw!r} 不是 {target} 的交付物 ({', '.join(targets[target])})",
+                    )
+                )
     if not findings and binding.route_field == "verdict":
         last = ctx.get("executor_last") or {}
         if not isinstance(last, dict):

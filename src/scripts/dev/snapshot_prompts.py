@@ -24,6 +24,12 @@ from backend.workflow import config as wf_config  # noqa: E402
 from backend.workflow.config import Node, Spec, load_spec, load_workflow, list_workflows  # noqa: E402
 from backend.workflow.inject import Injector  # noqa: E402
 from backend.workflow import layout  # noqa: E402
+from harness.tools.shared.spec_runtime.binding import (  # noqa: E402
+    ALL_ARTIFACT_OUTCOMES,
+    ALL_HANDOFF_OUTCOMES,
+    ALL_VERDICT_OUTCOMES,
+    compile_binding,
+)
 
 SNAPSHOT_WS = ROOT / "src/tests/fixtures/snapshot_workspace"
 SNAPSHOT_WS_RUNTIME = ROOT / ".local/spec-v21-impl/snapshot-ws"
@@ -118,6 +124,43 @@ def _submit_tool_schema(kind: str) -> dict:
     return dict(schema)
 
 
+def _binding_edges(root: Path, node: Node, agent: str, spec) -> list[str]:
+    edges = [e.when for e in node.outgoing(agent) if e.when]
+    if edges:
+        return edges
+    sid = spec.id
+    if sid == "orchestrate":
+        return list(ALL_ARTIFACT_OUTCOMES)
+    if sid == "review-verdict":
+        return list(ALL_VERDICT_OUTCOMES)
+    if sid == "exec-handoff":
+        return list(ALL_HANDOFF_OUTCOMES)
+    return edges
+
+
+def _write_spec_bindings(root: Path, out_dir: Path) -> list[str]:
+    """Normalized spec_binding.json under ``spec_binding/`` (not top-level; §5.2)."""
+    bind_dir = out_dir / "spec_binding"
+    bind_dir.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for wf_id in _workflow_ids(root):
+        _, nodes = _load_all_nodes(root, wf_id)
+        for node in nodes:
+            for agent in sorted(node.agents):
+                spec = node.spec_binding(root, agent)
+                edges = _binding_edges(root, node, agent, spec)
+                binding = compile_binding(spec, edges, root=root)
+                base = _safe_name(wf_id, node.id, agent, "attempt1")
+                rel_name = f"spec_binding/{base}.json"
+                body = binding.to_dict()
+                body["agent"] = agent
+                body["node_id"] = node.id
+                body["workflow_id"] = wf_id
+                (bind_dir / f"{base}.json").write_text(_canonical_json(body), encoding="utf-8")
+                written.append(rel_name)
+    return written
+
+
 def _normalize_submit_schema(raw: dict) -> dict:
     """Drop description-only drift; keep structural constraints."""
     if "description" in raw:
@@ -159,6 +202,8 @@ def _write_snapshot_set(root: Path, out_dir: Path, *, rewrite_manifest: bool) ->
         path = out_dir / f"submit_schema_{kind}.json"
         path.write_text(_canonical_json(schema), encoding="utf-8")
         files_written.append(path.name)
+
+    _write_spec_bindings(root, out_dir)
 
     if rewrite_manifest:
         manifest = {

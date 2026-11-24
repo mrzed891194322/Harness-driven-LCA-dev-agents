@@ -34,10 +34,10 @@ submit:
 checks:
   - entry: checks/verdict.py:approve_preconditions
     severity: block
-    on: [approve]
+    "on": [approve]
   - entry: checks/verdict.py:redo_precondition
     severity: block
-    on: [approve_redo_upstream]
+    "on": [approve_redo_upstream]
   - entry: checks/verdict.py:issues_well_formed
     severity: block
-    on: [reject]
+    "on": [reject]
