@@ -142,6 +142,42 @@ def _target_category(target_category: str) -> str:
     return locked_category(target_category)
 
 
+def _env_database_mismatch(database_name: str | None) -> dict[str, Any] | None:
+    """Reject explicit database_name that disagrees with host-injected identity (§3.11 P1c)."""
+    from harness.tools.shared.control_openlca import category, importer
+
+    host, port = _endpoint_config()
+    injected_label, _source = importer._active_database_label(
+        f"http://{host}:{port}", None
+    )
+    param = (database_name or "").strip()
+    if param and injected_label and param != injected_label:
+        return {
+            "status": "env_config_error",
+            "detail": {
+                "code": "env_database_mismatch",
+                "expected": injected_label,
+                "got": param,
+                "source": _source,
+            },
+        }
+    # When param empty, importer resolves; mismatch only when both sides are explicit.
+    if param and not injected_label:
+        configured = category.configured_database_name()
+        env_label = os.getenv("OPENLCA_DATABASE_NAME", "").strip()
+        expected = env_label or (configured or "")
+        if expected and param != expected:
+            return {
+                "status": "env_config_error",
+                "detail": {
+                    "code": "env_database_mismatch",
+                    "expected": expected,
+                    "got": param,
+                },
+            }
+    return None
+
+
 @mcp.tool(
     description=(
         "Check whether the configured openLCA IPC Server and active database "
@@ -282,6 +318,9 @@ def preflight_import_lci(
     timeout_sec: int | None = None,
 ) -> dict[str, Any]:
     """Inspect an LCI directory and save a preflight in the supplied journal."""
+    mismatch = _env_database_mismatch(database_name)
+    if mismatch:
+        return mismatch
     host, port = _endpoint_config()
     return operations.preflight(
         host=host,
@@ -322,6 +361,9 @@ def import_lci(
     timeout_sec: int | None = None,
 ) -> dict[str, Any]:
     """Import only after a matching fresh preflight; persist request identity."""
+    mismatch = _env_database_mismatch(database_name)
+    if mismatch:
+        return mismatch
     host, port = _endpoint_config()
     return operations.import_request(
         host=host,

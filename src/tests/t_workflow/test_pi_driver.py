@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from backend.core.contracts.session_launch_spec import ModelProfile
 from backend.workflow.config import DEFAULT_MAX_TURNS, load_node
 from backend.workflow.pi_driver import (
@@ -21,6 +23,12 @@ from backend.workflow.runner import TurnRequest
 from tests.t_workflow.conftest import REPO, make_node, write_yaml, node_ref, spec_ref
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
+
+
+@pytest.fixture(autouse=True)
+def _openlca_database_for_pi_driver(monkeypatch):
+    """PiDriver preflight (P1c) needs a fixture DB label when control_openlca is bound."""
+    monkeypatch.setenv("OPENLCA_DATABASE_NAME", "ecoinvent-fixture-db")
 
 
 class FakeRuntime:
