@@ -1,0 +1,61 @@
+{
+  "agent": "executor",
+  "binding_hash": "1baf4e8aca4c772b0c036b729de61b8ce541bc4113575e27c593a16e2f88f905",
+  "node_id": "bom-extract-02",
+  "outcomes": {},
+  "protocol": 3,
+  "route_field": "status",
+  "spec": {
+    "form": "workspace",
+    "id": "bom-claims-02",
+    "package_hash": "",
+    "path": ".benchmark/bom/harness/specs/bom-claims-02.yaml",
+    "review_target": false,
+    "version": "0.0.0-legacy"
+  },
+  "tool": {
+    "description": "",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "artifacts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requested_change": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "target_node": {
+          "type": "string"
+        },
+        "task": {
+          "type": "object"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "name": "submit"
+  },
+  "workflow_id": "bom-extract-02"
+}

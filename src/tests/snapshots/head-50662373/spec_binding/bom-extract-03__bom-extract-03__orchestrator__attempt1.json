@@ -1,0 +1,112 @@
+{
+  "agent": "orchestrator",
+  "binding_hash": "a9511a01126b2951ae871b6cb1c75d362ecc22f3cdb8e1f7aa344af0a9ca9a02",
+  "node_id": "bom-extract-03",
+  "outcomes": {
+    "assign_executor": {
+      "forward": {
+        "fields": [
+          "task"
+        ],
+        "tag": "task"
+      },
+      "optional": [
+        "summary",
+        "task"
+      ],
+      "pattern": "^assign_executor$"
+    },
+    "assign_reviewer": {
+      "optional": [
+        "summary"
+      ],
+      "pattern": "^assign_reviewer$"
+    },
+    "blocked": {
+      "escape": true,
+      "required": [
+        "reason"
+      ]
+    },
+    "done": {
+      "required": [
+        "summary",
+        "artifacts"
+      ]
+    },
+    "redo_upstream": {
+      "redo_request": true,
+      "required": [
+        "target_node",
+        "artifact",
+        "field",
+        "evidence",
+        "requested_change"
+      ]
+    }
+  },
+  "protocol": 3,
+  "route_field": "status",
+  "spec": {
+    "form": "receipt",
+    "id": "orchestrate",
+    "package_hash": "c0130bbe0362834f78ad31439b11cb4e8b5b9f962d5addb1c082152dc9df97b8",
+    "path": "harness/specs/orchestrate",
+    "review_target": false,
+    "version": "1.0.0"
+  },
+  "tool": {
+    "description": "",
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "type": "string"
+        },
+        "artifacts": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "evidence": {
+          "type": "string"
+        },
+        "field": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "requested_change": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "assign_executor",
+            "assign_reviewer",
+            "blocked",
+            "done",
+            "redo_upstream"
+          ],
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "target_node": {
+          "type": "string"
+        },
+        "task": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
+    },
+    "name": "submit"
+  },
+  "workflow_id": "bom-extract-03"
+}
