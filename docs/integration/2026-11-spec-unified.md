@@ -17,9 +17,9 @@
 
 | 题 | 状态 |
 |---|---|
-| (a) 深指纹 | P1a 待导入 |
-| (b) 库名 | P1a 待导入 |
-| (c) approve 反馈 | P1a 待导入 |
+| (a) 深指纹 | 已导入（`16ff89c7`）；`tool_call_fingerprint.ts` 隔离 sha256 `e10601ac5e8e9240c2f1942f2fb41725bf7e8d591652a7f642c20577f54d224e` |
+| (b) 库名 | 已剥离导入（`dc00849a`）；`category.py` 工作树 sha256 `7da51023e95ffdfea671c8f81aad99892a5487ebf27c81aa2c8be8d211a5b348`，隔离全文 `37f262274d40b8ef23bfc90f20e9cbba049609ba6b045d1ec326e3a126588082` |
+| (c) approve 反馈 | 已导入（`19197552`） |
 | (d) 导入子分类锁 | 独立评审，本轮不导入 |
 | (e) 三角色 YAML | 不导入 |
 | (f) config.toml | 不导入 |
@@ -29,7 +29,7 @@
 | Track | 状态 |
 |---|---|
 | P0 基线护栏 | 已实施 |
-| P1 T4 系统化 | 进行中 |
+| P1 T4 系统化 | P1a–P1b 已提交；P1c–P1d 阻塞（见 `.local/spec-v21-impl/BLOCKED.md`） |
 | P2–P11 | 未开始 |
 | F1 / F2 | 后置 |
 | import-subtree-lock | 未导入 |
