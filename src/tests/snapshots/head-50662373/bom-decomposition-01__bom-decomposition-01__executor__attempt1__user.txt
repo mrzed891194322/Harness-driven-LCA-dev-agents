@@ -1,0 +1,43 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+（本节点没有上游产物）
+</inputs>
+
+<deliverable_bom-decomposition>
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-decomposition-01/artifacts/bom/decomposition.json`
+
+# 产品组成分解（PCFBench task1 · 01 真薄）
+
+根据题面中的产品名称、说明与单位，列出组成该产品的**物料/成分清单**（BOM components）。
+**不**查询 openLCA、**不**做数量抽取、**不**做映射。
+
+写到 `workspace/artifacts/bom/decomposition.json`：
+- 必有 `components`：字符串数组，每项一个成分名（英文原文风格即可，与题面一致优先）
+- 可选 `rationale`：简短理由
+- 信息不足时仍交尽量合理的成分列表，不要交空数组滥竽充数；确实无从判断时可 `components: []` 并在 rationale 说明
+
+完成后对交付路径调用 submit。
+
+结构摘要（完整 schema：`.benchmark/bom/harness/specs/bom-decomposition.yaml` 的 schema）：
+- (根): object
+- components（必填）: array
+- components（必填）[]: string
+- rationale: ['string', 'null']
+</deliverable_bom-decomposition>
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+中间文件写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-decomposition-01/runs/bom-decomposition-01`。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-decomposition-01/runs/bom-decomposition-01/feedback`（只读；尚无 round_*.md）。
+</host_feedback>

@@ -1,0 +1,26 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<deliverable_bom-claims-01>
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-01/runs/_run/artifacts/bom/claims.json`
+
+写到 `workspace/runs/_run/artifacts/bom/claims.json`，完成后对交付路径调用 `mcp__submit__submit`。
+
+结构摘要（完整 schema：`.benchmark/bom/harness/specs/bom-claims-01.yaml` 的 schema）：
+- (根): object
+- claims（必填）: array
+- claims（必填）[]: object
+- claims（必填）[].value（必填）: number
+- claims（必填）[].unit（必填）: string；Just the unit symbol or short canonical form (e.g. '%', 'h', 'kg/kg', 'MJ/kg', 'mass%'). Do NOT include descriptive prose, qualifiers, or context — those belong in surrounding metadata, not in the unit field.
+</deliverable_bom-claims-01>
+
+中间文件写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-01/runs/_run/notes/bom-extract-01/executor`。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-01/runs/_run/feedback/bom-extract-01`（只读；尚无 round_*.md）。
+</host_feedback>

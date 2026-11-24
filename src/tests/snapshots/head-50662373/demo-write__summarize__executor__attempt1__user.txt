@@ -1,0 +1,27 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+（本节点没有上游产物）
+</inputs>
+
+<deliverable_summary>
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-write/artifacts/summary/summary.md`
+
+用中文把计划概括为 3–5 条要点（Markdown 列表），每条一句话，只写计划中明确出现的内容。
+</deliverable_summary>
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+中间文件写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-write/runs/summarize`。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-write/runs/summarize/feedback`（只读；尚无 round_*.md）。
+</host_feedback>

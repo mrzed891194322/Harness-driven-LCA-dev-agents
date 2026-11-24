@@ -1,0 +1,42 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+（本节点没有上游产物）
+</inputs>
+
+<deliverable_bom-claims-02>
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-02/runs/_run/artifacts/bom/claims.json`
+
+写到 workspace/runs/_run/artifacts/bom/claims.json；内容按两角色共用的 bom-extraction-02-03 规则。无依据时交 claims: []。
+执行与审核分别按 bom-claims-flow-02、bom-claims-review-02；checklist 放 executor 中间目录，不设宿主 checklist/语义告警硬闸。
+executor 写文件，reviewer 交 verdict，orchestrator 在最新 approve 后交卷；角色权限与审核门禁沿用现有 LangGraph。
+
+结构摘要（完整 schema：`.benchmark/bom/harness/specs/bom-claims-02.yaml` 的 schema）：
+- (根): object
+- abstained: boolean；可选兼容字段；无依据时交空 claims 即可。
+- claims（必填）: array
+- claims（必填）[]: object
+- claims（必填）[].claim_id: string
+- claims（必填）[].text: string
+- claims（必填）[].item_id: string
+- claims（必填）[].field: string
+- claims（必填）[].value: ['number', 'null']
+- claims（必填）[].unit: ['string', 'null']
+- claims（必填）[].evidence: ['string', 'null']
+</deliverable_bom-claims-02>
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+中间文件写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-02/runs/_run/notes/bom-extract-02/orchestrator`。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/bom-extract-02/runs/_run/feedback/bom-extract-02`（只读；尚无 round_*.md）。
+</host_feedback>

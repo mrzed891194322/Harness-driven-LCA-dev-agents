@@ -1,0 +1,29 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+（本节点没有上游产物）
+</inputs>
+
+<deliverable_paragraph>
+审核对象：
+
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-swapped/artifacts/paragraph/paragraph.md`
+
+写一段中文短文，主题取自计划。要求：一个标题行（`# ...`）加 2–3 段正文，每段不少于 40 字，不编造计划中没有的事实。
+</deliverable_paragraph>
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。
+</redo_policy>
+
+审核笔记可写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-swapped/runs/write-paragraph/reviewer/notes.md`（必须是该文件路径；`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-swapped/runs/write-paragraph/reviewer` 是节点目录，禁止用 write 覆盖成文件）。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/demo-swapped/runs/write-paragraph/feedback`（只读；尚无 round_*.md）。
+</host_feedback>
