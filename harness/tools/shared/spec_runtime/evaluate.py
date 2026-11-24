@@ -1,0 +1,147 @@
+"""P3: evaluate_outputs / node_gate only (§3.6.3 partial)."""
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+
+import jsonschema
+import yaml
+
+from backend.workflow import layout
+from backend.workflow.config import Node, Spec
+
+from harness.tools.shared.spec_runtime.api import Finding, GateResult, Mode, Purpose
+from harness.tools.shared.spec_runtime.context import build_check_context
+from harness.tools.shared.spec_runtime.digest import outputs_digest
+from harness.tools.shared.spec_runtime.legacy import run_legacy_checks
+
+# --- preserved from backend.workflow.checks.produce_errors (replay parity) ---
+
+
+def _parse_error(path: Path) -> str | None:
+    suffix = path.suffix.lower()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"无法读取：{exc}"
+    if not text.strip():
+        return "文件为空"
+    try:
+        if suffix == ".json":
+            json.loads(text)
+        elif suffix in (".yaml", ".yml"):
+            yaml.safe_load(text)
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        return f"无法解析：{exc}"
+    return None
+
+
+def _check_path(path: Path) -> str | None:
+    if not path.exists():
+        return "不存在"
+    if path.is_dir():
+        files = [p for p in path.rglob("*") if p.is_file()]
+        if not files:
+            return "目录为空"
+        for file in files:
+            reason = _parse_error(file)
+            if reason:
+                return f"{file.name} {reason}"
+        return None
+    return _parse_error(path)
+
+
+def workspace_schema_findings(workspace: Path, node: Node, specs: dict[str, Spec]) -> list[Finding]:
+    art = workspace / "artifacts"
+    findings: list[Finding] = []
+    for prod in node.produces:
+        target = layout.produce_target(workspace, node, prod.path)
+        reason = _check_path(target)
+        if reason:
+            findings.append(Finding("produce_invalid", "block", f"交付物 {prod.path}: {reason}"))
+            continue
+        spec = specs.get(prod.spec)
+        if spec is None or spec.schema_ is None:
+            continue
+        files = [target] if target.is_file() else sorted(target.rglob("*.json"))
+        for file in files:
+            if file.suffix.lower() != ".json":
+                continue
+            data = json.loads(file.read_text(encoding="utf-8"))
+            for err in jsonschema.Draft202012Validator(spec.schema_).iter_errors(data):
+                where = "/".join(str(p) for p in err.absolute_path) or "(根)"
+                try:
+                    rel = file.relative_to(art)
+                except ValueError:
+                    rel = file.relative_to(workspace)
+                findings.append(Finding("schema_validation", "block", f"{rel} {where}: {err.message}"))
+    return findings
+
+
+def _findings_to_strings(findings: list[Finding]) -> list[str]:
+    return [f.msg for f in findings]
+
+
+def evaluate_outputs(
+    workspace: Path,
+    node: Node,
+    specs: dict[str, Spec],
+    *,
+    mode: Mode = "host",
+    purpose: Purpose = "node_gate",
+    schema: bool = True,
+    checks: bool = True,
+    escape: bool = False,
+    review_approve_fn: Callable[..., list[str]] | None = None,
+) -> list[str]:
+    """Host/tool workspace gate: schema + legacy checks (§5.5 P3)."""
+    findings: list[Finding] = []
+    if schema:
+        findings.extend(workspace_schema_findings(workspace, node, specs))
+    if checks:
+        primary_spec = None
+        for prod in node.produces:
+            primary_spec = specs.get(prod.spec)
+            if primary_spec is not None:
+                break
+        if primary_spec is not None:
+            ctx = build_check_context(
+                workspace,
+                node,
+                primary_spec,
+                specs,
+                mode=mode,
+                purpose=purpose,
+                escape=escape,
+                review_approve_fn=review_approve_fn,
+            )
+            findings.extend(run_legacy_checks(ctx, resolve_runner=None))
+    return _findings_to_strings(findings)
+
+
+def node_gate(
+    workspace: Path,
+    node: Node,
+    specs: dict[str, Spec],
+    *,
+    mode: Mode = "host",
+    purpose: Purpose = "node_gate",
+    review_approve_fn: Callable[..., list[str]] | None = None,
+) -> GateResult:
+    findings_raw: list[Finding] = list(workspace_schema_findings(workspace, node, specs))
+    primary_spec = next((specs.get(p.spec) for p in node.produces if specs.get(p.spec)), None)
+    if primary_spec is not None:
+        ctx = build_check_context(
+            workspace,
+            node,
+            primary_spec,
+            specs,
+            mode=mode,
+            purpose=purpose,
+            review_approve_fn=review_approve_fn,
+        )
+        findings_raw.extend(run_legacy_checks(ctx, resolve_runner=None))
+    digest = outputs_digest(workspace, node, specs)
+    blockers = [f for f in findings_raw if f.severity == "block" or f.severity is None]
+    return GateResult(block_count=len(blockers), items=findings_raw, digest=digest)
