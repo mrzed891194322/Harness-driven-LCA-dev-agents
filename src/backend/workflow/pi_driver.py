@@ -499,7 +499,10 @@ class _SettleStream:
                 return
             kind = str(data.get("settle_kind") or "")
             self.seen.add((kind, data.get("ts")))
-            events.emit(SETTLE_KINDS.get(kind, "settle"), detail=data.get("detail"), at=data.get("ts"))
+            payload = {"detail": data.get("detail"), "at": data.get("ts")}
+            if data.get("phase"):
+                payload["phase"] = data["phase"]
+            events.emit(SETTLE_KINDS.get(kind, "settle"), **payload)
 
         self._handler = handler
         if self._add:
