@@ -35,6 +35,55 @@ FILE_TOOLS_EXEC = ["read", "ls", "grep", "find", "write", "edit"]
 FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
 
+ENV_DATABASE_NAME_MISSING = "env_database_name_missing"
+
+
+def _visible_mcp_tool_names(allowed_tools: list[str]) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for tid in allowed_tools:
+        if not tid.startswith("mcp__"):
+            continue
+        parts = tid.split("__", 2)
+        if len(parts) < 3:
+            continue
+        out.setdefault(parts[1], set()).add(parts[2])
+    return out
+
+
+def _resolve_mcp_require_value(root: Path, env_key: str, config_key: str) -> str | None:
+    text = os.environ.get(env_key, "").strip()
+    if text:
+        return text
+    if config_key:
+        from backend.settings import load_flat
+
+        flat = load_flat(root)
+        text = str(flat.get(env_key) or "").strip()
+        if text:
+            return text
+    return None
+
+
+def preflight_mcp_requires(root: Path, allowed_tools: list[str]) -> str | None:
+    """§3.11: visible tools intersecting ``needed_by`` require configured env values."""
+    from harness.tools.mcp.config import load_v5_contract
+
+    visible = _visible_mcp_tool_names(allowed_tools)
+    for server, tool_names in visible.items():
+        cfg_path = root / layout.TOOLS_MCP / server / "v5.yaml"
+        if not cfg_path.is_file():
+            continue
+        contract = load_v5_contract(cfg_path)
+        for req in contract.requires:
+            if not req.env:
+                continue
+            needed = set(req.needed_by) & tool_names
+            if not needed:
+                continue
+            if not _resolve_mcp_require_value(root, req.env, req.config):
+                return ENV_DATABASE_NAME_MISSING
+    return None
+
 
 def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     """MCP tool ids granted to this agent, excluding submit.
@@ -105,6 +154,9 @@ class PiDriver:
             openlca_env = {
                 k: v for k, v in load_flat(self.root).items() if k.startswith("OPENLCA_")
             }
+        for key, value in os.environ.items():
+            if key.startswith("OPENLCA_") and str(value).strip():
+                openlca_env[key] = str(value).strip()
         bindings: dict[str, dict[str, Any]] = {
             "submit": {
                 "command": sys.executable,
@@ -288,6 +340,10 @@ class PiDriver:
             events = EventLog(req.workspace).bind(node=req.node.id, rev=req.node.rev, agent=req.agent,
                                                   attempt=req.attempt, step=req.step or None)
             spec, submit_file = self.launch_spec(req)
+            missing = preflight_mcp_requires(self.root, spec.permission_policy.allowed_tools)
+            if missing:
+                events.emit("env_config_error", code=missing)
+                return TurnResult(error=missing, fatal=True, abort_reason=missing)
             recovered = (was_live or force_recovered) and submit_file.is_file()
             if not recovered:
                 submit_file.unlink(missing_ok=True)
