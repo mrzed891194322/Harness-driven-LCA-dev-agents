@@ -1,0 +1,6 @@
+{
+  "verdict": "reject",
+  "issues": [
+    {"where": "claims[0]", "problem": "缺证据", "expected": "应附出处"}
+  ]
+}

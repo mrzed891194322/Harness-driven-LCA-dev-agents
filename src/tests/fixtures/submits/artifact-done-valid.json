@@ -1,0 +1,5 @@
+{
+  "status": "done",
+  "summary": "完成交付",
+  "artifacts": ["bom/bom.json"]
+}

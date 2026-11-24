@@ -1,0 +1,26 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<deliverable_lci-triage-01>
+交付路径：`/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/lci-triage-01/artifacts/triage/triage.json`
+
+写到 `workspace/artifacts/triage/triage.json`（必有 `should_map`、`rationale`；可选 `confidence`、`candidate_name`），完成后 submit。
+
+结构摘要（完整 schema：`.benchmark/lci/harness/specs/lci-triage-01.yaml` 的 schema）：
+- (根): object
+- should_map（必填）: boolean
+- confidence: ['number', 'null']
+- rationale（必填）: string
+- candidate_name: ['string', 'null']
+</deliverable_lci-triage-01>
+
+中间文件写到 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/lci-triage-01/runs/lci-triage-01`。
+
+<host_feedback>
+目录 `/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/lci-triage-01/runs/lci-triage-01/feedback`（只读；尚无 round_*.md）。
+</host_feedback>

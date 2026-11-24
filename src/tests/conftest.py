@@ -38,7 +38,9 @@ def _configured_live_ports() -> set[int]:
     return ports
 
 
-_FORBIDDEN_PORTS = _configured_live_ports()
+_EXTRA_FORBIDDEN_PORTS = {8810, 3010}
+_FORBIDDEN_PORTS = _configured_live_ports() | _EXTRA_FORBIDDEN_PORTS
+_LOCAL_RUN_SOCK_DIR = (PROJECT_ROOT / ".local" / "run").resolve()
 os.environ["LCA_TEST_FORBIDDEN_OPENLCA_PORTS"] = ",".join(str(p) for p in sorted(_FORBIDDEN_PORTS))
 os.environ["OPENLCA_IPC_PORT"] = _UNUSED_TEST_OPENLCA_PORT
 
@@ -47,12 +49,19 @@ _real_create_connection = socket.create_connection
 
 
 def _blocked(address: object) -> bool:
-    return (
+    if (
         isinstance(address, tuple)
         and len(address) >= 2
         and isinstance(address[1], int)
         and address[1] in _FORBIDDEN_PORTS
-    )
+    ):
+        return True
+    if isinstance(address, (str, bytes)):
+        path = address.decode() if isinstance(address, bytes) else address
+        norm = Path(path).resolve().as_posix() if path else ""
+        if norm.endswith(".sock") and str(_LOCAL_RUN_SOCK_DIR) in norm:
+            return True
+    return False
 
 
 def _guarded_connect(self: socket.socket, address: object) -> None:  # type: ignore[override]
@@ -81,3 +90,4 @@ def _isolate_live_resources(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: p
         "LCA_TEST_FORBIDDEN_OPENLCA_PORTS",
         ",".join(str(p) for p in sorted(_FORBIDDEN_PORTS)),
     )
+    monkeypatch.delenv("OPENLCA_DATABASE_NAME", raising=False)

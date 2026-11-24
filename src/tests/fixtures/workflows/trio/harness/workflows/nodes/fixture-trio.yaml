@@ -1,0 +1,15 @@
+id: fixture-trio
+title: 三角色离线快照夹具
+produces:
+  - {spec: harness/specs/paragraph.yaml, path: text/p.md}
+agents:
+  orchestrator: orchestrator
+  executor:
+    title: 角色：写作者（助手）
+    prompt: |
+      - 按 `<plan>` 与 `<deliverable_*>` 撰写产物到指定路径。
+      - 本角色无交卷；写完结束本回合即可。
+    access:
+      read: {knowledge: true, artifacts: true}
+      write: {produces: true}
+  reviewer: reviewer
