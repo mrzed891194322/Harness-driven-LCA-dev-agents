@@ -2,7 +2,7 @@ title: 交卷状态选择
 description: 主 agent 何时选 done / blocked / redo_upstream（枚举以 submit schema 为准）
 enabled: true
 order: 80
-applies_to: [executor]
+inject_when: {outcome_enabled: [done, blocked, redo_upstream]}
 prompt: |
   交卷时 `status` 只能取宿主枚举：`done`、`blocked`、`redo_upstream`（见 submit 工具 schema，不要自造取值）。
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
+import asyncio
 import sys
 from pathlib import Path
 
@@ -46,7 +46,7 @@ class FakeRuntime:
             spec = next(p["launch_spec"] for m, p in reversed(self.calls)
                         if p.get("launch_spec", {}).get("session_key") == params["session_key"])
             bindings = spec["mcp_bindings"]
-            binding = bindings.get("harness_work") or bindings["submit"]
+            binding = bindings["harness_work"]
             env = binding["env"]
             raw_bytes = json.dumps(self.submit, ensure_ascii=False).encode("utf-8")
             f = Path(env["WORKFLOW_SUBMIT_FILE"])
@@ -202,20 +202,21 @@ def test_preflight_retries_transient_errors_only(wf_root):
     assert is_transient_error("fetch failed") and not is_transient_error("401 Unauthorized")
 
 
-def test_submit_mcp_lists_role_specific_tool(tmp_path):
-    script = REPO / "harness/tools/mcp/submit/main.py"
-    code = ("import asyncio,runpy,sys;sys.argv=['x'];"
-            "g=runpy.run_path(sys.argv[1] if False else %r, run_name='m');"
-            "r=asyncio.run(g['mcp'].call_tool('submit', %s));print('OK')")
+def test_submit_mcp_lists_role_specific_tool(wf_root, monkeypatch):
+    from harness.tools.mcp.harness_work.main import create_server, submit
+
+    node = _setup(wf_root)
+    driver = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
     reason = "本节点依赖的数据库连接不可用，已重试三次仍失败。"
-    for kind, args, key in (("artifact", {"status": "blocked", "reason": reason}, "status"),
-                            ("verdict", {"verdict": "terminate", "reason": reason}, "verdict")):
-        out = tmp_path / f"{kind}.json"
-        env = {**os.environ, "WORKFLOW_SUBMIT_FILE": str(out), "WORKFLOW_SUBMIT_KIND": kind}
-        p = subprocess.run([sys.executable, "-c", code % (str(script), repr(args))],
-                           env=env, capture_output=True, text=True, timeout=60)
-        assert p.returncode == 0, p.stderr
-        assert key in json.loads(out.read_text())
+    for role, key, value in [("executor", "status", "blocked"), ("reviewer", "verdict", "terminate")]:
+        spec, live = driver.launch_spec(_req(wf_root, node, agent=role))
+        for k, v in spec.mcp_bindings["harness_work"]["env"].items():
+            monkeypatch.setenv(k, v)
+        handler = create_server()._request_handlers["tools/list"].handler
+        tool, = [tool for tool in asyncio.run(handler(None, None)).tools if tool.name == "submit"]
+        assert key in tool.input_schema["required"] and value in tool.input_schema["properties"][key]["enum"]
+        assert submit({key: value, "reason": reason})["accepted"]
+        assert json.loads(live.read_bytes())[key] == value
 
 
 def test_mcp_not_ready_is_its_own_reason(wf_root):

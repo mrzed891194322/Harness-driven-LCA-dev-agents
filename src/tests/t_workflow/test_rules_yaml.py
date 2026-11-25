@@ -18,7 +18,7 @@ from tests.t_workflow.conftest import REPO, make_node, write_yaml, node_ref, spe
 
 
 def test_real_harness_rules_roles_specs_load():
-    rules = load_global_rules(REPO, "executor")
+    rules = load_global_rules(REPO)
     assert [r.order for r in rules] == sorted(r.order for r in rules)
     text = "\n".join(r.prompt for r in rules)
     assert "{{" not in text and "中文" in text and "202606-harness-agent-LCA" in text
@@ -26,19 +26,19 @@ def test_real_harness_rules_roles_specs_load():
         for p in (REPO / "harness/rules" / folder).glob("*.yaml"):
             load_rule(REPO, str(p.relative_to(REPO / "harness")))
     status = load_rule(REPO, "rules/delivery/status.yaml")
-    assert status.applies_to == ["executor"]
-    assert load_rule(REPO, "rules/delivery/provenance.yaml").applies_to == ["executor", "reviewer"]
+    assert status.inject_when.outcome_enabled == ["done", "blocked", "redo_upstream"]
+    assert load_rule(REPO, "rules/delivery/provenance.yaml").inject_when is None
     assert load_agent_def(REPO, "reviewer").deliver.submit == "verdict"
     assert load_agent_def(REPO, "executor").deliver.submit == "artifact"
     for p in (REPO / "harness/specs").glob("*.yaml"):
         assert load_spec(REPO, f"harness/specs/{p.name}").prompt.strip()
-    assert load_spec(REPO, spec_ref("lca-bom")).schema_["required"] == ["items"]
+    assert load_spec(REPO, "harness/specs/lca-bom").schema_["required"] == ["items"]
 
 
 def test_undefined_variable_names_file_and_variable(wf_root):
     write_yaml(wf_root / "harness/rules/global/50-x.yaml", {"title": "x", "prompt": "用 {{nope}} 写"})
     with pytest.raises(ConfigError, match=r"50-x\.yaml.*\{\{nope\}\}"):
-        load_global_rules(wf_root, "executor")
+        load_global_rules(wf_root)
     assert render("a {{ language }}", "f", {"language": "中文"}) == "a 中文"
 
 
@@ -46,13 +46,13 @@ def test_yaml_error_reports_file_and_line(wf_root):
     bad = wf_root / "harness/rules/global/60-bad.yaml"
     bad.write_text("title: ok\nprompt: |\n  fine\nbroken: [unclosed\n", encoding="utf-8")
     with pytest.raises(ConfigError, match=r"60-bad\.yaml:\d+:\d+"):
-        load_global_rules(wf_root, "executor")
+        load_global_rules(wf_root)
 
 
 def test_enabled_order_and_applies_to(wf_root):
     g = wf_root / "harness/rules/global"
     write_yaml(g / "70-off.yaml", {"title": "关", "enabled": False, "prompt": "OFF-RULE"})
-    write_yaml(g / "71-rev.yaml", {"title": "审", "order": 1, "applies_to": ["reviewer"], "prompt": "REVIEW-ONLY"})
+    write_yaml(g / "71-rev.yaml", {"title": "审", "order": 1, "inject_when": {"spec": "review-verdict"}, "prompt": "REVIEW-ONLY"})
     make_node(wf_root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "a/p.md"}])
     node = load_node(wf_root, node_ref("a"))
     inj = Injector(wf_root)

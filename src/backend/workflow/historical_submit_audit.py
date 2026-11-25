@@ -1,13 +1,11 @@
-"""Submit validation: P5 evaluate path + legacy replay compat + MCP flat schema (HEAD 50662373)."""
+"""Frozen HEAD 50662373 submit contract for offline, in-memory audit."""
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
-from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
-from harness.tools.shared.spec_runtime.submit_tool import decision_to_errors, document_to_binding
+LEGACY_SUBMIT_TOOL_ID = "mcp__submit__submit"
+LEGACY_SUBMIT_KIND_ENV = "WORKFLOW_SUBMIT_KIND"
 
 _STR = {"type": "string"}
 EXECUTOR_SCHEMA: dict[str, Any] = {"oneOf": [
@@ -43,50 +41,6 @@ REVIEWER_SCHEMA: dict[str, Any] = {"oneOf": [
 SCHEMAS = {"artifact": EXECUTOR_SCHEMA, "verdict": REVIEWER_SCHEMA}
 FIELD = {"artifact": "status", "verdict": "verdict"}
 _REV = re.compile(r"\.rev\d+(?=\.|/|$)")
-_ARRAY_FIELDS = ("artifacts", "issues")
-
-_ALL_ARTIFACT = ["done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"]
-_ALL_VERDICT = ["approve", "reject", "approve_redo_upstream", "terminate"]
-
-_NULL_STR = {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
-_NULL_STR_LIST = {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}], "default": None}
-_NULL_ISSUES = {"anyOf": [{"type": "array", "items": _ISSUE}, {"type": "null"}], "default": None}
-
-
-def mcp_flat_input_schema(kind: Literal["artifact", "verdict"], route_enum: list[str] | None = None) -> dict[str, Any]:
-    """HEAD ``50662373`` list_tools shape: flat properties, only route enum may narrow."""
-    if kind == "verdict":
-        enum = sorted(route_enum or _ALL_VERDICT)
-        return {
-            "type": "object",
-            "title": "submitArguments",
-            "required": ["verdict"],
-            "properties": {
-                "verdict": {"type": "string", "title": "Verdict", "enum": enum},
-                "summary": {**_NULL_STR, "title": "Summary"},
-                "issues": {**_NULL_ISSUES, "title": "Issues"},
-                "comment": {**_NULL_STR, "title": "Comment"},
-                "reason": {**_NULL_STR, "title": "Reason"},
-            },
-        }
-    enum = sorted(route_enum or _ALL_ARTIFACT)
-    return {
-        "type": "object",
-        "title": "submitArguments",
-        "required": ["status"],
-        "properties": {
-            "artifact": {**_NULL_STR, "title": "Artifact"},
-            "artifacts": {**_NULL_STR_LIST, "title": "Artifacts"},
-            "evidence": {**_NULL_STR, "title": "Evidence"},
-            "field": {**_NULL_STR, "title": "Field"},
-            "reason": {**_NULL_STR, "title": "Reason"},
-            "requested_change": {**_NULL_STR, "title": "Requested Change"},
-            "status": {"type": "string", "title": "Status", "enum": enum},
-            "summary": {**_NULL_STR, "title": "Summary"},
-            "target_node": {**_NULL_STR, "title": "Target Node"},
-        },
-    }
-
 
 def _schema_errors(kind: str, payload: dict) -> list[str]:
     import jsonschema
@@ -101,31 +55,6 @@ def _schema_errors(kind: str, payload: dict) -> list[str]:
     return [f"{key} 必须是 {' | '.join(allowed)} 之一（收到 {value!r}）"]
 
 
-def produce_errors(produces: list[dict]) -> list[str]:
-    errors: list[str] = []
-    for item in produces:
-        path = Path(item["path"])
-        if path.suffix:
-            if not path.is_file() or path.stat().st_size == 0:
-                errors.append(f"缺少交付物或为空：{path}")
-                continue
-            schema = item.get("schema")
-            if schema and path.suffix == ".json":
-                try:
-                    data = json.loads(path.read_text(encoding="utf-8"))
-                except json.JSONDecodeError as exc:
-                    errors.append(f"{path} 不是合法 JSON：{exc}")
-                    continue
-                import jsonschema
-
-                for err in list(jsonschema.Draft202012Validator(schema).iter_errors(data))[:10]:
-                    loc = "/".join(str(p) for p in err.absolute_path) or "(根)"
-                    errors.append(f"{path.name} {loc}: {err.message}")
-        elif not path.is_dir() or not any(path.rglob("*")):
-            errors.append(f"缺少交付目录或为空：{path}")
-    return errors
-
-
 def _norm(entry: str, root: str) -> str:
     p = entry.strip()
     if root and p.startswith(root.rstrip("/") + "/"):
@@ -136,48 +65,9 @@ def _norm(entry: str, root: str) -> str:
     return p.strip("/")
 
 
-def coerce_stringified_arrays(payload: dict) -> dict:
-    out = dict(payload)
-    for key in _ARRAY_FIELDS:
-        value = out.get(key)
-        if not isinstance(value, str):
-            continue
-        text = value.strip()
-        if not text.startswith("["):
-            continue
-        try:
-            parsed = json.loads(text)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(parsed, list):
-            out[key] = parsed
-    return out
-
-
-def validate_compat(
-    payload: dict,
-    context: dict | None,
-    *,
-    binding_doc: dict | None = None,
-    check_files: bool = True,
-) -> list[str]:
+def validate_frozen_head_submit(kind: str, payload: dict, context: dict | None = None) -> list[str]:
+    """Check historical argument shape, declared paths and redo interlocks."""
     ctx = context or {}
-    if binding_doc is None and ctx.get("protocol") == 3:
-        return ["protocol 3 requires a protected host binding"]
-    if binding_doc is None:
-        return []
-    from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env
-
-    root = repo_root_from_env()
-    binding = document_to_binding(root, binding_doc)
-    dec = evaluate(binding, payload, ctx, check_files=check_files, mode="tool", repo_root=root)
-    return decision_to_errors(dec)
-
-
-def validate(kind: str, payload: dict, context: dict | None = None, *, check_files: bool = True) -> list[str]:
-    """Legacy signature; delegates to evaluate when protocol 3 work_context is present."""
-    ctx = context or {}
-    payload = coerce_stringified_arrays(payload)
     if ctx.get("protocol") == 3:
         return ["protocol 3 requires a protected host binding"]
 
@@ -193,8 +83,6 @@ def validate(kind: str, payload: dict, context: dict | None = None, *, check_fil
                 rel = _norm(prod["path"], root)
                 if rel not in given and not any(g == rel or g.startswith(rel + "/") for g in given):
                     errors.append(f"artifacts 必须列出全部交付物：缺少 {rel}")
-            if check_files:
-                errors += produce_errors(ctx.get("produces") or [])
         elif status == "redo_upstream":
             targets: dict[str, list[str]] = ctx.get("redo_targets") or {}
             target = payload["target_node"]

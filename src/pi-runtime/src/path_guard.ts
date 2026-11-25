@@ -8,7 +8,7 @@
  * paths outside the read scope are flagged (a real sandbox is future work).
  *
  * Scopes come only from the launch spec (core parses harness/specs/<stage>/permissions.yaml).
- * deniedWriteGlobs (official deliverable paths only spec_mcp may write) beat writeGlobs.
+ * deniedWriteGlobs (host-protected paths) beat writeGlobs.
  * Empty scopes deny everything (fail closed).
  */
 import type { SessionLaunchSpec } from "./spec.generated.js";
@@ -38,7 +38,7 @@ export interface PathGuardOptions {
   workspaceRoot?: string;
   readGlobs: string[];
   writeGlobs: string[];
-  /** Write-denied even inside writeGlobs (spec_mcp-owned deliverable paths). */
+  /** Write-denied even inside writeGlobs (host-protected paths). */
   deniedWriteGlobs?: string[];
   deniedReadGlobs?: string[];
   resultReadGrants?: string[];
@@ -254,7 +254,7 @@ export class PathGuard {
           allowed: false,
           requested,
           resolved,
-          reason: "这是正式交付路径，只能由 spec_mcp 写入：先把草稿写在 workspace 其他位置，再调用 spec_mcp 的 submit 提交",
+          reason: "这是宿主受保护路径，禁止通过文件工具直接写入",
         };
       }
       if (isStrictlyInside(resolved, this.writeRoots)) {

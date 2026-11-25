@@ -99,7 +99,7 @@ def test_node_graph_reject_rework_approve_done_omits_stale_rework(wf_root, monke
             return TurnResult(submit=submit, submit_path=path)
 
     monkeypatch.setattr(
-        "backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: []
+        "backend.workflow.checks.review_claims_gate_errors", lambda *_a, **_k: []
     )
     ctx = NodeContext(
         workspace=ws,

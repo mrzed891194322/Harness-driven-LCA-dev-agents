@@ -9,6 +9,7 @@ import yaml
 
 from backend.core.contracts.session_launch_spec import ModelProfile
 from backend.workflow.access import compute_scope
+from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_TOOL_ID
 from backend.workflow.config import load_spec, load_workflow
 from backend.workflow.inject import Injector, render_session_injection_md
 from backend.workflow.pi_driver import PiDriver
@@ -81,9 +82,9 @@ def test_reviewer_injection_mounts_search_and_blocks_deliverable_write(tmp_path:
         assert "edit" not in allowed
         assert "read" in allowed and "ls" in allowed and "grep" in allowed
         assert "harness_work" in review.mcp_bindings and "submit" not in review.mcp_bindings
-        assert node.kind("reviewer") == "verdict"
+        assert node.spec_binding(REPO, "reviewer").on_enter["review_target"]
         assert "mcp__harness_work__submit" in execute.permission_policy.allowed_tools
-        assert "mcp__submit__submit" not in execute.permission_policy.allowed_tools
+        assert LEGACY_SUBMIT_TOOL_ID not in execute.permission_policy.allowed_tools
         assert "edit" in execute.permission_policy.allowed_tools
         assert "mcp__pcfbench_ecoinvent__*" in execute.permission_policy.allowed_tools
         scope = compute_scope(

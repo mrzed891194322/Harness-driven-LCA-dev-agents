@@ -169,7 +169,7 @@ def _build_check_ctx(
     node = ctx.get("node")
     if root is None or workspace is None or node is None:
         raise ValueError("missing submit check context")
-    from backend.workflow.checks import review_claims_gate_errors
+    from backend.workflow import checks as _wf_checks
     from harness.tools.shared.spec_runtime.forms import workspace_output_readers
 
     form = binding.spec.form or "workspace"
@@ -202,7 +202,7 @@ def _build_check_ctx(
         escape=escape,
         pending_redo=ctx.get("pending_redo"),
         review=review,
-        review_approve_fn=ctx.get("review_approve_fn") or review_claims_gate_errors,
+        review_approve_fn=ctx.get("review_approve_fn") or _wf_checks.review_claims_gate_errors,
     )
 
 
@@ -270,12 +270,12 @@ def evaluate(
                 findings.append(Finding("outcome_field_forbidden", "protocol", f"禁止字段 {key}"))
     if binding.spec.format not in ("legacy", "package"):
         findings.append(Finding("unknown_format", "protocol", f"unsupported spec format {binding.spec.format!r}"))
-    if not findings and binding.spec.format == "package" and outcome_meta is not None:
+    if not findings and outcome_meta is not None:
         allowed = {route, *outcome_meta.get("required", []), *outcome_meta.get("optional", [])}
         for key in sorted(payload.keys() - allowed):
             findings.append(Finding("outcome_field_missing", "protocol", f"{key}: field outside outcome"))
         minimums = {}
-        if flags["escape"] and "reason" in allowed:
+        if (flags["escape"] or binding.spec.format == "legacy") and "reason" in (outcome_meta.get("required") or []):
             minimums["reason"] = 20
         if flags["redo_request"]:
             minimums.update(evidence=20, requested_change=10)
@@ -290,30 +290,6 @@ def evaluate(
                 ) for item in issues
             ):
                 findings.append(Finding("outcome_field_missing", "protocol", "issues: 缺少具体的问题、位置或预期"))
-    if not findings and binding.spec.format == "legacy" and route in payload:
-        from harness.tools.mcp.submit.schemas import FIELD, SCHEMAS
-
-        kind = next((k for k, field in FIELD.items() if field == route), None)
-        if kind:
-            key = FIELD[kind]
-            value = payload.get(key)
-            matched = False
-            for branch in SCHEMAS[kind]["oneOf"]:
-                if branch["properties"][key].get("const") == value:
-                    matched = True
-                    for err in list(jsonschema.Draft202012Validator(branch).iter_errors(payload))[:10]:
-                        pth = "/".join(map(str, err.absolute_path)) or key
-                        findings.append(Finding("outcome_field_missing", "protocol", f"{pth}: {err.message}"))
-                    break
-            if not matched:
-                allowed = [b["properties"][key]["const"] for b in SCHEMAS[kind]["oneOf"]]
-                findings.append(
-                    Finding(
-                        "route_not_allowed",
-                        "protocol",
-                        f"{key} 必须是 {' | '.join(allowed)} 之一（收到 {value!r}）",
-                    )
-                )
     if route_value is None:
         findings.append(Finding("outcome_field_missing", "protocol", f"{route} required"))
     elif outcome_meta is None:

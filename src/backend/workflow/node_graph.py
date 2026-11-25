@@ -37,8 +37,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.types import RetryPolicy
 
 from backend.workflow import layout
-from backend.workflow.checks import review_claims_gate_errors
-from backend.workflow.config import SUBMIT_FIELD, TERMINALS, Node, Spec
+from backend.workflow.config import TERMINALS, Node, Spec
 from backend.workflow.connection_errors import is_confirmed_connection_error
 from backend.workflow.events import EventLog
 from backend.workflow.host_blocks import (
@@ -48,7 +47,7 @@ from backend.workflow.host_blocks import (
     HostBlockStore,
     ReviewState,
 )
-from backend.workflow.inject import injection_event_payload, write_session_injection_doc
+from backend.workflow.inject import injection_event_payload, write_session_injection_doc, read_feedback
 from backend.workflow.legacy_compat import remember_assign_summary as legacy_assign_summary
 from backend.workflow.node_exits import terminal_outcome
 from backend.workflow.outcome_effects import commit as commit_outcome_patch
@@ -63,7 +62,6 @@ from harness.tools.shared.spec_runtime.work_context import build_work_context
 # One extra host turn after settle_guard exhausts a confirmed connection error.
 # Equivalent to RetryPolicy max_attempts=2, and it shares that graph cap.
 FLOW_CONNECTION_MAX_ATTEMPTS = 2
-_FLOW_CONNECTION_AGENTS = frozenset({"orchestrator", "reviewer"})
 _IMMEDIATE_GATE_CODES = frozenset({
     "redo_target_invalid",
     "redo_artifact_invalid",
@@ -94,7 +92,6 @@ class NodeState(TypedDict, total=False):
     attempts: dict[str, int]
     last: dict[str, dict]
     history: Annotated[list[dict], operator.add]
-    feedback: str | None
     results: list[dict]
     host_blocks: list[dict]
     review: dict | None
@@ -148,13 +145,6 @@ def _submit_event(sub: dict) -> dict:
     if "artifacts" in sub:
         keep["artifacts"] = sub["artifacts"][:20]
     return keep
-
-
-def _t2_t3_connection_flow(node_id: str, agent: str) -> bool:
-    """T2/T3 reviewer and orchestrator only. T1 and executors stay on the old path."""
-    if agent not in _FLOW_CONNECTION_AGENTS:
-        return False
-    return node_id.startswith("lci-triage-") or node_id.startswith("lci-mapping-")
 
 
 class NodeGraph:
@@ -295,15 +285,9 @@ class NodeGraph:
         sub: dict | None,
         state: NodeState,
         update: dict,
-        binding: SpecBinding | None = None,
+        binding: SpecBinding,
     ) -> None:
-        role_kind = self.node.kind(agent)
-        route_field = (
-            binding.route_field
-            if binding
-            else SUBMIT_FIELD.get(role_kind or "assistant", "status")
-        )
-        value = (sub or {}).get(route_field)
+        value = (sub or {}).get(binding.route_field)
         reason_key = str(value) if value is not None else "?"
         edge = next((e for e in self.node.outgoing(agent) if e.when in (value, None)), None)
         if edge is None:
@@ -338,7 +322,7 @@ class NodeGraph:
     # ---------- one agent turn ----------
     def _agent_fn(self, agent: str):
         node, ctx = self.node, self.ctx
-        kind = node.kind(agent)
+        writer = agent if node.is_writer(agent) else next((w for w in node.agents if node.is_writer(w)), agent)
 
         def fn(state: NodeState) -> dict:
             if ctx.stop_requested():
@@ -348,25 +332,17 @@ class NodeGraph:
             step = int(state.get("step") or 0) + 1
             attempt = attempts.get(agent, 0) + 1
             last = dict(state.get("last") or {})
-            executor_last = next((v for k, v in last.items() if node.kind(k) == "artifact"), None)
+            executor_last = next((last[k] for k in reversed(last)
+                                  if not (node.spec_binding(self._repo_root(), k).on_enter or {}).get("review_target")), None)
             context = {
+                "review_target": bool((node.spec_binding(self._repo_root(), agent).on_enter or {}).get("review_target")),
                 "redo": ctx.redo,
                 "executor_last": executor_last,
                 "redo_targets": ctx.redo_targets,
                 "host_blocks": state.get("host_blocks"),
                 "results": state.get("results"),
             }
-            # Rework feedback: writers always; verdict re-entry (attempt>1) gets prior reject
-            # issues so inject can build <re_review> (Cursor B).
-            if node.is_writer(agent):
-                feedback = state.get("feedback")
-            elif kind == "verdict" and attempt > 1:
-                feedback = state.get("feedback")
-            elif node.is_primary(agent) and not node.is_writer(agent):
-                feedback = state.get("feedback")
-            else:
-                feedback = None
-            prompt = ctx.prompt_builder(node, agent, attempt, feedback, ctx.specs, context)
+            prompt = ctx.prompt_builder(node, agent, attempt, None, ctx.specs, context)
             session_key = f"{node.run_key}.{agent}"
             req = TurnRequest(
                 node=node,
@@ -541,7 +517,6 @@ class NodeGraph:
                 "pending_redo": state.get("pending_redo"),
                 "node_has_review_target": self._node_has_review_target(node),
                 "review_target_agents": self._review_target_agents(node),
-                "review_approve_fn": lambda *_a, **_k: review_claims_gate_errors(ctx.workspace, node, ctx.specs),
                 "bound_spec": bound_spec,
                 "results_area": work_doc.get("results_area"),
                 "produces": produce_ctx if (node.is_writer(agent) or bound_spec.form == "results") else work_doc.get("produces") or [],
@@ -575,7 +550,7 @@ class NodeGraph:
             update: dict[str, Any] = {
                 "attempts": attempts,
                 "step": step,
-                "last": {**last, agent: sub},
+                "last": {**{k: v for k, v in last.items() if k != agent}, agent: sub},
                 "history": [{"agent": agent, "attempt": attempt, **sub}],
             }
             if not dec.ok:
@@ -621,14 +596,13 @@ class NodeGraph:
                         else "宿主检查未通过，只改这些问题，其他保持不变：\n"
                     )
                 )
-                fb_text = self._write_feedback(
+                self._write_feedback(
                     attempt,
                     fb_source,
                     lead + "\n".join(f"- {e}" for e in errors[:20]),
                 )
-                update["feedback"] = fb_text
                 fb_path = layout.node_feedback_path(self.ctx.workspace, node.run_key, attempt, node.id)
-                target = "executor" if ("executor" in node.agents and node.kind("executor") is None) else agent
+                target = writer
                 blocks.open_check_failure(
                     target_agent=target,
                     node_run_key=node.run_key,
@@ -654,19 +628,13 @@ class NodeGraph:
                 ev.emit("host_checks", ok=False, errors=post_host, spec_id=bound_spec.id, **audit)
                 ev.emit("submit_rejected", errors=post_host, by="host", gate="host_checks")
                 lead = "宿主检查未通过，只改这些问题，其他保持不变：\n"
-                fb_text = self._write_feedback(
+                self._write_feedback(
                     attempt,
                     "host_checks",
                     lead + "\n".join(f"- {e}" for e in post_host[:20]),
                 )
-                update["feedback"] = fb_text
                 fb_path = layout.node_feedback_path(self.ctx.workspace, node.run_key, attempt, node.id)
-                if agent == "orchestrator" and "executor" in node.agents:
-                    target = "executor"
-                elif "executor" in node.agents and node.kind("executor") is None:
-                    target = "executor"
-                else:
-                    target = agent
+                target = writer
                 blocks.open_check_failure(
                     target_agent=target,
                     node_run_key=node.run_key,
@@ -699,15 +667,6 @@ class NodeGraph:
             ev.emit("submit", **_submit_event(sub), **audit)
             ev.emit("host_checks", ok=True, errors=[], spec_id=bound_spec.id, **audit)
             if binding.route_field == "verdict" and route_val == "approve":
-                gate_errs = review_claims_gate_errors(ctx.workspace, node, ctx.specs)
-                if gate_errs:
-                    ev.emit("submit_rejected", errors=gate_errs, by="host", gate="review_claims_gate")
-                    lead = "claims 复检未通过，不得 approve：\n" + "\n".join(f"- {e}" for e in gate_errs)
-                    update["feedback"] = self._write_feedback(attempt, "review_claims_gate", lead)
-                    update["next"] = agent
-                    return update
-                # Resolved review: do not carry stale reject text into the orchestrator <rework>.
-                update["feedback"] = None
                 merged_rev = merged.get("review") if isinstance(merged.get("review"), dict) else {}
                 digest = str(work_doc.get("outputs_digest") or "")
                 blocks.review = ReviewState(
@@ -727,20 +686,16 @@ class NodeGraph:
                         if (executor_last or {}).get("status") == "redo_upstream"
                         else "审核者送回，只改这些问题，其他保持不变：\n")
                 start_attempt = attempts.get(node.flow.start, 1)
-                fb_text = self._write_feedback(start_attempt, "reviewer", lead + _issues_text(sub["issues"]))
-                update["feedback"] = fb_text
+                self._write_feedback(start_attempt, "reviewer", lead + _issues_text(sub["issues"]))
                 fb_path = layout.node_feedback_path(
                     self.ctx.workspace, node.run_key, start_attempt, node.id
                 )
                 edge = next((e for e in node.outgoing(agent) if e.when == "reject"), None)
                 target = edge.to if edge else node.flow.start
-                blocks.open_rework(
-                    target_agent=target,
-                    node_run_key=node.run_key,
-                    source_agent=agent,
-                    feedback_path=str(fb_path),
-                    round=start_attempt,
-                )
+                recipients = {target, *(w for w in node.agents if node.is_writer(w))}
+                for recipient in sorted(recipients):
+                    blocks.open_rework(target_agent=recipient, node_run_key=node.run_key, source_agent=agent,
+                                       feedback_path=str(fb_path), round=start_attempt)
                 redo_denied = (executor_last or {}).get("status") == "redo_upstream"
                 blocks.review = ReviewState(
                     status="rejected",
@@ -765,7 +720,7 @@ class NodeGraph:
                     "code": "redo_needs_reviewer",
                 }
                 return update
-            self._remember_assign_summary(agent, sub, state, update, attempt)
+            self._remember_assign_summary(agent, sub, state, blocks, attempt)
             blocks.consume_inbound_blocks(agent, node.run_key, (KIND_RESULT,))
             if dec.form == "results" and dec.flags.get("delivers") and work_doc.get("results_area"):
                 from backend.workflow.outcome_effects import plan_results_delivery
@@ -825,7 +780,8 @@ class NodeGraph:
             return ""
         if result.abort_reason != "model_error":
             return ""
-        if not _t2_t3_connection_flow(self.node.id, agent):
+        if not (self.node.id.startswith(("lci-triage-", "lci-mapping-"))
+                and self.node.spec_binding(self._repo_root(), agent).form == "receipt"):
             return ""
         if not is_confirmed_connection_error(result.error):
             return ""
@@ -852,10 +808,15 @@ class NodeGraph:
         return "exhausted"
 
     def _remember_assign_summary(
-        self, agent: str, sub: dict, state: NodeState, update: dict, attempt: int
+        self, agent: str, sub: dict, state: NodeState, blocks: HostBlockStore, attempt: int
     ) -> None:
-        executor_attempt = int((state.get("attempts") or {}).get("executor") or 0)
-        prior = str(update.get("feedback") or state.get("feedback") or "").strip()
+        writer = next((w for w in self.node.agents if self.node.is_writer(w)), None)
+        if writer is None:
+            return
+        executor_attempt = int((state.get("attempts") or {}).get(writer) or 0)
+        previous = next((b for b in reversed(blocks.open_blocks_for_agent(writer, self.node.run_key))
+                         if b.kind == KIND_REWORK), None)
+        prior = read_feedback(Path(previous.payload_ref)) if previous else ""
         merged = legacy_assign_summary(
             self.node,
             agent,
@@ -864,7 +825,10 @@ class NodeGraph:
             prior_feedback=prior,
         )
         if merged:
-            update["feedback"] = self._write_feedback(attempt, "assign_executor", merged)
+            self._write_feedback(attempt, "assign_executor", merged)
+            path = layout.node_feedback_path(self.ctx.workspace, self.node.run_key, attempt, self.node.id)
+            blocks.open_rework(target_agent=writer, node_run_key=self.node.run_key, source_agent=agent,
+                               feedback_path=str(path), round=attempt)
 
     def _write_feedback(self, attempt: int, source: str, text: str) -> str:
         path = layout.node_feedback_path(
@@ -896,7 +860,6 @@ class NodeGraph:
             "attempts": {},
             "last": {},
             "history": [],
-            "feedback": None,
             "host_blocks": [],
             "results": [],
             "review": None,

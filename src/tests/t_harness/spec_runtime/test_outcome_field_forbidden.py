@@ -5,7 +5,7 @@ import copy
 from pathlib import Path
 
 from backend.workflow.config import load_spec
-from harness.tools.mcp.submit import schemas
+from backend.workflow.historical_submit_audit import validate_frozen_head_submit
 from harness.tools.shared.spec_runtime.binding import ALL_VERDICT_OUTCOMES, compile_binding
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
 from tests.t_harness.spec_runtime.validate_error_code_map import (
@@ -37,7 +37,7 @@ def test_outcome_field_forbidden_explicit_binding():
         "issues": [{"where": "x", "problem": "p", "expected": "e"}],
     }
     dec = evaluate(binding, payload, {}, check_files=False)
-    legacy = schemas.validate("verdict", payload, {}, check_files=False)
+    legacy = validate_frozen_head_submit("verdict", payload, {})
     assert not dec.ok
     assert legacy, "HEAD validate() must reject"
     assert codes_from_findings(dec.findings) == {"outcome_field_forbidden"}

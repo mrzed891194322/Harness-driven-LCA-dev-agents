@@ -92,6 +92,10 @@ class HostBlockStore:
         tag: str = "",
         snapshot_sha256: str = "",
     ) -> HostBlock:
+        if kind in (KIND_REWORK, KIND_CHECK_FAILURE):
+            for old in self.open_blocks_for_agent(target_agent, node_run_key):
+                if old.kind == kind:
+                    old.close(by=source_agent, reason="superseded")
         block = HostBlock(
             id=self._new_id(),
             kind=kind,

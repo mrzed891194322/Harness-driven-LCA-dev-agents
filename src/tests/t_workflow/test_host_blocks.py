@@ -80,7 +80,7 @@ def test_reject_opens_rework_approve_closes(wf_root, monkeypatch):
             path.write_text(json.dumps(submit, ensure_ascii=False), encoding="utf-8")
             return TurnResult(submit=submit, submit_path=path)
 
-    monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: [])
+    monkeypatch.setattr("backend.workflow.checks.review_claims_gate_errors", lambda *_a, **_k: [])
     ctx = NodeContext(
         workspace=ws,
         run_id="host-blocks-bom",

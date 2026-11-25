@@ -7,6 +7,7 @@ from pathlib import Path
 
 from backend.workflow import layout
 from backend.workflow.revisions import split
+from backend.workflow.node_exits import TERMINALS
 from backend.workflow.turn import TurnRequest, TurnResult
 
 ISSUES = [{"where": "第一段", "problem": "第一段太短", "expected": "至少三句"}]
@@ -94,8 +95,8 @@ class FakeDriver:
                 action.submit_path = self._persist_submit(req, action.submit)
             return action
         done = {"status": "done", "summary": "done", "artifacts": [p.path for p in req.node.produces]}
-        kind = req.node.kind(req.agent)
-        if kind is None:
+        spec = req.node.spec_binding(req.workspace.parent, req.agent)
+        if req.node.is_writer(req.agent) and not any(e.to in TERMINALS for e in req.node.outgoing(req.agent)):
             if action == "blocked":
                 submit = {"status": "blocked", "reason": BLOCK}
                 return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
@@ -108,7 +109,7 @@ class FakeDriver:
                 body = None if action == "ok" else (action if isinstance(action, str) else None)
                 self._write(req, body, before_hook)
             return self._handoff_done(req, summary=f"{req.node.run_key} 第 {req.attempt} 轮")
-        if kind == "artifact":
+        if not (spec.on_enter or {}).get("review_target"):
             if action == "blocked":
                 submit = {"status": "blocked", "reason": BLOCK}
                 return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))

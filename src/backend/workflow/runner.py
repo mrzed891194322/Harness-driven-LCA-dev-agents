@@ -56,8 +56,22 @@ class RunStopped(RunFailed):
 def _default_prompt(node: Node, agent: str, attempt: int, feedback: str | None, specs: dict[str, Spec],
                     context: dict | None = None) -> str:
     text = f"节点 {node.run_key}，agent {agent}，第 {attempt} 轮。"
+    from backend.workflow.inject import read_feedback
+
+    ctx = context or {}
+    review = ctx.get("review_target")
+    for block in reversed(ctx.get("host_blocks") or []):
+        if block.get("node_run_key") != node.run_key or block.get("status") != "open":
+            continue
+        if block.get("kind") not in ("rework", "check_failure"):
+            continue
+        if block.get("target_agent") != agent and not (review and block["kind"] == "rework"):
+            continue
+        if ref := block.get("payload_ref"):
+            feedback = read_feedback(Path(ref))
+            break
     if feedback:
-        tag = "re_review" if node.role(agent) == "reviewer" else "rework"
+        tag = "re_review" if review else "rework"
         text += f"\n<{tag}>\n{feedback}\n</{tag}>"
     return text
 

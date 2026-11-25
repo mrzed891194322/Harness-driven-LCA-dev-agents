@@ -73,12 +73,12 @@ class WorkflowService:
             try:
                 rule = load_rule(self.root, rel)
             except Exception:  # noqa: BLE001 — card must still render
-                cards.append({"id": rel, "title": path.stem, "path": rel, "enabled": True, "applies_to": None})
+                cards.append({"id": rel, "title": path.stem, "path": rel, "enabled": True})
                 continue
             if not rule.enabled:
                 continue
             cards.append({"id": rule.id or rel, "title": rule.title, "path": rel,
-                          "enabled": rule.enabled, "applies_to": rule.applies_to})
+                          "enabled": rule.enabled})
         return cards
 
     def _default_model(self) -> tuple[str, str]:
@@ -101,6 +101,8 @@ class WorkflowService:
         from backend.workflow.access import compute_scope
         from backend.workflow import agent_models
 
+        from backend.workflow.legacy_binding_adapter import legacy_submit_kind
+
         agents = {}
         default_ref, default_thinking = self._default_model()
         overrides = agent_models.load(self.root)
@@ -109,11 +111,12 @@ class WorkflowService:
             agent = agent_models.apply([node], overrides)[0].agents[name]
             scope = compute_scope(self.root, node, name, agent.definition.access)
             rel = lambda g: g.replace(str(self.root) + "/", "")  # noqa: E731
+            bound = node.spec_binding(self.root, name)
             agents[name] = {"template": agent.agent, "model": agent.model or default_ref or "未选择模型",
                             "model_source": "gui" if gui.get("model") else "agent" if yaml_agent.model else "default",
                             "gui_model": gui.get("model", ""), "gui_thinking": gui.get("thinking", ""),
                             "thinking": agent.thinking or default_thinking or "模型默认",
-                            "submit": node.kind(name),  # artifact = 主 agent (§8); verdict = reviewer
+                            "submit": legacy_submit_kind(node, name), "spec_id": bound.id, "form": bound.form,
                             "tools": {"mcp": agent.tools.mcp, "skills": agent.tools.skills},
                             # agent-level only (inject step: node.inject + agent.rules); node.inject is on the node card
                             "rules": list(agent.rules),

@@ -146,14 +146,15 @@ def test_revision_checks_only_current_lci(project, monkeypatch, fault, code):
 def test_explicit_rollback_ref_and_bound_identity(project):
     from harness.tools.shared.spec_runtime.binding import compile_binding
 
-    for kind in ("bom", "mapping"):
-        name = "lca-" + kind
-        for suffix, fmt in [("", "package"), (".yaml", "legacy")]:
-            spec = trusted_spec(project, name + suffix)
-            assert spec.format == fmt
-            doc = compile_binding(spec, ["done", "blocked", "redo_upstream"], root=project).to_dict()
-            doc["spec"]["path"] = "/untrusted"
-            assert document_to_binding(project, doc).spec.path == f"harness/specs/{name}{suffix}"
+    for name in ("lca-bom", "lca-mapping", "summary.yaml"):
+        spec = trusted_spec(project, name)
+        assert spec.format == ("legacy" if name == "summary.yaml" else "package")
+        doc = compile_binding(spec, ["done", "blocked", "redo_upstream"], root=project).to_dict()
+        doc["spec"]["path"] = "/untrusted"
+        assert document_to_binding(project, doc).spec.path == f"harness/specs/{name}"
+        if spec.format == "package":
+            with pytest.raises(ValueError):
+                trusted_spec(project, f"{name}.yaml")
 
 
 def test_three_way_merge_changes_disjoint_node_keys(project, tmp_path):

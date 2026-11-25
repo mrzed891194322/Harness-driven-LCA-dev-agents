@@ -29,7 +29,7 @@
 
 ## 交卷
 
-- 执行者写完 `claims.json` 后立刻 `mcp__submit__submit`（`status=done` + `summary` + `artifacts`）。
-- 审核者只读核对后立刻 `mcp__submit__submit`（`verdict=approve|reject|terminate|approve_redo_upstream`）；未用参数省略，勿传 null。
+- 执行者写完 `claims.json` 后立刻 `mcp__harness_work__submit`（`status=done` + `summary` + `artifacts`）。
+- 审核者只读核对后立刻 `mcp__harness_work__submit`（`verdict=approve|reject|terminate|approve_redo_upstream`）；未用参数省略，勿传 null。
 - 审核者若写笔记，只用 `workspace/runs/_run/notes/<node>/reviewer/notes.md`；禁止把 `…/reviewer` 目录本身写成文件。
 - 不要在仓库根目录 `ls`/`find`；只读允许的 artifacts / skills / specs 路径。

@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from backend.workflow.config import load_node, load_spec
+from backend.workflow.inject import Injector
 from backend.workflow.events import EventLog
 from backend.workflow.node_graph import NodeContext, NodeGraph
 from backend.workflow.pi_driver import PiDriver
@@ -89,7 +90,7 @@ def test_three_sessions_survive_reject_host_checks_and_transport_retry(wf_root, 
         except StopIteration:
             return []
 
-    monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", _gate_errors)
+    monkeypatch.setattr("backend.workflow.checks.review_claims_gate_errors", _gate_errors)
     host_results = iter([["host check failure"], []])
 
     def _host_checks(_n):
@@ -98,7 +99,7 @@ def test_three_sessions_survive_reject_host_checks_and_transport_retry(wf_root, 
         except StopIteration:
             return []
     ctx = NodeContext(workspace=wf_root / "workspace", run_id="continuity-run", driver=driver,
-                      prompt_builder=lambda *a: str(a[3] or "continue"),
+                      prompt_builder=Injector(wf_root, workspace=wf_root / "workspace"),
                       specs={spec_ref("paragraph"): load_spec(wf_root, spec_ref("paragraph"))},
                       events=EventLog(wf_root / "workspace"), host_checks=_host_checks,
                       retry_interval=0, repo_root=wf_root)

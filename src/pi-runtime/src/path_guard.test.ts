@@ -114,7 +114,7 @@ test("empty scopes deny everything (fail closed)", () => {
   assert.equal(g.onToolCall("ls", {})?.block, true);
 });
 
-test("spec_mcp-owned deliverable paths are write-denied even inside the write scope", () => {
+test("host-owned deliverable paths are write-denied even inside the write scope", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pguard-deny-")));
   fs.mkdirSync(path.join(root, "workspace", "artifacts"), { recursive: true });
   const official = path.join(root, "workspace", "artifacts", "process-mapping.json");
@@ -131,7 +131,7 @@ test("spec_mcp-owned deliverable paths are write-denied even inside the write sc
   for (const tool of ["write", "edit"]) {
     const res = guard.onToolCall(tool, { path: "workspace/artifacts/process-mapping.json" });
     assert.equal(res?.block, true, tool);
-    assert.match(res!.reason, /spec_mcp/);
+    assert.match(res!.reason, /宿主受保护路径/);
   }
   // ../ tricks resolve to the same file and are still denied
   assert.equal(
@@ -144,7 +144,7 @@ test("spec_mcp-owned deliverable paths are write-denied even inside the write sc
   assert.equal(records.filter((r) => r.action === "denied").length, 3);
 });
 
-test("official deliverable paths are write-denied even inside workspace (spec_mcp only)", () => {
+test("official deliverable paths are write-denied even inside workspace (host only)", () => {
   const { root } = setup();
   const records: GuardRecord[] = [];
   const guard = new PathGuard({
@@ -159,7 +159,7 @@ test("official deliverable paths are write-denied even inside workspace (spec_mc
   for (const tool of ["write", "edit"]) {
     const res = guard.onToolCall(tool, { path: "workspace/artifacts/process-mapping.json" });
     assert.ok(res && res.block, `${tool} to official path must be blocked`);
-    assert.match(String(res.reason), /spec_mcp/);
+    assert.match(String(res.reason), /宿主受保护路径/);
   }
   assert.equal(guard.onToolCall("read", { path: "workspace/artifacts/process-mapping.json" }), undefined);
   assert.equal(guard.onToolCall("write", { path: "workspace/tmp/process-mapping.json" }), undefined);

@@ -2,7 +2,6 @@ title: 依据与知识补全
 description: 何时可凭模型知识补全并必须标明；何时必须报不足
 enabled: true
 order: 85
-applies_to: [executor, reviewer]
 prompt: |
   ## 依据优先
   - 数值、清单行、映射、计算与结论优先来自本次声明的计划、参考资料与已绑定工具结果；引用写清路径或文档定位（见资料规则）。

@@ -103,7 +103,7 @@ test("installArgCoerceOnSession wires prepareArguments before validation shape",
     parameters: typeof submitParams;
     prepareArguments?: (args: unknown) => unknown;
   } = {
-    name: "mcp__submit__submit",
+    name: "mcp__harness_work__submit",
     parameters: submitParams,
   };
   const live: {
@@ -111,7 +111,7 @@ test("installArgCoerceOnSession wires prepareArguments before validation shape",
     parameters: typeof submitParams;
     prepareArguments?: (args: unknown) => unknown;
   } = {
-    name: "mcp__submit__submit",
+    name: "mcp__harness_work__submit",
     parameters: submitParams,
   };
   const session = {

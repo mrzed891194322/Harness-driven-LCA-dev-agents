@@ -9,11 +9,16 @@ EXEC_HANDOFF = "harness/specs/exec-handoff"
 FROM_PRODUCES = {"from": "produces"}
 
 
+def legacy_submit_kind(node: Node, agent: str) -> str | None:
+    deliver = node.agents[agent].definition.deliver
+    return deliver.submit if deliver else None
+
+
 def infer_spec_ref(node: Node, agent: str) -> tuple[object | None, bool]:
     """Return (spec_ref, implicit)."""
     if node.is_writer(agent):
         return FROM_PRODUCES, True
-    kind = node.kind(agent)
+    kind = legacy_submit_kind(node, agent)
     if kind == "verdict":
         return REVIEW_VERDICT, True
     if kind == "artifact":
@@ -43,7 +48,12 @@ def resolve_spec_ref(node: Node, agent: str, ref: object, *, root) -> str:
         for prod in node.produces:
             if prod.spec:
                 return prod.spec
-        return EXEC_HANDOFF
+        kind = legacy_submit_kind(node, agent)
+        if kind == "artifact":
+            return ORCHESTRATE
+        if kind is None:
+            return EXEC_HANDOFF
+        raise ConfigError(f"node {node.id} agent {agent}: no produce spec")
     if isinstance(ref, str):
         return ref
     raise ConfigError(f"node {node.id} agent {agent}: invalid spec ref {ref!r}")

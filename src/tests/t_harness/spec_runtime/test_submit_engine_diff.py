@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from backend.workflow.config import load_spec
-from harness.tools.mcp.submit import schemas
+from backend.workflow.historical_submit_audit import validate_frozen_head_submit
 from harness.tools.shared.spec_runtime.binding import (
     ALL_ARTIFACT_OUTCOMES,
     ALL_VERDICT_OUTCOMES,
@@ -66,7 +66,7 @@ def _assert_evaluate_validate_parity(
     spec = load_spec(REPO, spec_ref)
     binding = compile_binding(spec, edges, root=REPO)
     dec = evaluate(binding, payload, ctx, check_files=False)
-    legacy = schemas.validate(kind, payload, ctx, check_files=False)
+    legacy = validate_frozen_head_submit(kind, payload, ctx)
     assert dec.ok == (legacy == []), {
         "evaluate": [(f.code, f.msg) for f in dec.findings],
         "validate": legacy,
@@ -86,6 +86,6 @@ def test_route_not_allowed_code():
     spec = load_spec(REPO, "harness/specs/orchestrate")
     binding = compile_binding(spec, ["done", "blocked"], root=REPO)
     dec = evaluate(binding, {"status": "flying"}, {}, check_files=False)
-    legacy = schemas.validate("artifact", {"status": "flying"}, {}, check_files=False)
+    legacy = validate_frozen_head_submit("artifact", {"status": "flying"}, {})
     assert not dec.ok and legacy
     assert codes_from_findings(dec.findings) == codes_from_validate_messages(legacy) == {"route_not_allowed"}

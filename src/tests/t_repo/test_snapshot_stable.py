@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_TOOL_ID
 from harness.tools.shared.spec_runtime.binding import _binding_hash
 
 REPO = Path(__file__).resolve().parents[3]
@@ -41,34 +42,34 @@ _WRITING_HANDOFF_OUTCOMES = {
 }
 
 _OLD_WRITER = """# 交卷（写作者）
-- 产物交付与结案**必须**调用 `mcp__submit__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__submit__submit`；不要只落盘不交卷。
-- `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
+- 产物交付与结案**必须**调用 `mcp__harness_work__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__harness_work__submit`；不要只落盘不交卷。
+- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
 - 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——两条不要写反。
 - 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
 
 _OLD_THIN = """# 交卷（写作者）
-- `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
+- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
 - 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
 
 _OLD_PRIMARY = """# 交卷（主 agent）
-- 你是本节点**主 agent**：产物交卷**必须**调用 `mcp__submit__submit`（MCP）。核对路径已齐后 `mcp__submit__submit` `done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+- 你是本节点**主 agent**：产物交卷**必须**调用 `mcp__harness_work__submit`（MCP）。核对路径已齐后 `mcp__harness_work__submit` `done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
 - 编排中枢：`assign_executor` / `assign_reviewer` 派工（非终态）；`reject` 回到你后再 `assign_executor` 返工。
 - **不要**用 write/edit 改交付物；写产物由 flow 中的写作者完成。
-- `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入。
+- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入。
 - `status=done|blocked|redo_upstream`；未用到的参数省略，不要传 null。"""
 
 _OLD_REVIEW = """# 交卷（审核）
-- 核对完毕**必须**调用 `mcp__submit__submit`（MCP）提交 `verdict`；不要只读不交卷。
+- 核对完毕**必须**调用 `mcp__harness_work__submit`（MCP）提交 `verdict`；不要只读不交卷。
 - 审核者：`verdict=…` 及对应字段。未用到的参数省略，不要传 null。"""
 
 _GENERIC_SUBMIT = """# 交卷
-- 本回合完成工作后**必须**调用 `mcp__submit__submit`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
-- `mcp__submit__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- 本回合完成工作后**必须**调用 `mcp__harness_work__submit`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
+- `mcp__harness_work__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
 - 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——与交卷参数类型不要串线。
 - 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
 
 _THIN_SUBMIT = """# 交卷
-- `mcp__submit__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- `mcp__harness_work__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
 - 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
 
 _REVIEW_BLOCK = """<spec id=review-verdict version=1.0.0 form=receipt>
@@ -79,7 +80,7 @@ _REVIEW_BLOCK = """<spec id=review-verdict version=1.0.0 form=receipt>
 - `terminate`：问题无法通过本节点返工解决时终止，必填 `reason`（≥20 字，可选 `comment`）。
 
 # 审核裁决交卷
-- 核对完毕**必须**调用 `mcp__submit__submit` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
+- 核对完毕**必须**调用 `mcp__harness_work__submit` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
 - `reject` 时一次列全可定位的 `issues`（`where` / `problem` / `expected`），不提交 `artifacts`。
 </spec>"""
 
@@ -92,38 +93,38 @@ _PRIMARY_BLOCK = """<spec id=orchestrate version=1.0.0 form=receipt>
 
 # 编排调度与主交卷
 - 你是本节点**主 agent**：只负责调度流转与汇总交卷，**不要**用 `write` / `edit` 修改交付物；写产物由 flow 中的写作者完成。
-- 通过 `mcp__submit__submit` 选择 `assign_*` 派工；收到审核 `reject` 后必须再次派写作者返工并重新送审，不得跳过复审直接 `done`。
-- 经最新审核 `approve` 且核对目标路径齐全后，调用 `mcp__submit__submit` 提交 `status=done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+- 通过 `mcp__harness_work__submit` 选择 `assign_*` 派工；收到审核 `reject` 后必须再次派写作者返工并重新送审，不得跳过复审直接 `done`。
+- 经最新审核 `approve` 且核对目标路径齐全后，调用 `mcp__harness_work__submit` 提交 `status=done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
 </spec>"""
 
 _F1_ROLE_LINE = (
-    "- 写完后调用 `mcp__submit__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
+    "- 写完后调用 `mcp__harness_work__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
     "受阻用 `blocked`（`reason` ≥20 字）。"
 )
 _F1_ROLE_OLD = (
-    "- **不要调用 `mcp__submit__submit`**（本角色无交卷）；"
+    "- **不要调用 `mcp__harness_work__submit`**（本角色无交卷）；"
     "写完文件后结束本回合，由审核者 / 编排者继续。"
 )
-_F1_ROLE_OLD_SHORT = "本角色无交卷，不调用 mcp__submit__submit；写完结束回合。"
+_F1_ROLE_OLD_SHORT = "本角色无交卷，不调用 mcp__harness_work__submit；写完结束回合。"
 _F1_ROLE_LINE_INLINE = (
-    "写完后调用 `mcp__submit__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
+    "写完后调用 `mcp__harness_work__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
     "受阻用 `blocked`（`reason` ≥20 字）。"
 )
 _FIXTURE_ROLE_OLD = "- 本角色无交卷；写完结束本回合即可。"
-_FIXTURE_ROLE_NEW = "- 写完后调用 `mcp__submit__submit` 以 `done` 交回编排者。"
+_FIXTURE_ROLE_NEW = "- 写完后调用 `mcp__harness_work__submit` 以 `done` 交回编排者。"
 _TOOLS_OLD = (
     "- 文件工具：read、ls、grep、find、write、edit；"
-    "本角色无交卷；写完产物后结束本回合即可（不要调用 mcp__submit__submit）。"
+    "本角色无交卷；写完产物后结束本回合即可（不要调用 mcp__harness_work__submit）。"
 )
-_TOOLS_NEW = "- 文件工具：read、ls、grep、find、write、edit；完成时调用 mcp__submit__submit。"
+_TOOLS_NEW = "- 文件工具：read、ls、grep、find、write、edit；完成时调用 mcp__harness_work__submit。"
 
 _NO_SUBMIT_PHRASES = (
     "无交卷",
-    "不调用 mcp__submit__submit",
-    "不要调用 `mcp__submit__submit`",
+    "不调用 mcp__harness_work__submit",
+    "不要调用 `mcp__harness_work__submit`",
 )
 
-_LEGACY_SUBMIT = "mcp__submit__submit"
+_RETIRED_SCHEMAS = {"submit_schema_artifact.json", "submit_schema_verdict.json"}
 _WORK_SUBMIT = "mcp__harness_work__submit"
 _USER_SUBMIT_TOOL_FILES = frozenset({"bom-extract-01__bom-extract-01__executor__attempt1__user.txt"})
 
@@ -165,11 +166,9 @@ def _is_two_role_binding(name: str) -> bool:
     return _pair_workflow(_workflow_prefix(name))
 
 
-def _run_snapshot(out: Path, *, legacy: bool = False) -> subprocess.CompletedProcess[str]:
+def _run_snapshot(out: Path) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     env.pop("HARNESS_WORK_SERVER", None)
-    if legacy:
-        env["HARNESS_WORK_SERVER"] = "legacy_submit"
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--out", str(out)],
         cwd=REPO,
@@ -301,8 +300,9 @@ _WORKSPACE_PACKAGES = {
 
 
 def _legacy_description(package: str) -> str:
-    path = REPO / "harness/specs" / f"{package}.yaml"
-    return yaml.safe_load(path.read_text())["description"].strip()
+    path = COMMITTED / f"full-lca__{package}__reviewer__attempt1__user.txt"
+    section = path.read_text().split(f"<deliverable_{package}>\n", 1)[1].split(f"</deliverable_{package}>", 1)[0]
+    return section.split("交付路径：", 1)[1].split("\n\n", 1)[1].split("\n\n结构摘要（", 1)[0].strip()
 
 
 def _workspace_user_expected(name: str, baseline: str) -> str:
@@ -358,13 +358,17 @@ def _workspace_writer_system(package: str, p8: str) -> str:
         description = (folder / "prompt.md").read_text().strip()
         status, delivery = yaml.safe_load((folder / "usage.yaml").read_text())
         assert moved[0] == f"# {status['title']}\n{status['prompt'].strip()}"
-        moved.insert(1, f"# {delivery['title']}\n{delivery['prompt'].strip()}".replace("{{submit_tool}}", _LEGACY_SUBMIT))
+        moved.insert(1, f"# {delivery['title']}\n{delivery['prompt'].strip()}".replace("{{submit_tool}}", _WORK_SUBMIT))
     body = "\n\n".join([description, *moved])
     parts.insert(target, f"<spec id={package} version=1.0.0 form=workspace>\n{body}\n</spec>")
     return "\n\n".join(parts)
 
 
 def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
+    committed = committed.replace(LEGACY_SUBMIT_TOOL_ID, _WORK_SUBMIT)
+    if name.startswith("revise-lca__lca-report-revise__"):
+        committed = committed.replace("（格式见 `harness/tools/shared/lca_artifacts/templates/revision-report-sections.md`）",
+                                      "（格式见 `harness/specs/lca-report`）")
     group = _system_group(name)
     if group == "trio_writer":
         expected = _baseline_executor_system_expected(committed, name)
@@ -397,7 +401,7 @@ def test_spec_binding_generation_is_deterministic(tmp_path: Path):
 @pytest.mark.skipif(not COMMITTED_BINDINGS.is_dir(), reason="committed spec_binding missing")
 def test_spec_binding_matches_committed_baseline(tmp_path: Path):
     out = tmp_path / "fresh"
-    proc = _run_snapshot(out, legacy=True)
+    proc = _run_snapshot(out)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     committed, fresh = _binding_names(COMMITTED), _binding_names(out)
     assert committed == fresh
@@ -445,19 +449,21 @@ def test_snapshot_generation_is_deterministic(tmp_path: Path):
 @pytest.mark.skipif(not COMMITTED.is_dir(), reason="committed snapshot tree missing")
 def test_snapshot_matches_committed_baseline(tmp_path: Path):
     out = tmp_path / "fresh"
-    proc = _run_snapshot(out, legacy=True)
+    proc = _run_snapshot(out)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     committed_names = {p.name for p in COMMITTED.iterdir() if p.is_file()}
     fresh_names = {p.name for p in out.iterdir() if p.is_file()}
-    assert committed_names == fresh_names
-    for name in sorted(committed_names):
-        if name in ("submit_schema_artifact.json", "submit_schema_verdict.json"):
-            assert filecmp.cmp(COMMITTED / name, out / name, shallow=False), name
+    assert committed_names - _RETIRED_SCHEMAS == fresh_names
+    for name in sorted(fresh_names):
+        if name == "manifest.json":
+            manifest = json.loads((COMMITTED / name).read_bytes())
+            manifest["files"] = [file for file in manifest["files"] if file not in _RETIRED_SCHEMAS]
+            assert json.loads((out / name).read_bytes()) == manifest
             continue
         if name.endswith("__user.txt"):
             fresh = (out / name).read_bytes().decode("utf-8")
             baseline = (COMMITTED / name).read_bytes().decode("utf-8")
-            assert _normalize_snapshot_ws_prefix(fresh) == _workspace_user_expected(name, baseline), name
+            assert _normalize_snapshot_ws_prefix(fresh) == _workspace_user_expected(name, baseline).replace(LEGACY_SUBMIT_TOOL_ID, _WORK_SUBMIT), name
             continue
         if name.endswith("__system.txt"):
             _compare_system_prompt(
@@ -489,33 +495,20 @@ def test_fresh_system_prompts_no_no_submit_contradiction(tmp_path: Path):
             assert phrase not in text, f"{path.name} contains {phrase!r}"
 
 
-def test_default_mode_differs_from_legacy_only_by_tool_name(tmp_path: Path):
-    legacy, default = tmp_path / "legacy", tmp_path / "default"
-    for out in (legacy, default):
-        proc = _run_snapshot(out, legacy=(out == legacy))
-        assert proc.returncode == 0, proc.stdout + proc.stderr
-
-    def inventory(folder):
-        return {p.relative_to(folder) for p in folder.rglob("*") if p.is_file()}
-
-    files = inventory(default)
-    assert files == inventory(legacy) == inventory(COMMITTED)
-    users = {p.name for p in files if p.name.endswith("__user.txt")}
+def test_fresh_tool_names_and_snapshot_inventory(tmp_path: Path):
+    out = tmp_path / "fresh"
+    proc = _run_snapshot(out)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    files = {p.relative_to(out) for p in out.rglob("*") if p.is_file()}
+    assert files == {p.relative_to(COMMITTED) for p in COMMITTED.rglob("*")
+                     if p.is_file() and p.name not in _RETIRED_SCHEMAS}
+    assert len(files) == 151 and len(_binding_names(out)) == 50
+    users = {p.name for p in out.glob("*__user.txt")}
     assert len(users) == 50 and _USER_SUBMIT_TOOL_FILES <= users
-    assert sum(p.name.endswith("__system.txt") for p in files) == 50
-    for path in sorted(files):
-        current = (default / path).read_bytes()
-        fallback = (legacy / path).read_bytes()
-        if path.name.endswith(("__system.txt", "__user.txt")):
-            text = current.decode("utf-8")
-            assert _LEGACY_SUBMIT not in text, path
-            assert "{{submit_tool}}" not in text, path
-            for forbidden in _NO_SUBMIT_PHRASES:
-                assert forbidden not in text, (path, forbidden)
-                assert forbidden.replace(_LEGACY_SUBMIT, _WORK_SUBMIT) not in text, path
-            if path.name.endswith("__system.txt") or path.name in _USER_SUBMIT_TOOL_FILES:
-                assert _WORK_SUBMIT in text, path
-                current = current.replace(_WORK_SUBMIT.encode(), _LEGACY_SUBMIT.encode())
-            else:
-                assert _WORK_SUBMIT not in text, path
-        assert current == fallback, path
+    assert len(list(out.glob("*__system.txt"))) == 50
+    for path in out.glob("*.txt"):
+        text = path.read_text()
+        assert LEGACY_SUBMIT_TOOL_ID not in text and "{{submit_tool}}" not in text, path
+        assert all(phrase not in text for phrase in _NO_SUBMIT_PHRASES), path
+        expected = path.name.endswith("__system.txt") or path.name in _USER_SUBMIT_TOOL_FILES
+        assert (_WORK_SUBMIT in text) is expected, path

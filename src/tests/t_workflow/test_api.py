@@ -154,7 +154,7 @@ def test_progress_items_stream(monkeypatch, wf_root):
     turn.emit("assistant_text", summary="开始")
     turn.emit("tool_call", tool="read", tool_call_id="c1", summary=f"{wf_root}/workspace/x.md")
     turn.emit("tool_result", tool="read", tool_call_id="c1", is_error=True, summary="not found")
-    turn.emit("tool_call", tool="mcp__submit__submit", tool_call_id="c2", summary="", handoff=True)
+    turn.emit("tool_call", tool="mcp__harness_work__submit", tool_call_id="c2", summary="", handoff=True)
     new = client.get("/api/workflow/progress", params={"after_seq": p["next_seq"], "run_id": p["run_id"]}).json()
     kinds = [i["kind"] for i in new["items"]]
     assert kinds == ["note", "assistant_text", "tool_call", "tool_result", "tool_call"]

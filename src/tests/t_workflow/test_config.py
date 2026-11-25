@@ -53,7 +53,7 @@ def test_duplicate_edge(wf_root):
 def test_unknown_when_value(wf_root):
     flow = {"edges": [{"from": "executor", "when": "submitted", "to": "done"}]}
     make_node(wf_root, "a", flow=flow, agents={"executor": "executor"})
-    with pytest.raises(ConfigError, match=r"a\.yaml:\d+: when 'submitted' is not a artifact submit value"):
+    with pytest.raises(ConfigError, match=r"a\.yaml:\d+: when 'submitted' is not a orchestrate submit value"):
         load_node(wf_root, node_ref("a"))
 
 
@@ -90,7 +90,8 @@ def test_free_agent_keys_and_inline_checker(wf_root):
     make_node(wf_root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "t/t.md"}], flow=flow,
               agents={"writer": "executor", "checker": checker})
     node = load_node(wf_root, node_ref("a"))
-    assert node.role("writer") == "executor" and node.role("checker") == "reviewer"
+    assert node.spec_binding(wf_root, "writer").form == "workspace"
+    assert node.spec_binding(wf_root, "checker").on_enter["review_target"]
 
 
 def test_assistant_may_use_when_edges(wf_root):

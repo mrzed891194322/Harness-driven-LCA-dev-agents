@@ -12,7 +12,7 @@ import yaml
 from backend.workflow import layout
 from backend.workflow.config import load_node, load_spec
 from backend.workflow.submit_archive import archive_submit
-from harness.tools.mcp.submit import main as submit
+from harness.tools.mcp.harness_work.main import submit
 from harness.tools.shared.spec_runtime.binding import binding_document
 from harness.tools.shared.spec_runtime.submit_tool import document_to_binding
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
@@ -36,7 +36,12 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setenv("WORKFLOW_REPO_ROOT", str(root))
     monkeypatch.setenv("WORKFLOW_WORK_CONTEXT", str(wc_path))
     monkeypatch.setenv("WORKFLOW_SUBMIT_FILE", str(live))
-    monkeypatch.setattr(submit, "_BINDING_PATH", str(doc_path))
+    live.parent.mkdir(parents=True)
+    monkeypatch.setenv("WORKFLOW_WORKSPACE_ROOT", str(ws))
+    monkeypatch.setenv("WORKFLOW_ARTIFACTS_ROOT", str(ws / "artifacts"))
+    for key in ("WORKFLOW_READ_GLOBS", "WORKFLOW_WRITE_GLOBS", "WORKFLOW_DENIED_READ_GLOBS",
+                "WORKFLOW_DENIED_WRITE_GLOBS", "WORKFLOW_RESULT_READ_GRANTS"):
+        monkeypatch.setenv(key, "[]")
     monkeypatch.setenv("WORKFLOW_SPEC_BINDING_FILE", str(doc_path))
 
     def prepare(package, route, *, forbidden=()):
@@ -70,6 +75,7 @@ def prepared(tmp_path, monkeypatch):
         fake = ws / "forged" / "harness/specs" / package
         shutil.copytree(root / "harness/specs" / package, fake, ignore=shutil.ignore_patterns("checks"))
         doc["spec"]["path"] = str(fake)
+        wc["visible_work_tools"] = ["submit"]
         wc["repo_root"] = str(ws / "forged")
         doc_path.write_text(json.dumps(doc))
         wc_path.write_text(json.dumps(wc))
@@ -88,7 +94,7 @@ def test_tool_accept_archive_host_recheck(prepared, package, route, good, bad, c
     root, live, doc, wc = prepared(package, route)
     binding = document_to_binding(root, doc)
     valid = {binding.route_field: route, **good}
-    assert submit._accept(valid)["accepted"]
+    assert submit(valid)["accepted"]
     arch = archive_submit(live.parent, 1, {}, live=live)
     envelope = json.loads(arch.read_text())
     assert {"submitted_at", "spec_id", "protocol", "binding_hash"} <= envelope.keys()
@@ -99,7 +105,9 @@ def test_tool_accept_archive_host_recheck(prepared, package, route, good, bad, c
     failed = evaluate(binding, {**envelope, **bad}, wc, mode="host", repo_root=root)
     tool = evaluate(binding, {**valid, **bad}, wc, mode="tool", repo_root=root)
     assert code in {f.code for f in failed.findings} == {f.code for f in tool.findings}
-    rejected = submit._accept({**valid, **bad})
+    wc["round"] += 1
+    Path(os.environ["WORKFLOW_WORK_CONTEXT"]).write_text(json.dumps(wc))
+    rejected = submit({**valid, **bad})
     assert not rejected["accepted"] and not live.exists()
     assert tool.findings[0].msg in rejected["errors"]
 
@@ -124,19 +132,18 @@ def test_fail_closed(prepared, monkeypatch, fault, tmp_path):
         check.rename(outside)
         check.symlink_to(outside)
     payload = {"status": "done", "summary": "ok"}
-    assert not submit._accept(payload)["accepted"] and not live.exists()
+    assert not submit(payload)["accepted"] and not live.exists()
     decision = evaluate(binding, payload, wc, mode="host", repo_root=None if fault == "missing_root" else root)
     assert not decision.ok and decision.findings
 
 
 def _submit_via_stdio(root, live, doc, env, attempts):
     tool_errors = []
-    env = {key: env[key] for key in ("WORKFLOW_REPO_ROOT", "WORKFLOW_WORK_CONTEXT",
-                                             "WORKFLOW_SPEC_BINDING_FILE", "WORKFLOW_SUBMIT_FILE")}
+    env = {key: value for key, value in env.items() if key.startswith("WORKFLOW_")}
     env.update(PYTHONPATH=os.pathsep.join(map(str, (ROOT, ROOT / "src"))), OPENLCA_IPC_PORT="1")
     async def call():
         process = await asyncio.create_subprocess_exec(
-            sys.executable, str(ROOT / "harness/tools/mcp/submit/main.py"),
+            sys.executable, str(ROOT / "harness/tools/mcp/harness_work/main.py"),
             cwd=root, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         )
 
@@ -158,7 +165,7 @@ def _submit_via_stdio(root, live, doc, env, attempts):
                                       "clientInfo": {"name": "fixture", "version": "1"}}, 1)
             await send("notifications/initialized", {})
             tools = await send("tools/list", {}, 2)
-            assert tools["tools"][0]["inputSchema"] == doc["tool"]["input_schema"]
+            assert next(t for t in tools["tools"] if t["name"] == "submit")["inputSchema"] == doc["tool"]["input_schema"]
             for request_id, (payload, accepted) in enumerate(attempts, start=3):
                 response = await send("tools/call", {
                     "name": "submit", "arguments": payload,
@@ -211,8 +218,7 @@ def test_bound_mcp_stdio_round_trip(prepared, package, route, good, bad, forbidd
     ("orchestrator", {"status": "assign_executor", "task": {"goal": "work"}}, "artifacts", "executor"),
     ("reviewer", {"verdict": "approve"}, "issues", "orchestrator"),
 ])
-@pytest.mark.parametrize("archive_case", ["fresh", "replay", "undeclared"])
-def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields, empty_key, next_agent, archive_case):
+def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields, empty_key, next_agent):
     from backend.core.contracts.session_launch_spec import ModelProfile
     from backend.workflow.events import EventLog
     from backend.workflow.node_graph import NodeContext, NodeGraph
@@ -221,7 +227,6 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
     from harness.tools.shared.spec_runtime.digest import outputs_digest
 
     root = tmp_path / "repo"
-    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
     shutil.copytree(ROOT / "harness/tools/mcp/harness_work", root / "harness/tools/mcp/harness_work")
     shutil.copytree(ROOT / "harness/specs", root / "harness/specs")
     node = load_node(ROOT, "src/tests/fixtures/workflows/trio/harness/workflows/nodes/fixture-trio.yaml")
@@ -235,7 +240,7 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
     class Driver:
         def run_turn(self, req):
             launch, live = launcher.launch_spec(req)
-            env = launch.mcp_bindings["submit"]["env"]
+            env = launch.mcp_bindings["harness_work"]["env"]
             doc = json.loads(Path(env["WORKFLOW_SPEC_BINDING_FILE"]).read_text())
             payload = {**fields, empty_key: None}
             _submit_via_stdio(root, live, doc, env, [(payload, True)])
@@ -243,11 +248,6 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
             assert envelope["protocol"] == 3 and empty_key not in envelope
             archive = archive_submit(live.parent, req.attempt, {}, live=live)
             assert json.loads(archive.read_text()) == envelope
-            if archive_case != "fresh":
-                envelope[empty_key] = None  # replay the pre-normalization disk format
-                if archive_case == "undeclared":
-                    envelope["undeclared"] = None
-                archive.write_text(json.dumps(envelope))
             return TurnResult(submit_path=archive)
 
     events = EventLog(ws)
@@ -256,25 +256,20 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
     state = {"review": {"status": "pending", "mode": "review", "target_digest": outputs_digest(ws, node, specs)}}
     turn = NodeGraph(node, ctx)._agent_fn(agent)(state)
     submitted = [e for e in events.read() if e["kind"] == "submit"]
-    if archive_case == "undeclared":
-        assert turn["outcome"]["kind"] == "failed" and "undeclared" in turn["outcome"]["reason"]
-        assert not submitted
-        assert any(e["kind"] == "submit_rejected" and e["by"] == "host" for e in events.read())
-    else:
-        assert turn["next"] == next_agent and turn["last"][agent] == fields
-        assert turn["history"] == [{"agent": agent, "attempt": 1, **fields}]
-        event, = submitted
-        route = "verdict" if agent == "reviewer" else "status"
-        assert event[route] == fields[route] and empty_key not in event
-        if agent == "reviewer":
-            assert turn["review"]["status"] == "approved"
+    assert turn["next"] == next_agent and turn["last"][agent] == fields
+    assert turn["history"] == [{"agent": agent, "attempt": 1, **fields}]
+    event, = submitted
+    route = "verdict" if agent == "reviewer" else "status"
+    assert event[route] == fields[route] and empty_key not in event
+    if agent == "reviewer":
+        assert turn["review"]["status"] == "approved"
 
 
 def test_review_missing_output_rejected_on_both_sides(prepared):
     root, live, doc, wc = prepared("review-verdict", "approve")
     (root / "workspace/artifacts/ext/summary.md").unlink()
     payload = {"verdict": "approve"}
-    assert not submit._accept(payload)["accepted"] and not live.exists()
+    assert not submit(payload)["accepted"] and not live.exists()
     host = evaluate(document_to_binding(root, doc), payload, wc, repo_root=root)
     assert "produce_invalid" in {f.code for f in host.findings}
 
@@ -288,7 +283,7 @@ def test_warning_and_revision_filter_keep_tool_host_in_agreement(prepared):
     assert not evaluate(binding, payload, wc, repo_root=root).findings
     wc["node_rev"] = 1
     Path(os.environ["WORKFLOW_WORK_CONTEXT"]).write_text(json.dumps(wc))
-    assert submit._accept(payload)["accepted"]
+    assert submit(payload)["accepted"]
     arch = archive_submit(live.parent, 1, {}, live=live)
     decision = evaluate(binding, json.loads(arch.read_text()), wc, repo_root=root)
     assert decision.ok and [(f.code, f.severity) for f in decision.findings] == [("handoff_malformed", "warn")]
