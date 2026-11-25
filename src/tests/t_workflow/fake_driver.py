@@ -1,7 +1,9 @@
 """Scripted AgentDriver for v5 tests: no model, no pi, writes files like an agent would."""
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
+from pathlib import Path
 
 from backend.workflow import layout
 from backend.workflow.turn import TurnRequest, TurnResult
@@ -38,6 +40,17 @@ class FakeDriver:
                 return queue.pop(0)
         return "ok"
 
+    def _submit_path(self, req: TurnRequest) -> Path:
+        return layout.node_dir(req.workspace, req.node.run_key) / req.agent / f"attempt_{req.attempt}" / "submit.json"
+
+    def _persist_submit(self, req: TurnRequest, submit: dict | None) -> Path | None:
+        if submit is None:
+            return None
+        path = self._submit_path(req)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(submit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return path
+
     def _write(self, req: TurnRequest, body: str | None) -> None:
         for prod in req.node.produces:
             target = layout.produce_target(req.workspace, req.node, prod.path)
@@ -48,6 +61,13 @@ class FakeDriver:
                 target.mkdir(parents=True, exist_ok=True)
                 (target / "out.md").write_text(f"{req.node.run_key} 第 {req.attempt} 轮", encoding="utf-8")
 
+    def _handoff_done(self, req: TurnRequest, *, summary: str) -> TurnResult:
+        submit: dict = {"status": "done", "summary": summary}
+        if req.node.produces and req.node.is_writer(req.agent):
+            submit["artifacts"] = [p.path for p in req.node.produces]
+        path = self._persist_submit(req, submit)
+        return TurnResult(submit=submit, submit_path=path)
+
     def run_turn(self, req: TurnRequest) -> TurnResult:
         self.calls.append((req.node.run_key, req.agent, req.attempt, req.resume))
         self.reqs.append(req)
@@ -56,41 +76,59 @@ class FakeDriver:
         if self.on_turn:
             self.on_turn(req)
         action = self._action(req)
+        if callable(action):
+            return action(req)
         if isinstance(action, TurnResult):
+            if action.submit and action.submit_path is None:
+                action.submit_path = self._persist_submit(req, action.submit)
             return action
         done = {"status": "done", "summary": "done", "artifacts": [p.path for p in req.node.produces]}
         kind = req.node.kind(req.agent)
         if kind is None:
-            if isinstance(action, TurnResult):
-                return action
+            if action == "blocked":
+                submit = {"status": "blocked", "reason": BLOCK}
+                return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
+            if isinstance(action, dict):
+                path = self._persist_submit(req, action)
+                if action.get("status") == "done" and req.node.is_writer(req.agent):
+                    self._write(req, None)
+                return TurnResult(submit=action, submit_path=path)
             if action != "skip_write":
                 body = None if action == "ok" else (action if isinstance(action, str) else None)
                 self._write(req, body)
-            return TurnResult(submit=None)
+            return self._handoff_done(req, summary=f"{req.node.run_key} 第 {req.attempt} 轮")
         if kind == "artifact":
             if action == "blocked":
-                return TurnResult(submit={"status": "blocked", "reason": BLOCK})
+                submit = {"status": "blocked", "reason": BLOCK}
+                return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
             if isinstance(action, dict):
                 if action.get("status") == "done" and req.agent != "orchestrator":
                     self._write(req, None)
-                return TurnResult(submit=action)
+                return TurnResult(submit=action, submit_path=self._persist_submit(req, action))
             if req.agent == "orchestrator":
                 orch_turns = sum(1 for c in self.calls if c[1] == "orchestrator")
                 if orch_turns == 1:
-                    return TurnResult(submit={"status": "assign_executor", "summary": "派工写作者"})
+                    submit = {"status": "assign_executor", "summary": "派工写作者"}
+                    return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
                 if orch_turns == 2:
-                    return TurnResult(submit={"status": "assign_reviewer", "summary": "派工审核"})
-                return TurnResult(submit=done)
+                    submit = {"status": "assign_reviewer", "summary": "派工审核"}
+                    return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
+                return TurnResult(submit=done, submit_path=self._persist_submit(req, done))
             self._write(req, None if action == "ok" else action)
-            return TurnResult(submit=done)
+            return TurnResult(submit=done, submit_path=self._persist_submit(req, done))
         if isinstance(action, dict):
-            return TurnResult(submit=action)
+            return TurnResult(submit=action, submit_path=self._persist_submit(req, action))
         if action in ("approve", "ok"):
-            return TurnResult(submit={"verdict": "approve"})
+            submit = {"verdict": "approve"}
+            return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
         if action == "reject":
-            return TurnResult(submit={"verdict": "reject", "issues": ISSUES})
+            submit = {"verdict": "reject", "issues": ISSUES}
+            return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
         if action == "terminate":
-            return TurnResult(submit={"verdict": "terminate", "reason": "交付物与计划完全不符，无法通过返工修正。"})
+            submit = {"verdict": "terminate", "reason": "交付物与计划完全不符，无法通过返工修正。"}
+            return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
         if action == "redo":
-            return TurnResult(submit={"verdict": "approve_redo_upstream", "comment": "符合判据"})
-        return TurnResult(submit={"verdict": action})
+            submit = {"verdict": "approve_redo_upstream", "comment": "符合判据"}
+            return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
+        submit = {"verdict": action}
+        return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))

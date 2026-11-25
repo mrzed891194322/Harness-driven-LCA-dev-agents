@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from backend.workflow import layout
 from backend.workflow.config import load_spec, load_workflow
 from backend.workflow.events import EventLog
 from backend.workflow.inject import Injector
@@ -57,7 +58,47 @@ class Script:
     def run_turn(self, req):
         self.reqs.append(req)
         action = self.steps.pop(0)
-        return action(req) if callable(action) else action
+        result = action(req) if callable(action) else action
+        if isinstance(result, TurnResult) and result.submit and result.submit_path is None:
+            path = layout.node_dir(req.workspace, req.node.run_key) / req.agent / f"attempt_{req.attempt}" / "submit.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(result.submit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            result.submit_path = path
+            sub = result.submit
+            if sub.get("status") == "done":
+                for rel in sub.get("artifacts") or []:
+                    target = layout.produce_target(req.workspace, req.node, str(rel).lstrip("/"))
+                    if target.suffix and not target.is_file():
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_text(_artifact_body(str(rel)), encoding="utf-8")
+        return result
+
+
+def _artifact_body(rel: str) -> str:
+    if "triage" in rel:
+        return json.dumps({"should_map": True, "rationale": "offline stub"}, ensure_ascii=False)
+    if "mapping" in rel:
+        return json.dumps({"items": [{"process_name": "offline stub"}]}, ensure_ascii=False)
+    if "claims" in rel:
+        return json.dumps(
+            {
+                "claims": [
+                    {
+                        "claim_id": "c1",
+                        "text": "offline stub",
+                        "value": 1,
+                        "unit": "kg",
+                        "evidence": "offline stub",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+    return "{}"
+
+
+def _handoff(artifact: str) -> dict:
+    return {"status": "done", "summary": "handoff", "artifacts": [artifact]}
 
 
 def _ctx(ws: Path, driver) -> NodeContext:
@@ -70,6 +111,7 @@ def _ctx(ws: Path, driver) -> NodeContext:
         events=EventLog(ws),
         host_checks=lambda _node: [],
         retry_interval=0,
+        repo_root=REPO,
     )
 
 
@@ -96,14 +138,14 @@ def test_assign_summary_reaches_executor_and_keeps_reviewer_issues(tmp_path: Pat
     summary = "SUMMARY-MARKER-删除多余字段"
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "FIRST-ONLY-开场"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审核"}),
         TurnResult(submit={
             "verdict": "reject",
             "issues": [{"where": "rationale", "problem": issue, "expected": "补证据"}],
         }),
         TurnResult(submit={"status": "assign_executor", "summary": summary}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "复审"}),
         TurnResult(submit={"verdict": "approve", "comment": "缺口已有证据"}),
         TurnResult(submit={"status": "done", "summary": "done", "artifacts": ["triage/triage.json"]}),
@@ -127,9 +169,9 @@ def test_rework_summary_arrives_without_a_reviewer_reject(tmp_path: Path, monkey
     summary = "SUMMARY-ONLY-只留 process_name"
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "第 1 轮"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("mapping/mapping.json")),
         TurnResult(submit={"status": "assign_executor", "summary": summary}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("mapping/mapping.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审核"}),
         TurnResult(submit={"verdict": "approve", "comment": "ok"}),
         TurnResult(submit={"status": "done", "summary": "done", "artifacts": ["mapping/mapping.json"]}),
@@ -147,9 +189,9 @@ def test_t1_assign_summary_is_not_copied_into_executor_prompt(tmp_path: Path, mo
     ws = _ws(tmp_path)
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "BOM-FIRST"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("bom/claims.json")),
         TurnResult(submit={"status": "assign_executor", "summary": "BOM-REWORK-MARKER"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("bom/claims.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审核"}),
         TurnResult(submit={"verdict": "approve", "comment": "ok"}),
         TurnResult(submit={"status": "done", "summary": "done", "artifacts": ["bom/claims.json"]}),

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from backend.workflow.config import default_flow, load_workflow
+from backend.workflow.config import default_flow, load_spec, load_workflow
 from backend.workflow.inject import Injector
 from backend.workflow.pi_driver import effective_file_tools
 from tests.t_workflow.conftest import REPO
@@ -15,7 +15,8 @@ def test_trio_default_flow_starts_at_orchestrator_hub():
     whens = {(e["from"], e.get("when")) for e in flow["edges"]}
     assert ("orchestrator", "assign_executor") in whens
     assert ("orchestrator", "assign_reviewer") in whens
-    assert ("executor", None) in whens
+    assert ("executor", "done") in whens
+    assert ("executor", "blocked") in whens
 
 
 @pytest.mark.parametrize("tier", ["02", "03", "04"])
@@ -41,16 +42,17 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
     assert effective_file_tools(node, "orchestrator") == ["read", "ls", "grep", "find"]
     assert "write" in effective_file_tools(node, "reviewer")
 
-    ex_sys = inj.system(node, "executor")
-    assert "交卷（写作者）" not in ex_sys
-    assert "不要调用 mcp__submit__submit" in ex_sys or "无交卷" in ex_sys
+    ex_sys = inj.system(node, "executor", specs={p.spec: load_spec(REPO, p.spec) for p in node.produces})
+    assert "完成时调用 mcp__submit__submit" in ex_sys
+    assert "交卷（写作者）" in ex_sys
 
-    orch_sys = inj.system(node, "orchestrator")
+    specs_map = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
+    orch_sys = inj.system(node, "orchestrator", specs=specs_map)
     assert "交卷（主 agent）" in orch_sys
     assert "assign_executor" in orch_sys
 
     ex_report = inj.build_session_injection_report(node, "executor", attempt=1, user_prompt="u", run_id="m")
-    assert "submit" not in ex_report["sections"]["tools"]["file_tools"]
+    assert "mcp__submit__submit" in ex_report["sections"]["tools"]["file_tools"]
     orch_report = inj.build_session_injection_report(node, "orchestrator", attempt=1, user_prompt="u", run_id="m")
     assert "mcp__submit__submit" in orch_report["sections"]["tools"]["file_tools"]
     assert "write" not in orch_report["sections"]["tools"]["file_tools"]

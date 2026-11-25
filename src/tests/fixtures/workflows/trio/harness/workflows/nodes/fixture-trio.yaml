@@ -8,7 +8,7 @@ agents:
     title: 角色：写作者（助手）
     prompt: |
       - 按 `<plan>` 与 `<deliverable_*>` 撰写产物到指定路径。
-      - 本角色无交卷；写完结束本回合即可。
+      - 写完后调用 `mcp__submit__submit` 以 `done` 交回编排者。
     access:
       read: {knowledge: true, artifacts: true}
       write: {produces: true}

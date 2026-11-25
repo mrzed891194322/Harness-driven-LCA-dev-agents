@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from backend.workflow import layout
 from backend.workflow.config import load_spec, load_workflow
 from backend.workflow.events import EventLog
 from backend.workflow.inject import Injector
@@ -27,6 +28,33 @@ _CONN = TurnResult(
 )
 
 
+def _artifact_body(rel: str) -> str:
+    if "triage" in rel:
+        return json.dumps({"should_map": True, "rationale": "offline stub"}, ensure_ascii=False)
+    if "mapping" in rel:
+        return json.dumps({"items": [{"process_name": "offline stub"}]}, ensure_ascii=False)
+    return "{}"
+
+
+def _handoff(artifact: str) -> dict:
+    return {"status": "done", "summary": "handoff", "artifacts": [artifact]}
+
+
+def _persist(req, submit: dict | None) -> Path | None:
+    if submit is None:
+        return None
+    path = layout.node_dir(req.workspace, req.node.run_key) / req.agent / f"attempt_{req.attempt}" / "submit.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(submit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if submit.get("status") == "done":
+        for rel in submit.get("artifacts") or []:
+            target = layout.produce_target(req.workspace, req.node, str(rel).lstrip("/"))
+            if target.suffix and not target.is_file():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(_artifact_body(rel), encoding="utf-8")
+    return path
+
+
 def _builder(ws: Path):
     inj = Injector(REPO, workspace=ws)
 
@@ -44,7 +72,10 @@ class Script:
     def run_turn(self, req):
         self.reqs.append(req)
         action = self.steps.pop(0)
-        return action(req) if callable(action) else action
+        result = action(req) if callable(action) else action
+        if isinstance(result, TurnResult) and result.submit and result.submit_path is None:
+            result.submit_path = _persist(req, result.submit)
+        return result
 
 
 def _outcome(workflow: str, script: Script, ws: Path, monkeypatch):
@@ -60,6 +91,7 @@ def _outcome(workflow: str, script: Script, ws: Path, monkeypatch):
         events=EventLog(ws),
         host_checks=lambda _node: [],
         retry_interval=0,
+        repo_root=REPO,
     )
     return NodeGraph(node, ctx).run(), node
 
@@ -95,7 +127,7 @@ def test_reviewer_connection_retries_once_then_approves(tmp_path: Path, monkeypa
     ws = _ws(tmp_path)
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "派写"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审"}),
         _CONN,
         TurnResult(submit={"verdict": "approve", "comment": "ok"}),
@@ -122,7 +154,7 @@ def test_reviewer_connection_second_failure_is_not_success(tmp_path: Path, monke
     artifact.write_text('{"should_map": true, "rationale": "already on disk"}', encoding="utf-8")
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "派写"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审"}),
         _CONN,
         _CONN,
@@ -147,7 +179,7 @@ def test_orchestrator_connection_retries_once_then_continues(tmp_path: Path, mon
     script = Script([
         _CONN,
         TurnResult(submit={"status": "assign_executor", "summary": "派写"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审"}),
         TurnResult(submit={"verdict": "approve", "comment": "ok"}),
         TurnResult(submit={"status": "done", "summary": "done", "artifacts": ["triage/triage.json"]}),
@@ -171,7 +203,7 @@ def test_auth_quota_capacity_and_timeout_do_not_flow_retry(tmp_path: Path, monke
     ):
         script = Script([
             TurnResult(submit={"status": "assign_executor", "summary": "派写"}),
-            TurnResult(submit=None),
+            TurnResult(submit=_handoff("mapping/mapping.json")),
             TurnResult(submit={"status": "assign_reviewer", "summary": "派审"}),
             TurnResult(submit=None, aborted=True, abort_reason="model_error", error=error),
             TurnResult(submit={"verdict": "approve", "comment": "should not run"}),
@@ -240,14 +272,14 @@ def test_reviewer_issues_survive_connection_retry(tmp_path: Path, monkeypatch) -
     issue = "ISSUE-MARKER-连接重试后仍在"
     script = Script([
         TurnResult(submit={"status": "assign_executor", "summary": "第 1 轮"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "派审"}),
         TurnResult(submit={
             "verdict": "reject",
             "issues": [{"where": "rationale", "problem": issue, "expected": "补证据"}],
         }),
         TurnResult(submit={"status": "assign_executor", "summary": "按问题返工"}),
-        TurnResult(submit=None),
+        TurnResult(submit=_handoff("triage/triage.json")),
         TurnResult(submit={"status": "assign_reviewer", "summary": "复审"}),
         _CONN,
         _CONN,

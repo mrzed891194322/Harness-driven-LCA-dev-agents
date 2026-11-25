@@ -361,7 +361,7 @@ test("a new guard starts at zero after a previous dispatch spent its budget", ()
   spent.clear();
 });
 
-test("require_submit false settles without submit file", async () => {
+test("legacy require_submit false still nudges toward submit", async () => {
   const g = new SettleGuard({
     submit_file: "/nope",
     max_nudges: 2,
@@ -373,7 +373,8 @@ test("require_submit false settles without submit file", async () => {
     same_tool_limit: 0,
   });
   g.begin(() => {});
-  assert.equal(await g.beforeSettle(), undefined);
+  const out = await g.beforeSettle();
+  assert.ok(out?.continue);
 });
 
 test("handoff abort is requested once, independent of tool name/summary; next segment resets", () => {

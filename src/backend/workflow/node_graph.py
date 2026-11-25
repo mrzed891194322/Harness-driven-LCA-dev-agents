@@ -1,7 +1,7 @@
 """Inner graph (WORKFLOW_DESIGN §2): one LangGraph StateGraph per queue item, built from the node's agents + flow.
 
 Each graph node = one agent turn: build prompt -> driver.run_turn -> host re-validates the submit -> route.
-Routing reads structured submit (status / verdict), or turn-end for assistants (no submit).
+Routing reads structured submit via binding ``route_field`` (§3.8.5); every agent must submit.
 Back edges count against ``max``. Node-wide ``max_steps`` removed; per-agent ``max_turns`` + optional
 ``flow.recursion_limit`` / ``flow.same_tool_limit`` are the fuses. Transport or model errors without a
 submit and without ``abort_reason`` are retried once by the graph (RetryPolicy, ``max_attempts=2``).
@@ -25,6 +25,8 @@ Connection-error budgets (the two paths are alternatives, not a product):
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import operator
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -46,22 +48,30 @@ from backend.workflow.host_blocks import (
     ReviewState,
 )
 from backend.workflow.inject import injection_event_payload, write_session_injection_doc
+from backend.workflow.legacy_compat import remember_assign_summary as legacy_assign_summary
+from backend.workflow.node_exits import terminal_outcome
+from backend.workflow.outcome_effects import commit as commit_outcome_patch
 from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest
 
-from harness.tools.mcp.submit.schemas import validate as validate_submit
-
-# Later assign_executor summaries become executor rework text. T1 is not included.
-_ASSIGN_SUMMARY_NODES = frozenset({
-    "lci-triage-01",
-    "lci-triage-04",
-    "lci-mapping-01",
-    "lci-mapping-04",
-})
+from harness.tools.shared.spec_runtime.binding import SpecBinding, binding_document
+from harness.tools.shared.spec_runtime.digest import outputs_digest
+from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
+from harness.tools.shared.spec_runtime.submit_tool import decision_to_errors, document_to_binding
+from harness.tools.shared.spec_runtime.work_context import build_work_context
 
 # One extra host turn after settle_guard exhausts a confirmed connection error.
 # Equivalent to RetryPolicy max_attempts=2, and it shares that graph cap.
 FLOW_CONNECTION_MAX_ATTEMPTS = 2
 _FLOW_CONNECTION_AGENTS = frozenset({"orchestrator", "reviewer"})
+_IMMEDIATE_GATE_CODES = frozenset({
+    "redo_target_invalid",
+    "redo_artifact_invalid",
+    "approve_while_redo_pending",
+    "redo_not_requested",
+    "redo_payload_missing",
+    "artifacts_incomplete",
+    "outcome_field_forbidden",
+})
 
 
 class TransientTurnError(RuntimeError):
@@ -86,6 +96,8 @@ class NodeState(TypedDict, total=False):
     feedback: str | None
     host_blocks: list[dict]
     review: dict | None
+    pending_redo: dict | None
+    orchestrator_host_gated: bool
     edges: dict[str, int]  # back-edge use counts, "from|when"
     checks: int  # host-check failures so far
     next: str
@@ -116,30 +128,12 @@ class NodeContext:
     redo_targets: dict[str, list[str]] = field(default_factory=dict)  # {earlier node: [produce rel paths]}
     redo: dict | None = None  # why this queue item exists (redo segment)
     retry_interval: float = 2.0
+    repo_root: Path | None = None  # harness/specs resolution; defaults below workspace
 
 
 def _issues_text(issues: list[dict]) -> str:
     return "\n".join(f"- 位置：{i.get('where', '')}；问题：{i.get('problem', '')}；应为：{i.get('expected', '')}"
                      for i in issues)
-
-
-def _verdict_agent_names(node: Node) -> list[str]:
-    return [name for name in node.agents if node.kind(name) == "verdict"]
-
-
-def _review_gate_blocks_done(node: Node, state: NodeState) -> str | None:
-    """When the node has a verdict agent, orch ``done`` requires latest reviewer ``approve``."""
-    names = _verdict_agent_names(node)
-    if not names:
-        return None
-    last = state.get("last") or {}
-    for name in names:
-        sub = last.get(name)
-        if not sub or sub.get("verdict") != "approve":
-            if sub and sub.get("verdict") == "reject":
-                return "审核者上一轮为 reject，不得直接 done"
-            return "审核者尚未 approve，不得直接 done"
-    return None
 
 
 def _submit_event(sub: dict) -> dict:
@@ -182,28 +176,137 @@ class NodeGraph:
     def _route(state: NodeState) -> str:
         return END if state.get("outcome") else state["next"]
 
-    def _terminal(self, terminal: str, agent: str, sub: dict, reason: str, state: NodeState) -> dict:
-        if terminal == "done":
-            return {"kind": "passed", "reason": reason}
-        if terminal == "blocked":
-            return {"kind": "blocked", "reason": sub.get("reason") or reason}
-        if terminal == "redo_upstream":
-            redo = (state.get("last") or {}).get(self.node.flow.start) or {}
-            executor_last = next((v for k, v in (state.get("last") or {}).items()
-                                  if self.node.kind(k) == "artifact" and v.get("status") == "redo_upstream"), redo)
-            return {"kind": "redo_upstream", "reason": reason, "redo": dict(executor_last)}
-        if sub.get("status") == "redo_upstream" and self.node.kind(agent) == "artifact":
-            reason = "redo_needs_reviewer"
-        return {"kind": "failed", "reason": sub.get("reason") if sub.get("verdict") == "terminate" else reason}
+    def _repo_root(self) -> Path:
+        if self.ctx.repo_root is not None:
+            return Path(self.ctx.repo_root)
+        root = getattr(self.ctx.prompt_builder, "root", None)
+        if root is not None:
+            return Path(root)
+        ws = self.ctx.workspace.resolve()
+        if (ws.parent / "harness").is_dir():
+            return ws.parent
+        cur = ws
+        for _ in range(12):
+            if (cur / "pyproject.toml").is_file() and (cur / "harness").is_dir():
+                return cur
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+        return ws.parent
 
-    def _next(self, agent: str, sub: dict | None, state: NodeState, update: dict) -> None:
-        kind = self.node.kind(agent)
-        if kind is None:
-            value = None  # assistant: unconditional edge only
-            reason_key = "turn_end"
-        else:
-            value = (sub or {}).get(SUBMIT_FIELD[kind])
-            reason_key = str(value)
+    def _turn_storage(self, req: TurnRequest) -> Path:
+        storage = self.ctx.workspace / "tmp" / "pi-workflow" / self.ctx.run_id / req.session_key
+        storage.mkdir(parents=True, exist_ok=True)
+        return storage
+
+    def _write_turn_binding_context(
+        self,
+        node: Node,
+        agent: str,
+        attempt: int,
+        req: TurnRequest,
+        state: NodeState,
+        last: dict,
+        executor_last: dict | None,
+    ) -> tuple[Path, Path, dict[str, Any]]:
+        root = self._repo_root()
+        bind_doc = binding_document(root, node, agent)
+        storage = self._turn_storage(req)
+        bind_path = storage / "spec_binding.json"
+        bind_path.write_text(json.dumps(bind_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        review_state = state.get("review")
+        pending_redo = state.get("pending_redo")
+        work_doc = build_work_context(
+            root,
+            self.ctx.workspace,
+            node,
+            agent,
+            specs=self.ctx.specs,
+            round_no=attempt,
+            binding_doc=bind_doc,
+            redo_targets=self.ctx.redo_targets,
+            executor_last=executor_last,
+            review=review_state,
+            pending_redo=pending_redo,
+        )
+        wc_path = storage / "work_context.json"
+        wc_path.write_text(json.dumps(work_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        req.extra["spec_binding_path"] = str(bind_path)
+        req.extra["work_context_path"] = str(wc_path)
+        req.extra["submit_context"] = work_doc
+        return bind_path, wc_path, work_doc
+
+    def _node_has_review_target(self, node: Node) -> bool:
+        root = self._repo_root()
+        for name in node.agents:
+            try:
+                spec = node.spec_binding(root, name)
+            except Exception:  # noqa: BLE001
+                continue
+            if (getattr(spec, "on_enter", None) or {}).get("review_target"):
+                return True
+        return False
+
+    def _review_target_agents(self, node: Node) -> list[str]:
+        root = self._repo_root()
+        out: list[str] = []
+        for name in node.agents:
+            try:
+                spec = node.spec_binding(root, name)
+            except Exception:  # noqa: BLE001
+                continue
+            if (getattr(spec, "on_enter", None) or {}).get("review_target"):
+                out.append(name)
+        return out
+
+    def _host_read_submit(self, result, req: TurnRequest) -> tuple[dict[str, Any], str]:
+        node, agent, attempt = req.node, req.agent, req.attempt
+        agent_dir = layout.node_dir(self.ctx.workspace, node.run_key) / agent
+        arch = agent_dir / f"attempt_{attempt}" / "submit.json"
+        paths: list[Path] = []
+        submit_path = getattr(result, "submit_path", None)
+        if submit_path:
+            p = Path(submit_path)
+            if p.is_file():
+                paths.append(p)
+        if arch.is_file():
+            paths.append(arch)
+        stable = agent_dir / "submit.json"
+        if stable.is_file():
+            paths.append(stable)
+        if not paths and isinstance(result.submit, dict):
+            arch.parent.mkdir(parents=True, exist_ok=True)
+            arch.write_text(json.dumps(result.submit, ensure_ascii=False, indent=2), encoding="utf-8")
+            paths.append(arch)
+        if not paths:
+            raise ValueError("submit_unreadable")
+        data_path = paths[0]
+        raw_bytes = data_path.read_bytes()
+        sha = hashlib.sha256(raw_bytes).hexdigest()
+        try:
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"submit_unreadable: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise ValueError("submit_unreadable: not an object")
+        return raw, sha
+
+    def _next(
+        self,
+        agent: str,
+        sub: dict | None,
+        state: NodeState,
+        update: dict,
+        binding: SpecBinding | None = None,
+    ) -> None:
+        role_kind = self.node.kind(agent)
+        route_field = (
+            binding.route_field
+            if binding
+            else SUBMIT_FIELD.get(role_kind or "assistant", "status")
+        )
+        value = (sub or {}).get(route_field)
+        reason_key = str(value) if value is not None else "?"
         edge = next((e for e in self.node.outgoing(agent) if e.when in (value, None)), None)
         if edge is None:
             update["outcome"] = {"kind": "failed", "reason": f"no_edge: {agent} {reason_key}"}
@@ -217,10 +320,20 @@ class NodeGraph:
             update["edges"] = counts
             if count > edge.max:
                 to, reason = self.node.flow.on_exhausted, "back_edge_limit"
-        self.ctx.events.emit("route", agent=agent, attempt=update["attempts"][agent], step=update["step"],
-                             frm=agent, when=value, to=to, back_edge_count=count, max=edge.max)
+        self.ctx.events.emit(
+            "route",
+            agent=agent,
+            attempt=update["attempts"][agent],
+            step=update["step"],
+            frm=agent,
+            when=value,
+            to=to,
+            back_edge_count=count,
+            max=edge.max,
+        )
         if to in TERMINALS:
-            update["outcome"] = self._terminal(to, agent, sub, reason, state)
+            pending = update.get("pending_redo", state.get("pending_redo"))
+            update["outcome"] = terminal_outcome(to, agent, sub or {}, reason, pending_redo=pending)
         else:
             update["next"] = to
 
@@ -250,19 +363,19 @@ class NodeGraph:
             else:
                 feedback = None
             prompt = ctx.prompt_builder(node, agent, attempt, feedback, ctx.specs, context)
-            ws = self.ctx.workspace
-            submit_context = {
-                "kind": kind or "assistant", "artifacts_root": str(layout.artifacts_root_for_submit(ws, self.node)),
-                "produces": [{"path": str(layout.produce_target(ws, self.node, p.path)), "schema": ctx.specs[p.spec].schema_}
-                             for p in self.node.produces] if kind == "artifact" else [],
-                "redo_targets": ctx.redo_targets, "executor_last": executor_last,
-            }
-            # One independent session per role; every re-entry keeps that role's history.
             session_key = f"{node.run_key}.{agent}"
-            req = TurnRequest(node=node, agent=agent, attempt=attempt, prompt=prompt, workspace=ctx.workspace,
-                              run_id=ctx.run_id, session_key=session_key,
-                              resume=attempt > 1, step=step,
-                              extra={"submit_context": submit_context})
+            req = TurnRequest(
+                node=node,
+                agent=agent,
+                attempt=attempt,
+                prompt=prompt,
+                workspace=ctx.workspace,
+                run_id=ctx.run_id,
+                session_key=session_key,
+                resume=attempt > 1,
+                step=step,
+                extra={},
+            )
             system_fn = getattr(ctx.prompt_builder, "system", None)
             if system_fn is not None:
                 req.extra["system"] = system_fn(node, agent)
@@ -315,6 +428,9 @@ class NodeGraph:
                             planned={},
                             actual={"ok": False, "failed": [{"path": "(describe)", "error": "describe_injection failed"}]},
                         )
+            _, _, work_doc = self._write_turn_binding_context(
+                node, agent, attempt, req, state, last, executor_last
+            )
             ev.emit("turn_start", model=node.agents[agent].model, resume=req.resume)
             result = ctx.driver.run_turn(req)
             ev.emit("turn_end", submitted=result.submit is not None, abort_reason=result.abort_reason,
@@ -322,9 +438,13 @@ class NodeGraph:
             if result.fatal:
                 self._conn_flow_open.discard(agent)
                 raise NodeFatal(f"{node.run_key} 致命错误：{result.error}")
-            if result.submit is not None:
+            agent_attempt_submit = (
+                layout.node_dir(ctx.workspace, node.run_key) / agent / f"attempt_{attempt}" / "submit.json"
+            )
+            submit_on_disk = agent_attempt_submit.is_file() or getattr(result, "submit_path", None)
+            if result.submit is not None or submit_on_disk:
                 self._conn_flow_open.discard(agent)
-            if result.submit is None:
+            if result.submit is None and not submit_on_disk:
                 if ctx.stop_requested():
                     raise NodeStopped(f"{node.run_key} 被用户停止（{agent} 第 {attempt} 轮中断）")
                 flow = self._connection_flow_decision(agent, result, ev)
@@ -334,13 +454,6 @@ class NodeGraph:
                     self._conn_flow_open.discard(agent)
                     raise TransientTurnError(result.error)
                 self._conn_flow_open.discard(agent)
-                if kind is None and not result.aborted and not result.abort_reason:
-                    # assistant: turn end without submit → unconditional route
-                    attempts[agent] = attempt
-                    update = {"attempts": attempts, "step": step, "last": last,
-                              "history": [{"agent": agent, "attempt": attempt, "assistant_turn_end": True}]}
-                    self._next(agent, None, state, update)
-                    return update
                 why = result.abort_reason or ("aborted" if result.aborted else "no_submit")
                 detail = f"no_submit: {agent} 未成功提交（{why}）" + (f"：{result.error}" if result.error else "")
                 if flow == "exhausted":
@@ -351,21 +464,185 @@ class NodeGraph:
                     )
                 return {"attempts": {**attempts, agent: attempt}, "step": step,
                         "outcome": {"kind": "failed", "reason": detail, "code": why}}
-            if kind is None:
-                return {"attempts": {**attempts, agent: attempt}, "step": step,
-                        "outcome": {"kind": "failed",
-                                    "reason": f"assistant_submit: {agent} 无交卷职责却调用了 submit"}}
-            sub = {k: v for k, v in result.submit.items() if k not in ("submitted_at", "agent")}
             attempts[agent] = attempt
-            update: dict[str, Any] = {"attempts": attempts, "step": step, "last": {**last, agent: sub},
-                                      "history": [{"agent": agent, "attempt": attempt, **sub}]}
-            errors = validate_submit(kind, sub, submit_context, check_files=False)
-            if errors:
-                ev.emit("submit_rejected", errors=errors, by="host")
-                update["outcome"] = {"kind": "failed", "reason": "submit_invalid: " + "; ".join(errors)}
+            try:
+                raw, submit_sha = self._host_read_submit(result, req)
+            except ValueError as exc:
+                ev.emit("submit_rejected", errors=[str(exc)], by="host")
+                return {
+                    "attempts": {**attempts, agent: attempt},
+                    "step": step,
+                    "outcome": {"kind": "failed", "reason": f"submit_invalid: {exc}", "code": "submit_unreadable"},
+                }
+            spec_map = {p.spec: ctx.specs[p.spec] for p in node.produces if p.spec in ctx.specs}
+            fresh_digest = outputs_digest(ctx.workspace, node, spec_map)
+            work_doc["outputs_digest"] = fresh_digest
+            wc_path = req.extra.get("work_context_path")
+            if wc_path:
+                Path(wc_path).write_text(json.dumps(work_doc, ensure_ascii=False, indent=2), encoding="utf-8")
+            bind_path = Path(req.extra["spec_binding_path"])
+            bind_doc = json.loads(bind_path.read_text(encoding="utf-8"))
+            on_disk_hash = bind_doc.get("binding_hash") or ""
+            if on_disk_hash and work_doc.get("binding_hash") and on_disk_hash != work_doc.get("binding_hash"):
+                ev.emit("submit_rejected", errors=["binding_drift"], by="host")
+                return {
+                    "attempts": {**attempts, agent: attempt},
+                    "step": step,
+                    "outcome": {"kind": "failed", "reason": "submit_invalid: binding_drift", "code": "binding_drift"},
+                }
+            binding = document_to_binding(self._repo_root(), bind_doc)
+            root = self._repo_root()
+            bound_spec = node.spec_binding(root, agent)
+            eval_ctx = {
+                **work_doc,
+                "workspace": ctx.workspace,
+                "node": node,
+                "specs": ctx.specs,
+                "repo_root": root,
+                "review": state.get("review"),
+                "pending_redo": state.get("pending_redo"),
+                "node_has_review_target": self._node_has_review_target(node),
+                "review_target_agents": self._review_target_agents(node),
+                "review_approve_fn": lambda *_a, **_k: review_claims_gate_errors(ctx.workspace, node, ctx.specs),
+                "produces": [
+                    {
+                        "path": str(layout.produce_target(ctx.workspace, node, p.path)),
+                        "schema": ctx.specs[p.spec].schema_,
+                    }
+                    for p in node.produces
+                    if p.spec in ctx.specs
+                ]
+                if node.is_writer(agent)
+                else work_doc.get("produces") or [],
+            }
+            dec = evaluate(
+                binding,
+                raw,
+                eval_ctx,
+                check_files=node.is_writer(agent),
+                mode="host",
+                agent=agent,
+                submit_sha256=submit_sha,
+            )
+            sub = {k: v for k, v in raw.items() if k not in ("submitted_at", "agent", "spec_id", "binding_hash", "protocol")}
+            update: dict[str, Any] = {
+                "attempts": attempts,
+                "step": step,
+                "last": {**last, agent: sub},
+                "history": [{"agent": agent, "attempt": attempt, **sub}],
+            }
+            if not dec.ok:
+                errors = decision_to_errors(dec)
+                terminal_fail = any(f.code == "terminal_guard_failed" for f in dec.findings)
+                if terminal_fail and agent == "orchestrator" and sub.get("status") == "done":
+                    gate = "review_gate"
+                elif terminal_fail:
+                    gate = "terminal_guard"
+                else:
+                    gate = (
+                        "review_target"
+                        if any(f.code == "review_target_blocked" for f in dec.findings)
+                        else (
+                            "review_claims_gate"
+                            if any(f.code == "review_claims_gate" for f in dec.findings)
+                            else ("host" if dec.error_class != "gate" else "host_checks")
+                        )
+                    )
+                ev.emit("submit_rejected", errors=errors[:20], by="host", gate=gate if dec.error_class == "gate" else None)
+                immediate = dec.error_class == "protocol" or any(f.code in _IMMEDIATE_GATE_CODES for f in dec.findings)
+                if immediate:
+                    update["outcome"] = {"kind": "failed", "reason": "submit_invalid: " + "; ".join(errors[:5])}
+                    return update
+                checks = int(state.get("checks") or 0) + 1
+                update["checks"] = checks
+                if checks > node.flow.max_check_retries:
+                    update["outcome"] = {"kind": "failed", "reason": "host_checks_limit: " + "; ".join(errors[:5])}
+                    return update
+                fb_source = (
+                    "review_gate"
+                    if gate == "review_gate"
+                    else ("review_claims_gate" if gate == "review_claims_gate" else "host_checks")
+                )
+                lead = (
+                    "编排者终稿须在审核 approve 之后；"
+                    "须 assign_executor 完成交付、assign_reviewer 完成审核后再 submit done：\n"
+                    if gate == "review_gate"
+                    else (
+                        "claims 复检未通过，不得 approve：\n"
+                        if gate == "review_claims_gate"
+                        else "宿主检查未通过，只改这些问题，其他保持不变：\n"
+                    )
+                )
+                fb_text = self._write_feedback(
+                    attempt,
+                    fb_source,
+                    lead + "\n".join(f"- {e}" for e in errors[:20]),
+                )
+                update["feedback"] = fb_text
+                fb_path = layout.node_feedback_path(self.ctx.workspace, node.run_key, attempt, node.id)
+                target = "executor" if ("executor" in node.agents and node.kind("executor") is None) else agent
+                blocks.open_check_failure(
+                    target_agent=target,
+                    node_run_key=node.run_key,
+                    source_agent=agent,
+                    feedback_path=str(fb_path),
+                    round=attempt,
+                )
+                update["next"] = target
+                blk, rev = blocks.to_state()
+                update["host_blocks"] = blk
+                update["review"] = rev
                 return update
+            post_host: list[str] = []
+            if (
+                sub.get(binding.route_field) == "done"
+                and agent == "orchestrator"
+                and not state.get("orchestrator_host_gated")
+            ):
+                post_host = list(ctx.host_checks(node) or [])
+                update["orchestrator_host_gated"] = True
+            if post_host:
+                ev.emit("submit", **_submit_event(sub))
+                ev.emit("host_checks", ok=False, errors=post_host, spec_id=bound_spec.id)
+                ev.emit("submit_rejected", errors=post_host, by="host", gate="host_checks")
+                lead = "宿主检查未通过，只改这些问题，其他保持不变：\n"
+                fb_text = self._write_feedback(
+                    attempt,
+                    "host_checks",
+                    lead + "\n".join(f"- {e}" for e in post_host[:20]),
+                )
+                update["feedback"] = fb_text
+                fb_path = layout.node_feedback_path(self.ctx.workspace, node.run_key, attempt, node.id)
+                if agent == "orchestrator" and "executor" in node.agents:
+                    target = "executor"
+                elif "executor" in node.agents and node.kind("executor") is None:
+                    target = "executor"
+                else:
+                    target = agent
+                blocks.open_check_failure(
+                    target_agent=target,
+                    node_run_key=node.run_key,
+                    source_agent=agent,
+                    feedback_path=str(fb_path),
+                    round=attempt,
+                )
+                update["next"] = target
+                blk, rev = blocks.to_state()
+                update["host_blocks"] = blk
+                update["review"] = rev
+                return update
+            merged = commit_outcome_patch(
+                {"review": state.get("review"), "pending_redo": state.get("pending_redo")},
+                dec.patch,
+            )
+            if "review" in merged:
+                update["review"] = merged["review"]
+            if "pending_redo" in merged:
+                update["pending_redo"] = merged["pending_redo"]
+            route_val = sub.get(binding.route_field)
             ev.emit("submit", **_submit_event(sub))
-            if kind == "verdict" and sub.get("verdict") == "approve":
+            ev.emit("host_checks", ok=True, errors=[], spec_id=bound_spec.id)
+            if binding.route_field == "verdict" and route_val == "approve":
                 gate_errs = review_claims_gate_errors(ctx.workspace, node, ctx.specs)
                 if gate_errs:
                     ev.emit("submit_rejected", errors=gate_errs, by="host", gate="review_claims_gate")
@@ -375,58 +652,21 @@ class NodeGraph:
                     return update
                 # Resolved review: do not carry stale reject text into the orchestrator <rework>.
                 update["feedback"] = None
-                blocks.review = ReviewState(status="approved", mode=blocks.review.mode or "review")
+                merged_rev = merged.get("review") if isinstance(merged.get("review"), dict) else {}
+                digest = str(work_doc.get("outputs_digest") or "")
+                blocks.review = ReviewState(
+                    status="approved",
+                    mode=str(merged_rev.get("mode") or blocks.review.mode or "review"),
+                    target_digest=merged_rev.get("target_digest") or blocks.review.target_digest or digest,
+                    approved_digest=str(merged_rev.get("approved_digest") or digest),
+                )
+                update["review"] = blocks.review.to_dict()
                 closed = blocks.close_rework_and_check_failures(by=agent, reason="review_approve")
                 if closed:
                     ev.emit("host_blocks_closed", ids=closed, reason="review_approve")
-            if kind == "artifact" and sub["status"] == "done":
-                gate = _review_gate_blocks_done(node, state)
-                if gate:
-                    primary = node.primary
-                    ev.emit("submit_rejected", errors=[gate], by="host", gate="review_gate")
-                    lead = (
-                        f"{gate}。请先用 assign_executor 派写作者返工，修完后再 assign_reviewer；"
-                        "勿在未获 approve 时 submit done。\n"
-                    )
-                    update["feedback"] = self._write_feedback(
-                        attempts.get(primary, attempt), "review_gate", lead
-                    )
-                    update["next"] = primary
-                    return update
-                errs = ctx.host_checks(node)
-                ev.emit("host_checks", ok=not errs, errors=errs[:50])
-                if errs:
-                    checks = int(state.get("checks") or 0) + 1
-                    update["checks"] = checks
-                    if checks > node.flow.max_check_retries:
-                        update["outcome"] = {"kind": "failed", "reason": "host_checks_limit: " + "; ".join(errs[:5])}
-                        return update
-                    fb_text = self._write_feedback(
-                        attempt,
-                        "host_checks",
-                        "宿主检查未通过，只改这些问题，其他保持不变：\n"
-                        + "\n".join(f"- {e}" for e in errs),
-                    )
-                    update["feedback"] = fb_text
-                    fb_path = layout.node_feedback_path(
-                        self.ctx.workspace, node.run_key, attempt, node.id
-                    )
-                    target = "executor" if ("executor" in node.agents and node.kind("executor") is None) else agent
-                    blocks.open_check_failure(
-                        target_agent=target,
-                        node_run_key=node.run_key,
-                        source_agent=agent,
-                        feedback_path=str(fb_path),
-                        round=attempt,
-                    )
-                    fix = target
-                    ev.emit("route", frm=agent, when="checks_failed", to=fix, back_edge_count=checks,
-                            max=node.flow.max_check_retries)
-                    update["next"] = fix
-                    return update
-            if kind == "artifact" and sub["status"] == "redo_upstream":
+            if route_val == "redo_upstream":
                 ev.emit("redo_requested", target=sub["target_node"], artifact=sub["artifact"], field=sub["field"])
-            if kind == "verdict" and sub["verdict"] == "reject":
+            if binding.route_field == "verdict" and route_val == "reject":
                 lead = ("回溯请求未获批准：问题在本节点自行修正，不再请求回溯，只改这些问题：\n"
                         if (executor_last or {}).get("status") == "redo_upstream"
                         else "审核者送回，只改这些问题，其他保持不变：\n")
@@ -445,14 +685,43 @@ class NodeGraph:
                     feedback_path=str(fb_path),
                     round=start_attempt,
                 )
-                blocks.review = ReviewState(status="rejected", mode=blocks.review.mode or "review")
-            if kind == "verdict" and sub["verdict"] == "approve_redo_upstream":
+                redo_denied = (executor_last or {}).get("status") == "redo_upstream"
+                blocks.review = ReviewState(
+                    status="rejected",
+                    mode="review" if redo_denied else (blocks.review.mode or "review"),
+                )
+            if binding.route_field == "verdict" and route_val == "approve_redo_upstream":
                 ev.emit("redo_approved", target=(executor_last or {}).get("target_node"), comment=sub.get("comment", ""))
+            if binding.route_field == "status" and route_val == "assign_reviewer":
+                digest = str(work_doc.get("outputs_digest") or "")
+                review_st = dict(state.get("review") or {})
+                review_st.update(
+                    status="pending",
+                    mode=review_st.get("mode") or "review",
+                    target_digest=digest,
+                    approved_digest=None,
+                )
+                update["review"] = review_st
+            if route_val == "redo_upstream" and not self._node_has_review_target(node):
+                update["outcome"] = {
+                    "kind": "failed",
+                    "reason": "redo_needs_reviewer",
+                    "code": "redo_needs_reviewer",
+                }
+                return update
             self._remember_assign_summary(agent, sub, state, update, attempt)
+            patched_review = update.get("review")
+            if patched_review and isinstance(patched_review, dict) and route_val not in (
+                "approve",
+                "reject",
+                "approve_redo_upstream",
+            ):
+                blocks.review = ReviewState.from_dict(patched_review)
             blk, rev = blocks.to_state()
             update["host_blocks"] = blk
-            update["review"] = rev
-            self._next(agent, sub, state, update)
+            if rev is not None:
+                update["review"] = rev
+            self._next(agent, sub, state, update, binding)
             return update
 
         return fn
@@ -496,25 +765,17 @@ class NodeGraph:
     def _remember_assign_summary(
         self, agent: str, sub: dict, state: NodeState, update: dict, attempt: int
     ) -> None:
-        """T2/T3 only: a later assign_executor summary is executor-visible rework text.
-
-        Reviewer issues already stored in feedback stay. The first dispatch is not
-        treated as rework. T1 nodes are not in this set.
-        """
-        if self.node.id not in _ASSIGN_SUMMARY_NODES:
-            return
-        if self.node.kind(agent) != "artifact" or sub.get("status") != "assign_executor":
-            return
-        summary = str(sub.get("summary") or "").strip()
-        if not summary:
-            return
+        executor_attempt = int((state.get("attempts") or {}).get("executor") or 0)
         prior = str(update.get("feedback") or state.get("feedback") or "").strip()
-        executor_already = int((state.get("attempts") or {}).get("executor") or 0) >= 1
-        if not executor_already and not prior:
-            return
-        block = "编排者派工说明：\n" + summary
-        merged = prior if block in prior else (f"{prior}\n\n{block}".strip() if prior else block)
-        update["feedback"] = self._write_feedback(attempt, "assign_executor", merged)
+        merged = legacy_assign_summary(
+            self.node,
+            agent,
+            sub,
+            executor_attempt=executor_attempt,
+            prior_feedback=prior,
+        )
+        if merged:
+            update["feedback"] = self._write_feedback(attempt, "assign_executor", merged)
 
     def _write_feedback(self, attempt: int, source: str, text: str) -> str:
         path = layout.node_feedback_path(
@@ -549,6 +810,8 @@ class NodeGraph:
             "feedback": None,
             "host_blocks": [],
             "review": None,
+            "pending_redo": None,
+            "orchestrator_host_gated": False,
             "edges": {},
             "checks": 0,
             "outcome": None,

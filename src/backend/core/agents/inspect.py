@@ -62,7 +62,7 @@ def check(
     ok, message = inspect(worker, which=which, project_root=project_root)
     if not ok:
         return ok, message
-    from backend.pi_client.process import PiRuntimeClient
+    from backend.pi_client.process import PROTOCOL_VERSION, PiRuntimeClient
 
     client = PiRuntimeClient(
         project_root or PROJECT_ROOT,
@@ -77,7 +77,7 @@ def check(
         return False, str(exc)
     finally:
         client.close(grace=1)
-    if not isinstance(version, dict) or version.get("version") != 1:
+    if not isinstance(version, dict) or version.get("version") != PROTOCOL_VERSION:
         return False, "pi-runtime 协议版本不匹配"
     info = info if isinstance(info, dict) else {}
     sessions = info.get("sessions") if isinstance(info.get("sessions"), list) else []

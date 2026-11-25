@@ -285,7 +285,10 @@ def test_trio_orchestrator_flow(wf_root):
     assert (wf_root / "harness/workflows/agents/orchestrator.yaml").is_file()
     agents = {
         "orchestrator": "orchestrator",
-        "executor": {"prompt": "只写文件，勿 submit。", "access": {"read": {"knowledge": True, "artifacts": True}}},
+        "executor": {
+            "prompt": "写产物并 submit done。",
+            "access": {"read": {"knowledge": True, "artifacts": True}, "write": {"produces": True}},
+        },
         "reviewer": "reviewer",
     }
     # omit flow → default_flow trio

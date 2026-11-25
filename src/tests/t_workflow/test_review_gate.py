@@ -15,7 +15,7 @@ _DONE = {"status": "done", "summary": "交付完成", "artifacts": ["text/out.md
 def _trio_wf(root):
     agents = {
         "orchestrator": "orchestrator",
-        "executor": {"prompt": "写", "access": {"read": {"knowledge": True, "artifacts": True}}},
+        "executor": "executor",
         "reviewer": "reviewer",
     }
     make_node(

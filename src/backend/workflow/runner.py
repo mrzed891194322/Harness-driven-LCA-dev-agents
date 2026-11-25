@@ -225,7 +225,17 @@ class Runner:
                     self.queue.popleft()
                     self.done.append({"node": item.node, "rev": item.rev, "outcome": out.kind})
                     if out.kind == "redo_upstream":
+                        target = str((out.redo or {}).get("target_node") or "")
+                        seg_len = 0
+                        if target in self.order:
+                            seg_len = self.order.index(item.node) - self.order.index(target) + 1
                         self._insert_redo(item, out)
+                        self._save_queue()
+                        if seg_len >= len(self.order):
+                            return self._end(
+                                "redo_upstream",
+                                f"{item.key} 已批准回溯 {target}，重做段已入队",
+                            )
                     self._save_queue()
                     if self.stop_requested():  # also after the last node: a stop is never swallowed
                         raise RunStopped(f"用户停止（{item.key} 已完成后）")
@@ -332,7 +342,7 @@ class Runner:
                           prompt_builder=self.prompt_builder, specs=self.specs, events=ev,
                           host_checks=lambda n: host_produce_errors(self.ws, n, self.specs),
                           stop_requested=self.stop_requested, redo_targets=self._redo_targets(item),
-                          redo=item.reason, retry_interval=self.retry_interval)
+                          redo=item.reason, retry_interval=self.retry_interval, repo_root=self.root)
         out = NodeGraph(node, ctx).run()
         rounds = out.attempts.get(node.flow.start, 0)
         ev.emit("node_end", outcome=out.kind, reason=out.code, detail=out.reason, steps=out.steps, attempts=out.attempts)

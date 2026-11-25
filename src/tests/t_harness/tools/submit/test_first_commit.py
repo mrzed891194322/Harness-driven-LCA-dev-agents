@@ -14,9 +14,12 @@ def submit_module(tmp_path, monkeypatch):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     target = tmp_path / "submit.json"
+    ctx = tmp_path / "context.json"
+    ctx.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("WORKFLOW_SUBMIT_FILE", str(target))
-    monkeypatch.setenv("WORKFLOW_SUBMIT_CONTEXT", str(tmp_path / "context.json"))
+    monkeypatch.setenv("WORKFLOW_SUBMIT_CONTEXT", str(ctx))
     monkeypatch.setenv("WORKFLOW_REJECTIONS_FILE", str(tmp_path / "rejected.jsonl"))
+    monkeypatch.delenv("WORKFLOW_SPEC_BINDING_FILE", raising=False)
     module.KIND = "artifact"
     return module, target
 

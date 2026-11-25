@@ -1,4 +1,4 @@
-"""Strict spec-package loading, hashing, and validation (§3.1, §5.4 P2)."""
+"""Strict spec-package loading and validation (§3.1, §5.4 P2)."""
 from __future__ import annotations
 
 import hashlib
@@ -56,9 +56,9 @@ def _rel_pkg(pkg_dir: Path, member: str) -> Path:
     return target
 
 
-def canonical_package_hash(pkg_dir: Path) -> str:
-    """Hash package files sorted by relative path; skip tests/ and caches."""
-    lines: list[str] = []
+def _package_content_body(pkg_dir: Path) -> tuple[tuple[str, bytes], ...]:
+    """Sorted relative path → raw bytes; skip tests/, __pycache__, .pyc."""
+    rows: list[tuple[str, bytes]] = []
     for path in sorted(pkg_dir.rglob("*")):
         if not path.is_file():
             continue
@@ -67,42 +67,37 @@ def canonical_package_hash(pkg_dir: Path) -> str:
             continue
         if path.suffix in _HASH_GLOB_SKIP_SUFFIX:
             continue
-        lines.append(f"{rel.as_posix()}\0{_sha256_file(path)}")
-    return _sha256_bytes("\n".join(lines).encode("utf-8"))
+        rows.append((rel.as_posix(), path.read_bytes()))
+    return tuple(rows)
 
 
-def rules_hash(shared_rules: list[str], usage_rel: str, pkg_dir: Path) -> str:
-    parts = list(shared_rules)
-    if usage_rel:
-        usage_path = _rel_pkg(pkg_dir, usage_rel)
-        if usage_path.is_file():
-            parts.append(usage_path.read_text(encoding="utf-8"))
-    return _sha256_bytes("\n".join(parts).encode("utf-8"))
+def _yaml_file_body(path: Path) -> bytes:
+    return path.read_bytes()
 
 
 def scan_spec_id_conflicts(root: Path, spec_roots: list[Path] | None = None) -> list[str]:
-    """Same id, different content → error messages."""
+    """Same id, different content → error messages (direct byte comparison, no digest)."""
     roots = spec_roots or [root / d for d in layout.SPEC_SCAN_DIRS]
-    by_id: dict[str, list[tuple[str, str]]] = {}
+    by_id: dict[str, list[tuple[str, object]]] = {}
     errors: list[str] = []
 
-    def register(stem: str, rel: str, digest: str) -> None:
-        by_id.setdefault(stem, []).append((rel, digest))
+    def register(stem: str, rel: str, body: object) -> None:
+        by_id.setdefault(stem, []).append((rel, body))
 
     for base in roots:
         folder = root / base if not base.is_absolute() else base
         if not folder.is_dir():
             continue
         for path in sorted(folder.glob("*.yaml")):
-            register(path.stem, path.relative_to(root).as_posix(), _sha256_file(path))
+            register(path.stem, path.relative_to(root).as_posix(), _yaml_file_body(path))
         for spec_yaml in sorted(folder.glob("*/spec.yaml")):
             pkg_dir = spec_yaml.parent
-            register(pkg_dir.name, pkg_dir.relative_to(root).as_posix(), canonical_package_hash(pkg_dir))
+            register(pkg_dir.name, pkg_dir.relative_to(root).as_posix(), _package_content_body(pkg_dir))
 
     for spec_id, rows in by_id.items():
-        digests = {d for _, d in rows}
-        if len(digests) > 1:
-            detail = ", ".join(f"{rel} ({digest[:12]}…)" for rel, digest in rows)
+        bodies = {body for _, body in rows}
+        if len(bodies) > 1:
+            detail = ", ".join(rel for rel, _ in rows)
             errors.append(f"spec id {spec_id!r}: conflicting definitions: {detail}")
     return errors
 
@@ -279,9 +274,6 @@ def load_spec_package(root: Path, pkg_dir: Path) -> Spec:
     upstream_raw = data.get("upstream") or {}
     upstream = Upstream.model_validate(upstream_raw) if isinstance(upstream_raw, dict) else Upstream()
     schema_ = _primary_output_schema(pkg_dir, delivery)
-    pkg_hash = canonical_package_hash(pkg_dir)
-    r_hash = rules_hash(shared_rules, usage_rel, pkg_dir)
-
     on_enter = data.get("on_enter") if isinstance(data.get("on_enter"), dict) else None
     return Spec(
         id=data["id"],
@@ -301,8 +293,6 @@ def load_spec_package(root: Path, pkg_dir: Path) -> Spec:
         submit=data.get("submit"),
         render=render,
         shared_rules=shared_rules,
-        package_hash=pkg_hash,
-        rules_hash=r_hash,
         on_enter=on_enter,
     )
 

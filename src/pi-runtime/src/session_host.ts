@@ -31,7 +31,7 @@ import {
   runProviderLogout,
 } from "./auth_login.js";
 import { currentPeer, emitEvent, listPeers } from "./protocol.js";
-import { ActivityRelay } from "./activity.js";
+import { ActivityRelay, isHandoffTool } from "./activity.js";
 import { shutdownPiSession } from "./lifecycle.js";
 import { PathGuard, type GuardRecord } from "./path_guard.js";
 import {
@@ -48,7 +48,7 @@ import { SettleGuard, settlePolicyOf } from "./settle_guard.js";
 import { installSubmitBoundary } from "./submit_boundary.js";
 import { installArgCoerceOnSession } from "./arg_coerce.js";
 
-const PROTOCOL_VERSION = 1;
+const PROTOCOL_VERSION = 2;
 
 type AgentSession = Awaited<ReturnType<typeof createAgentSession>>["session"];
 
@@ -265,6 +265,15 @@ async function resolveModel(
 
 const MCP_READY_TIMEOUT_MS = 90_000;
 
+/** When settle is active, at least one handoff/submit tool must be visible (preflight exempt has no settle). */
+export function mcpReadyPreflight(
+  toolNames: string[],
+  turnContext: Record<string, unknown> | undefined,
+): string | null {
+  if (settlePolicyOf(turnContext) === null) return null;
+  return toolNames.some(isHandoffTool) ? null : "missing handoff submit tool";
+}
+
 /** Fail session creation when a bound MCP server registered no tools (connection failed). */
 async function assertMcpServersReady(
   session: { getAllTools(): Array<{ name: string }> },
@@ -279,7 +288,13 @@ async function assertMcpServersReady(
   while (true) {
     const names = session.getAllTools().map((t) => t.name);
     missing = wanted.filter((server) => !names.some((n) => n.startsWith(`mcp__${server}__`)));
-    if (!missing.length) return;
+    if (!missing.length) {
+      const preflight = mcpReadyPreflight(names, spec.turn_context);
+      if (preflight) {
+        throw new Error(`${MCP_NOT_READY}：${preflight}`);
+      }
+      return;
+    }
     if (Date.now() > deadline) break;
     await new Promise((r) => setTimeout(r, 250));
   }

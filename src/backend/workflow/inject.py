@@ -21,6 +21,7 @@ from backend.workflow.access import node_uses_run_checklist
 from backend.workflow.config import (
     Node,
     Spec,
+    agent_bound_spec,
     assemble_rule_prompt,
     bound_spec_for_agent,
     inject_when_matches,
@@ -156,10 +157,18 @@ class Injector:
         planned_inject = list(node.inject)
         planned_agent = list(node.agents[agent].rules)
         skipped_rules: list[dict[str, str]] = []
+        specs_map: dict[str, Spec] = {}
+        for prod in node.produces:
+            if prod.spec and prod.spec not in specs_map:
+                try:
+                    specs_map[prod.spec] = load_spec(self.root, prod.spec)
+                except Exception:  # noqa: BLE001
+                    pass
+        rule_bound = agent_bound_spec(self.root, node, agent, specs_map or None)
 
         try:
             skip_files, trim_map = merged_rules_policy(node, agent)
-            for rule in load_global_rules(self.root, node=node, agent=agent):
+            for rule in load_global_rules(self.root, node=node, agent=agent, specs=specs_map or None):
                 planned_global.append(rule.id)
                 if rule_skipped(rule.id, skip_files):
                     skipped_rules.append({"path": rule.id, "error": "rules_skip"})
@@ -172,7 +181,7 @@ class Injector:
                     if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
                         skipped_rules.append({"path": rel, "error": "disabled_or_not_applicable"})
                         continue
-                    if not inject_when_matches(node, agent, rule.inject_when, bound=None):
+                    if not inject_when_matches(node, agent, rule.inject_when, bound=rule_bound):
                         skipped_rules.append({"path": rel, "error": "inject_when"})
                         continue
                     if rule_skipped(rule.id, skip_files):
@@ -185,17 +194,8 @@ class Injector:
         except Exception as exc:  # noqa: BLE001
             rule_failed.append({"path": "rules/global/*", "error": str(exc)[:300]})
 
-        specs_map: dict[str, Spec] = {}
-        for prod in node.produces:
-            if prod.spec and prod.spec not in specs_map:
-                try:
-                    specs_map[prod.spec] = load_spec(self.root, prod.spec)
-                except Exception:  # noqa: BLE001
-                    pass
         bound = bound_spec_for_agent(node, agent, specs_map) if specs_map else None
         spec_id = bound.id if bound else ""
-        package_hash = (bound.package_hash or "") if bound else ""
-        rules_hash = (bound.rules_hash or "") if bound else ""
         system_text = ""
         system_errors: list[dict[str, str]] = list(rule_failed)
         try:
@@ -209,7 +209,7 @@ class Injector:
         file_tools = effective_file_tools(node, agent)
         mcp_tools = mcp_permission_tools(self.root, node, agent)
         # Report tools must match real MCP/permission: submit only for primary or verdict.
-        report_file_tools = list(file_tools) + ([layout.SUBMIT_TOOL] if node.kind(agent) is not None else [])
+        report_file_tools = list(file_tools) + [layout.SUBMIT_TOOL]
         skill_rows: list[dict[str, Any]] = []
         tool_errors: list[dict[str, str]] = []
         for skill in tools.skills:
@@ -283,8 +283,6 @@ class Injector:
                 "system_chars": len(system_text),
                 "ok": overall,
                 "spec_id": spec_id,
-                "package_hash": package_hash,
-                "rules_hash": rules_hash,
             },
             "sections": sections,
             "ok": overall,
@@ -327,7 +325,7 @@ class Injector:
         role = node.role(agent)
         skip_files, trim_map = merged_rules_policy(node, agent)
         bound = bound_spec_for_agent(node, agent, specs) if specs else None
-        for rule in load_global_rules(self.root, node=node, agent=agent):
+        for rule in load_global_rules(self.root, node=node, agent=agent, specs=specs):
             text = self._rule_prompt_text(node, agent, rule, skip_files=skip_files, trim_map=trim_map)
             if text:
                 parts.append(f"# {rule.title}\n{text}")
@@ -340,7 +338,8 @@ class Injector:
             rule = load_rule(self.root, extra)
             if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
                 continue
-            if not inject_when_matches(node, agent, rule.inject_when, bound=bound):
+            rule_bound = agent_bound_spec(self.root, node, agent, specs)
+            if not inject_when_matches(node, agent, rule.inject_when, bound=rule_bound):
                 continue
             rid = rule.id or extra
             if rid in seen_rule_ids:
@@ -354,11 +353,7 @@ class Injector:
         tools = node.agents[agent].tools
         kind = node.kind(agent)
         can_write = node.is_writer(agent)
-        # Finish copy follows real submit MCP: only primary (artifact) or verdict may submit.
-        if kind is None:
-            finish = f"本角色无交卷；写完产物后结束本回合即可（不要调用 {layout.SUBMIT_TOOL}）。"
-        else:
-            finish = f"完成时调用 {layout.SUBMIT_TOOL}。"
+        finish = f"完成时调用 {layout.SUBMIT_TOOL}。"
         tool_bits = "read、ls、grep、find"
         if can_write:
             tool_bits += "、write、edit"
@@ -526,6 +521,22 @@ class Injector:
             out.append(_section("re_review", "\n\n".join(parts)))
         elif rework and attempt > 1:
             out.append(_section("rework", "只改下面这些问题，其他保持不变。\n\n" + rework))
+        for blk in ctx.get("host_blocks") or []:
+            if not isinstance(blk, dict):
+                continue
+            if blk.get("status") != "open" or blk.get("target_agent") not in (agent, "", None):
+                continue
+            kind = blk.get("kind")
+            ref = (blk.get("payload_ref") or "").strip()
+            body = ""
+            if ref:
+                p = Path(ref)
+                if not p.is_absolute():
+                    p = self.ws / ref
+                if p.is_file():
+                    body = p.read_text(encoding="utf-8")
+            if kind in ("task", "handoff", "review_result", "check_failure") and body.strip():
+                out.append(_section(kind, body))
         return "\n\n".join(out) + "\n"
 
 

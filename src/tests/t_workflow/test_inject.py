@@ -102,7 +102,7 @@ def test_bom_extract_01_submit_tool_and_deliverable_path():
     inj = Injector(REPO)
     sys = inj.system(node, "executor")
     assert "mcp__submit__submit" in sys
-    assert "完成时调用 submit。" not in sys
+    assert "完成时调用 mcp__submit__submit" in sys
     assert "workspace/artifacts/<类型>" not in sys
     assert "runs/_run/artifacts" in sys
     assert "runs/_run/notes" in sys
@@ -115,7 +115,6 @@ def test_bom_extract_01_submit_tool_and_deliverable_path():
     report = inj.build_session_injection_report(node, "executor", attempt=1, user_prompt=user, run_id="dry")
     ft = report["sections"]["tools"]["file_tools"]
     assert "mcp__submit__submit" in ft
-    assert "submit" not in ft
 
 
 def test_bom_extract_01_reviewer_notes_under_run():

@@ -24,7 +24,13 @@ def _bom_trio_wf(root):
     _bom_spec_yaml(root)
     agents = {
         "orchestrator": "orchestrator",
-        "executor": {"prompt": "写", "access": {"read": {"knowledge": True, "artifacts": True}}},
+        "executor": {
+            "prompt": "写",
+            "access": {
+                "read": {"knowledge": True, "artifacts": True},
+                "write": {"produces": True},
+            },
+        },
         "reviewer": "reviewer",
     }
     make_node(
@@ -145,7 +151,7 @@ def test_review_claims_gate_count_mismatch_only_ok(tmp_path):
 
 
 def test_reviewer_approve_rejected_on_unmatched(wf_root):
-    cl = layout.node_checklist_path(wf_root, "bom")
+    cl = layout.node_checklist_path(wf_root / "workspace", "bom")
     cl.parent.mkdir(parents=True, exist_ok=True)
     cl.write_text(json.dumps({"items": ["steel frame mass"]}), encoding="utf-8")
     claims_body = json.dumps(
