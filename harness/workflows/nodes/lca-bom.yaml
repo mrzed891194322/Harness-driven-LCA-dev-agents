@@ -1,8 +1,9 @@
 id: lca-bom
 title: 前景清单（BOM）
 produces:
-  - {spec: harness/specs/lca-bom.yaml, path: bom/bom.json}
-inject: [rules/delivery/status.yaml, rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/knowledge-files.yaml, rules/lca/inventory.yaml]
+  - {spec: harness/specs/lca-bom, path: bom/bom.json, output: bom_json}
+  - {spec: harness/specs/lca-bom, path: bom/bom.md, output: bom_md}
+inject: [rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/knowledge-files.yaml, rules/lca/inventory.yaml]
 agents:
   executor: executor
   reviewer: reviewer

@@ -31,7 +31,7 @@ def run_legacy_checks(
     ran: set[str] = set()
     for prod in node.produces:
         spec: Spec | None = specs.get(prod.spec)
-        if spec is None or not spec.checks:
+        if spec is None or spec.format != "legacy" or not spec.checks:
             continue
         if spec.id in ran:
             continue

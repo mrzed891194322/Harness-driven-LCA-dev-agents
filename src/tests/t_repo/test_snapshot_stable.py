@@ -5,11 +5,13 @@ import copy
 import filecmp
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 from harness.tools.shared.spec_runtime.binding import _binding_hash
 
@@ -288,6 +290,51 @@ def _system_group(name: str) -> str:
     return "writer"
 
 
+_P9_PACKAGES = {
+    "full-lca__lca-bom": "lca-bom",
+    "full-lca__lca-mapping": "lca-mapping",
+    "revise-lca__lca-bom-revise": "lca-bom",
+    "revise-lca__lca-mapping-revise": "lca-mapping",
+}
+
+
+def _legacy_description(package: str) -> str:
+    path = REPO / "harness/specs" / f"{package}.yaml"
+    return yaml.safe_load(path.read_text())["description"].strip()
+
+
+def _p9_user_expected(name: str, baseline: str) -> str:
+    package = _P9_PACKAGES.get(_workflow_prefix(name))
+    if package is None:
+        return baseline
+    old = f"完整 schema：`harness/specs/{package}.yaml` 的 schema"
+    assert baseline.count(old) == 1
+    expected = baseline.replace(old, old.replace(".yaml`", "`"))
+    if "__executor__" in name:
+        description = _legacy_description(package)
+        assert expected.count(description) == 1
+        expected = expected.replace(description, "交付说明见系统提示词中的 `<spec id=…>`。")
+    return expected
+
+
+def _p9_writer_system(package: str, p8: str) -> str:
+    titles = ["交卷状态选择"]
+    if package == "lca-bom":
+        titles += ["资料与证据来源", "清单完整性与数量基准"]
+    else:
+        titles += ["清单完整性与数量基准", "背景适配与前景建模", "openLCA 红线（v5）"]
+    parts = re.split(r"\n\n(?=# )", p8)
+    moved = []
+    for title in titles:
+        block, = [part for part in parts if part.startswith(f"# {title}\n")]
+        parts.remove(block)
+        moved.append(block)
+    target = parts.index(_GENERIC_SUBMIT) + 1
+    body = "\n\n".join([_legacy_description(package), *moved])
+    parts.insert(target, f"<spec id={package} version=1.0.0 form=workspace>\n{body}\n</spec>")
+    return "\n\n".join(parts)
+
+
 def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
     group = _system_group(name)
     if group == "trio_writer":
@@ -301,6 +348,9 @@ def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
         }[group]
         assert committed.count(old) == 1, name
         expected = committed.replace(old, new, 1)
+    package = _P9_PACKAGES.get(_workflow_prefix(name))
+    if package and group == "writer":
+        expected = _p9_writer_system(package, expected)
     assert fresh == expected, name
 
 
@@ -329,6 +379,19 @@ def test_spec_binding_matches_committed_baseline(tmp_path: Path):
         fresh_doc = json.loads((out / "spec_binding" / name).read_text(encoding="utf-8"))
         assert fresh_doc["tool"]["name"] == "submit", name
         _assert_fresh_binding_has_no_retired_hashes(fresh_doc, name)
+        package = _P9_PACKAGES.get(_workflow_prefix(name))
+        if package and "__executor__" in name:
+            from backend.workflow.config import load_spec
+            from harness.tools.shared.spec_runtime.binding import compile_binding
+
+            path = f"harness/specs/{package}"
+            contract = compile_binding(load_spec(REPO, path), ["done", "blocked", "redo_upstream"], root=REPO)
+            baseline["spec"] = dict(id=package, path=path, version="1.0.0", form="workspace", review_target=False)
+            baseline["outcomes"] = contract.outcomes
+            baseline["tool"]["input_schema"] = contract.input_schema
+            baseline["binding_hash"] = _recompute_binding_hash(baseline)
+            assert fresh_doc == baseline, name
+            continue
         if name in _THREE_ROLE_WRITER_BINDINGS:
             _assert_three_role_writer_binding(fresh_doc, name)
             _assert_writer_binding_rest_matches_baseline(baseline, fresh_doc, name)
@@ -364,7 +427,8 @@ def test_snapshot_matches_committed_baseline(tmp_path: Path):
             continue
         if name.endswith("__user.txt"):
             fresh = (out / name).read_bytes().decode("utf-8")
-            assert _normalize_snapshot_ws_prefix(fresh).encode("utf-8") == (COMMITTED / name).read_bytes(), name
+            baseline = (COMMITTED / name).read_bytes().decode("utf-8")
+            assert _normalize_snapshot_ws_prefix(fresh) == _p9_user_expected(name, baseline), name
             continue
         if name.endswith("__system.txt"):
             _compare_system_prompt(
