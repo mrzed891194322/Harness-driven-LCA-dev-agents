@@ -7,6 +7,7 @@
 | [architecture/](architecture/) | 现行设计：布局、工作流、产物、交付主 agent、MCP、会话注入、GUI |
 | [guide/](guide/) | 教程（`tutorial/`）与中文环境/适配说明（`lang_CN/`） |
 | [ops/](ops/) | 运行中问题台账、单根主仓 serve（WT 可选）、待办 |
+| [integration/](integration/) | v2.1 统一 spec 实施整合与已验收阶段决定 |
 | `archive/` | 过期文（本机保留，**不进 git**） |
 | [assets/](assets/) | 图片等静态资源 |
 

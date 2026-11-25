@@ -6,10 +6,12 @@
 |---|---|
 | 实施工作树 | `/home/yuandu/Programming/wt-spec-unified-20261124` |
 | 分支 | `feat/spec-unified-v21` |
-| HEAD | `50662373eb43df5ea20da2a70dc1794a450978f1` |
+| 主仓对照 HEAD | `50662373eb43df5ea20da2a70dc1794a450978f1` |
+| 本工作树当前提交（P5 已验收） | `29baba3f5e28faf8eafb98c2e5cc80d0ed45c841`（parent `5f9616f21396258f503ffbad38e4f2532c6eaa59`，P4-FIX） |
 | 权威计划 | `opus-implementation-plan-v2.1-unified-spec-20261124.md` |
 | 计划 SHA256 | `bfd7c17c1577a734abb0a3701e707a29c7071f30c3a000a8862d517077cda313` |
-| agy（元信息） | 1.5.16（计划撰写时记录；不影响架构） |
+
+本文件保留 P0 起的整合台账；P5 已验收后的专项决定见同目录分篇，不把运行证据整包入库。
 
 ## §4.2 隔离树导出（待 P1a 登记双哈希）
 
@@ -28,22 +30,33 @@
 
 | Track | 状态 |
 |---|---|
-| P0 基线护栏 | 已实施 |
-| P1 T4 系统化 | P1a–P1b 已提交；P1c–P1d 阻塞（见 `.local/spec-v21-impl/BLOCKED.md`） |
-| P2–P11 | 未开始 |
-| F1 / F2 | 后置 |
-| import-subtree-lock | 未导入 |
-| trio-adoption | 未导入 |
+| P0 基线护栏 | 已实施（见下方 P0 验收记录） |
+| P1 T4 系统化 | 已随后续阶段推进；隔离树 (d) 仍不导入 |
+| P2–P4 | 已实施并提交；P4-FIX HEAD 为 `5f9616f21396258f503ffbad38e4f2532c6eaa59` |
+| P5 显式 submit 与通用路由 | 已本地提交并经理负责人离线实施验收：`29baba3f5e28faf8eafb98c2e5cc80d0ed45c841`。不是全绿/部署验收。专项决定见下方分篇。 |
+| P6 results 形态 / 扩展演练 / 中立性 | 未在本文件对应提交中；实施与验收另记 |
+| P7 `harness_work` 吸收 submit | 未开始；`{{submit_tool}}` 与开关翻转见 [p5-submit-tool-token-deferred-p7c.md](p5-submit-tool-token-deferred-p7c.md) |
+| P8–P11 | 未开始 |
+| F1 / F2（pi npm 升级、技能更新含 T1–T4 更名） | 后置 |
+| import-subtree-lock / trio-adoption | 未导入 |
+
+## P5 已验收决定（分篇）
+
+- 去 spec 内容哈希（用户偏离）：[p5-no-spec-content-hash.md](p5-no-spec-content-hash.md)
+- 模板 token 延至 P7c：[p5-submit-tool-token-deferred-p7c.md](p5-submit-tool-token-deferred-p7c.md)
+- 快照精确白名单（CURRENT）：[p5-snapshot-whitelist-current.md](p5-snapshot-whitelist-current.md)
+- 必过三文件适配登记：[p5-must-pass-adaptation.md](p5-must-pass-adaptation.md)
 
 ## 快照白名单
 
-- 基线目录：`src/tests/snapshots/head-50662373/`
+- 历史基线目录：`src/tests/snapshots/head-50662373/`（P5 **未改**）
 - 生成器：`src/scripts/dev/snapshot_prompts.py`
-- 后续阶段若快照必须变化，在此登记文件与批准人（当前：无白名单条目）
+- 比较逻辑与现行精确白名单：见 [p5-snapshot-whitelist-current.md](p5-snapshot-whitelist-current.md)。旧稿「当前：无白名单条目」已过时，以该篇为准。
 
 ## 测试迁移登记
 
-- P5 起见 v2.1 计划 §5.7 清单；P0 仅新增 `src/tests/t_repo/*`，不改既有断言。
+- P5 必过三文件仅合法 submit / 路径适配，不改断言语义：见 [p5-must-pass-adaptation.md](p5-must-pass-adaptation.md)。
+- P5 已验收局限（不为全绿改断言）：`test_plan_isolation.py::test_gui_plan_saved_under_artifacts_plan`（L20，`plan_path` 返回 `main_plan.yaml`，测试期望 `.md`）；`test_service.py::test_start_status_and_plan`（L32，`FileNotFoundError` 于 `main_plan.md`；写盘落在 yaml）。二者相对 P5 提交无测试改动，属既有测试期望与产品默认扩展名不一致。
 
 ## P0 验收记录
 
@@ -52,4 +65,4 @@
 - `src/pi-runtime`：`npm test` 62 passed
 - 快照两次生成：`test_snapshot_generation_is_deterministic` 通过
 
-证据目录：`.local/spec-v21-impl/`
+证据目录（不入库）：`.local/spec-v21-impl/`
