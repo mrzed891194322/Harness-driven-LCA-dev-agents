@@ -188,6 +188,7 @@ def _build_check_ctx(
         review = review_raw if isinstance(review_raw, ReviewView) else None
     return CheckContext(
         mode=ctx.get("mode") or "host",
+        repo_root=Path(root),
         purpose=ctx.get("purpose", "submit"),
         workspace=Path(workspace),
         artifacts_root=Path(ctx.get("artifacts_root") or Path(workspace) / "artifacts"),

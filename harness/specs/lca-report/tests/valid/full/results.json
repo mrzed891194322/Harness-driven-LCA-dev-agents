@@ -1,0 +1,24 @@
+{
+  "method": {
+    "name": "示例方法",
+    "uuid": "method-1"
+  },
+  "functional_unit": "一件",
+  "results": [
+    {
+      "case": "容器",
+      "scenario": "基准",
+      "product_system": "ps-a",
+      "amount": 1,
+      "raw": "raw/a.json",
+      "impacts": {
+        "气候": {
+          "value": 2.5,
+          "unit": "kg CO2-eq"
+        }
+      }
+    }
+  ],
+  "comparisons": [],
+  "extension_note": "合成验证"
+}

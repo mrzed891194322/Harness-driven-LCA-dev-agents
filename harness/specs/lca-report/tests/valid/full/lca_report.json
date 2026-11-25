@@ -1,0 +1,111 @@
+{
+  "functional_unit_alignment": [
+    {
+      "case": "容器",
+      "functional_unit": "一件",
+      "reference_flow": "容器",
+      "unit": "件",
+      "amount": 1,
+      "item_ids": [
+        "B1"
+      ],
+      "basis": "每件一个参考流"
+    }
+  ],
+  "requirements_traceability": [
+    {
+      "req_id": "R1",
+      "text": "报告气候影响",
+      "source": {
+        "path": "plan/main_plan.md",
+        "locator": "研究目标"
+      },
+      "required": true,
+      "status": "met",
+      "sections": [
+        "5"
+      ],
+      "evidence": [
+        "E1"
+      ]
+    }
+  ],
+  "results_commentary": [
+    {
+      "case": "容器",
+      "scenario": "基准",
+      "product_system": "ps-a",
+      "category": "气候",
+      "commentary": "按参考流报告气候影响。",
+      "evidence": [
+        "E1"
+      ]
+    }
+  ],
+  "comparisons_discussion": [],
+  "sensitivity": [
+    {
+      "commentary": "仅限所列参数范围。",
+      "evidence": [
+        "E1"
+      ]
+    }
+  ],
+  "conclusions": [
+    {
+      "commentary": "仅适用于此边界。",
+      "evidence": [
+        "E1"
+      ]
+    }
+  ],
+  "hotspots_and_contributions": [
+    {
+      "subject": "材料环节",
+      "discussion": "可能有影响，缺少过程分解。",
+      "provenance": "llm_inferred",
+      "evidence": [
+        "E1"
+      ],
+      "limitations": "未作定量贡献分析"
+    }
+  ],
+  "evidence": [
+    {
+      "id": "E1",
+      "kind": "raw",
+      "path": "report/raw/a.json",
+      "locator": "impact_categories"
+    }
+  ],
+  "provenance": [
+    {
+      "target": "/results_commentary/0",
+      "class": "tool_backed",
+      "evidence": [
+        "E1"
+      ],
+      "tool": "calculate_product_system",
+      "rationale": "直接读取类别总量"
+    }
+  ],
+  "sections": [
+    {
+      "section": 3,
+      "text": "示例原料回指 B1。"
+    }
+  ],
+  "schema_version": "1.0.0",
+  "meta": {
+    "run_id": "synthetic",
+    "product": "合成示例容器"
+  },
+  "goal_scope": {
+    "functional_unit": "交付一件容器",
+    "system_boundary": "从原料到工厂大门",
+    "impact_method": "示例方法",
+    "cut_off": "仅纳入示例原料"
+  },
+  "limitations_and_uncertainty": "结果来自合成夹具。",
+  "revision": null
+}

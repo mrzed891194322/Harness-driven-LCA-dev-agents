@@ -1,0 +1,487 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "meta": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "run_id",
+        "product"
+      ],
+      "additionalProperties": true
+    },
+    "goal_scope": {
+      "type": "object",
+      "properties": {
+        "functional_unit": {
+          "type": "string"
+        },
+        "system_boundary": {
+          "type": "string"
+        },
+        "impact_method": {
+          "type": "string"
+        },
+        "cut_off": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "functional_unit",
+        "system_boundary",
+        "impact_method",
+        "cut_off"
+      ],
+      "additionalProperties": false
+    },
+    "functional_unit_alignment": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case": {
+            "type": "string"
+          },
+          "functional_unit": {
+            "type": "string"
+          },
+          "reference_flow": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "item_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "case",
+          "functional_unit",
+          "reference_flow",
+          "unit",
+          "basis",
+          "amount",
+          "item_ids"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "requirements_traceability": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "req_id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "locator": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path",
+              "locator"
+            ],
+            "additionalProperties": false
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "met",
+              "partial",
+              "not_met",
+              "na"
+            ]
+          },
+          "sections": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "req_id",
+          "text",
+          "source",
+          "required",
+          "status",
+          "sections",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "results_commentary": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "product_system": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "commentary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "case",
+          "scenario",
+          "product_system",
+          "category",
+          "commentary",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "comparisons_discussion": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "comparison_id": {
+            "type": "string"
+          },
+          "commentary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "comparison_id",
+          "commentary",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sensitivity": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "commentary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "commentary",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "limitations_and_uncertainty": {
+      "type": "string"
+    },
+    "conclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "commentary": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "commentary",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "hotspots_and_contributions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "discussion": {
+            "type": "string"
+          },
+          "provenance": {
+            "enum": [
+              "tool_backed",
+              "llm_inferred"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limitations": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "discussion",
+          "provenance",
+          "evidence",
+          "limitations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "raw",
+              "results",
+              "input",
+              "knowledge",
+              "literature"
+            ]
+          },
+          "path": {
+            "type": "string"
+          },
+          "locator": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "path",
+          "locator"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "provenance": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "type": "string"
+          },
+          "class": {
+            "enum": [
+              "tool_backed",
+              "llm_inferred"
+            ]
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "tool": {
+            "type": "string"
+          },
+          "rationale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "class",
+          "evidence",
+          "tool",
+          "rationale"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "sections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              4,
+              5,
+              6,
+              7
+            ]
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "section",
+          "text"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "revision": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "comment_matrix": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "change_id": {
+                "type": "string"
+              },
+              "comment": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "conclusion": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change_id",
+              "comment",
+              "status",
+              "evidence",
+              "conclusion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "prior_diff": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "change": {
+                "type": "string"
+              },
+              "previous_raw": {
+                "type": "string"
+              },
+              "current_raw": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "change",
+              "previous_raw",
+              "current_raw"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "comment_matrix",
+        "prior_diff"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "meta",
+    "goal_scope",
+    "functional_unit_alignment",
+    "requirements_traceability",
+    "results_commentary",
+    "comparisons_discussion",
+    "sensitivity",
+    "limitations_and_uncertainty",
+    "conclusions",
+    "hotspots_and_contributions",
+    "evidence",
+    "provenance",
+    "sections"
+  ],
+  "additionalProperties": false
+}

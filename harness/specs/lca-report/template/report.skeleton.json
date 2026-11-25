@@ -1,0 +1,25 @@
+{
+  "functional_unit_alignment": [],
+  "requirements_traceability": [],
+  "results_commentary": [],
+  "comparisons_discussion": [],
+  "sensitivity": [],
+  "conclusions": [],
+  "hotspots_and_contributions": [],
+  "evidence": [],
+  "provenance": [],
+  "sections": [],
+  "schema_version": "1.0.0",
+  "meta": {
+    "run_id": "",
+    "product": ""
+  },
+  "goal_scope": {
+    "functional_unit": "",
+    "system_boundary": "",
+    "impact_method": "",
+    "cut_off": ""
+  },
+  "limitations_and_uncertainty": "",
+  "revision": null
+}

@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "calculations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "product_system": {
+            "type": "string",
+            "minLength": 1
+          },
+          "impact_method": {
+            "type": "string",
+            "minLength": 1
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "case": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_system",
+          "impact_method",
+          "amount"
+        ],
+        "additionalProperties": true
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "calculations"
+  ],
+  "additionalProperties": true
+}

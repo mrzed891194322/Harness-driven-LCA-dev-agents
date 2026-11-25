@@ -1,0 +1,52 @@
+{
+  "method": {
+    "name": "示例方法",
+    "uuid": "method-1"
+  },
+  "functional_unit": "一件",
+  "results": [
+    {
+      "case": "容器",
+      "scenario": "基准",
+      "product_system": "ps-a",
+      "amount": 1,
+      "raw": "raw/a.json",
+      "impacts": {
+        "气候": {
+          "value": 0,
+          "unit": "kg CO2-eq"
+        }
+      }
+    },
+    {
+      "case": "容器",
+      "scenario": "备选",
+      "product_system": "ps-b",
+      "amount": 1,
+      "raw": "raw/b.json",
+      "impacts": {
+        "气候": {
+          "value": 1.125,
+          "unit": "kg CO2-eq"
+        }
+      }
+    }
+  ],
+  "comparisons": [
+    {
+      "id": "C1",
+      "base": {
+        "case": "容器",
+        "scenario": "基准"
+      },
+      "other": {
+        "case": "容器",
+        "scenario": "备选"
+      },
+      "category": "气候",
+      "delta": 1.125,
+      "rel_pct": null
+    }
+  ],
+  "extension_note": "合成验证"
+}
