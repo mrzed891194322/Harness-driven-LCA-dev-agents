@@ -290,7 +290,9 @@ def _system_group(name: str) -> str:
     return "writer"
 
 
-_P9_PACKAGES = {
+_WORKSPACE_PACKAGES = {
+    "full-lca__lca-report": "lca-report",
+    "revise-lca__lca-report-revise": "lca-report",
     "full-lca__lca-bom": "lca-bom",
     "full-lca__lca-mapping": "lca-mapping",
     "revise-lca__lca-bom-revise": "lca-bom",
@@ -303,10 +305,28 @@ def _legacy_description(package: str) -> str:
     return yaml.safe_load(path.read_text())["description"].strip()
 
 
-def _p9_user_expected(name: str, baseline: str) -> str:
-    package = _P9_PACKAGES.get(_workflow_prefix(name))
+def _workspace_user_expected(name: str, baseline: str) -> str:
+    package = _WORKSPACE_PACKAGES.get(_workflow_prefix(name))
     if package is None:
         return baseline
+    if package == "lca-report":
+        from backend.workflow.inject import schema_summary
+
+        folder = REPO / "harness/specs/lca-report"
+        if name.startswith("revise-lca__"):
+            line, = [line for line in baseline.splitlines() if line.startswith("- `") and
+                     line.endswith("/report/lca_report.md`（文件，上游产物，只读）")]
+            inputs = ["lca_report.json", "results.json", "lca_report.md", "raw"]
+            baseline = baseline.replace(line, "\n".join(line.replace("lca_report.md", file) for file in inputs))
+        path, = [line for line in baseline.splitlines() if line.startswith("交付路径：") and
+                 line.endswith("/report/lca_report.md`")]
+        baseline = baseline.replace(path, path.replace("lca_report.md", "lca_report.json"))
+        description = _legacy_description(package)
+        assert baseline.count(description) == 1
+        prompt = ("交付说明见系统提示词中的 `<spec id=…>`。" if "__executor__" in name
+                  else (folder / "prompt.md").read_text().strip())
+        summary = schema_summary(json.loads((folder / "template/report.schema.json").read_bytes()))
+        return baseline.replace(description, f"{prompt}\n\n结构摘要（完整 schema：`harness/specs/lca-report` 的 schema）：\n{summary}")
     old = f"完整 schema：`harness/specs/{package}.yaml` 的 schema"
     assert baseline.count(old) == 1
     expected = baseline.replace(old, old.replace(".yaml`", "`"))
@@ -317,10 +337,12 @@ def _p9_user_expected(name: str, baseline: str) -> str:
     return expected
 
 
-def _p9_writer_system(package: str, p8: str) -> str:
+def _workspace_writer_system(package: str, p8: str) -> str:
     titles = ["交卷状态选择"]
     if package == "lca-bom":
         titles += ["资料与证据来源", "清单完整性与数量基准"]
+    elif package == "lca-report":
+        titles += ["计算基准、比较与解释", "openLCA 红线（v5）"]
     else:
         titles += ["清单完整性与数量基准", "背景适配与前景建模", "openLCA 红线（v5）"]
     parts = re.split(r"\n\n(?=# )", p8)
@@ -330,7 +352,14 @@ def _p9_writer_system(package: str, p8: str) -> str:
         parts.remove(block)
         moved.append(block)
     target = parts.index(_GENERIC_SUBMIT) + 1
-    body = "\n\n".join([_legacy_description(package), *moved])
+    description = _legacy_description(package)
+    if package == "lca-report":
+        folder = REPO / "harness/specs/lca-report"
+        description = (folder / "prompt.md").read_text().strip()
+        status, delivery = yaml.safe_load((folder / "usage.yaml").read_text())
+        assert moved[0] == f"# {status['title']}\n{status['prompt'].strip()}"
+        moved.insert(1, f"# {delivery['title']}\n{delivery['prompt'].strip()}".replace("{{submit_tool}}", _LEGACY_SUBMIT))
+    body = "\n\n".join([description, *moved])
     parts.insert(target, f"<spec id={package} version=1.0.0 form=workspace>\n{body}\n</spec>")
     return "\n\n".join(parts)
 
@@ -348,9 +377,9 @@ def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
         }[group]
         assert committed.count(old) == 1, name
         expected = committed.replace(old, new, 1)
-    package = _P9_PACKAGES.get(_workflow_prefix(name))
+    package = _WORKSPACE_PACKAGES.get(_workflow_prefix(name))
     if package and group == "writer":
-        expected = _p9_writer_system(package, expected)
+        expected = _workspace_writer_system(package, expected)
     assert fresh == expected, name
 
 
@@ -379,7 +408,7 @@ def test_spec_binding_matches_committed_baseline(tmp_path: Path):
         fresh_doc = json.loads((out / "spec_binding" / name).read_text(encoding="utf-8"))
         assert fresh_doc["tool"]["name"] == "submit", name
         _assert_fresh_binding_has_no_retired_hashes(fresh_doc, name)
-        package = _P9_PACKAGES.get(_workflow_prefix(name))
+        package = _WORKSPACE_PACKAGES.get(_workflow_prefix(name))
         if package and "__executor__" in name:
             from backend.workflow.config import load_spec
             from harness.tools.shared.spec_runtime.binding import compile_binding
@@ -428,7 +457,7 @@ def test_snapshot_matches_committed_baseline(tmp_path: Path):
         if name.endswith("__user.txt"):
             fresh = (out / name).read_bytes().decode("utf-8")
             baseline = (COMMITTED / name).read_bytes().decode("utf-8")
-            assert _normalize_snapshot_ws_prefix(fresh) == _p9_user_expected(name, baseline), name
+            assert _normalize_snapshot_ws_prefix(fresh) == _workspace_user_expected(name, baseline), name
             continue
         if name.endswith("__system.txt"):
             _compare_system_prompt(

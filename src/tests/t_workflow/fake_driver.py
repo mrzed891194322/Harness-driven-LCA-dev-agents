@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from backend.workflow import layout
+from backend.workflow.revisions import split
 from backend.workflow.turn import TurnRequest, TurnResult
 
 ISSUES = [{"where": "第一段", "problem": "第一段太短", "expected": "至少三句"}]
@@ -51,14 +52,21 @@ class FakeDriver:
         path.write_text(json.dumps(submit, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         return path
 
-    def _write(self, req: TurnRequest, body: str | None) -> None:
+    def _write(self, req: TurnRequest, body: str | None, before_hook: dict[Path, int] | None) -> None:
         for prod in req.node.produces:
             target = layout.produce_target(req.workspace, req.node, prod.path)
-            if target.suffix:
+            _, _, ext = split(target.name)
+            if ext:
+                if body is None and before_hook is not None and target.is_file():
+                    stat = target.stat()
+                    if stat.st_size and before_hook.get(target) != stat.st_ctime_ns:
+                        continue
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(body or f"{req.node.run_key} 的产出（第 {req.attempt} 轮）", encoding="utf-8")
             else:
                 target.mkdir(parents=True, exist_ok=True)
+                if any(p.is_file() for p in target.rglob("*")):
+                    continue
                 (target / "out.md").write_text(f"{req.node.run_key} 第 {req.attempt} 轮", encoding="utf-8")
 
     def _handoff_done(self, req: TurnRequest, *, summary: str) -> TurnResult:
@@ -73,7 +81,10 @@ class FakeDriver:
         self.reqs.append(req)
         self.prompts.append(req.prompt)
         self.systems.append(req.extra.get("system", ""))
+        before_hook = None
         if self.on_turn:
+            targets = [layout.produce_target(req.workspace, req.node, p.path) for p in req.node.produces]
+            before_hook = {target: target.stat().st_ctime_ns for target in targets if target.is_file()}
             self.on_turn(req)
         action = self._action(req)
         if callable(action):
@@ -91,11 +102,11 @@ class FakeDriver:
             if isinstance(action, dict):
                 path = self._persist_submit(req, action)
                 if action.get("status") == "done" and req.node.is_writer(req.agent):
-                    self._write(req, None)
+                    self._write(req, None, before_hook)
                 return TurnResult(submit=action, submit_path=path)
             if action != "skip_write":
                 body = None if action == "ok" else (action if isinstance(action, str) else None)
-                self._write(req, body)
+                self._write(req, body, before_hook)
             return self._handoff_done(req, summary=f"{req.node.run_key} 第 {req.attempt} 轮")
         if kind == "artifact":
             if action == "blocked":
@@ -103,7 +114,7 @@ class FakeDriver:
                 return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
             if isinstance(action, dict):
                 if action.get("status") == "done" and req.agent != "orchestrator":
-                    self._write(req, None)
+                    self._write(req, None, before_hook)
                 return TurnResult(submit=action, submit_path=self._persist_submit(req, action))
             if req.agent == "orchestrator":
                 orch_turns = sum(1 for c in self.calls if c[1] == "orchestrator")
@@ -114,7 +125,7 @@ class FakeDriver:
                     submit = {"status": "assign_reviewer", "summary": "派工审核"}
                     return TurnResult(submit=submit, submit_path=self._persist_submit(req, submit))
                 return TurnResult(submit=done, submit_path=self._persist_submit(req, done))
-            self._write(req, None if action == "ok" else action)
+            self._write(req, None if action == "ok" else action, before_hook)
             return TurnResult(submit=done, submit_path=self._persist_submit(req, done))
         if isinstance(action, dict):
             return TurnResult(submit=action, submit_path=self._persist_submit(req, action))

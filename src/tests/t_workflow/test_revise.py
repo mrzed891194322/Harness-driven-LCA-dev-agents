@@ -4,13 +4,14 @@ from __future__ import annotations
 import json
 
 from backend.workflow.access import compute_scope
-from backend.workflow.config import load_workflow
+from backend.workflow.config import load_spec, load_workflow
 from backend.workflow.inject import Injector
 from backend.workflow import revisions
 from backend.workflow.runner import Runner
 from tests.t_workflow.fake_driver import FakeDriver
 from tests.t_workflow.test_acceptance import proj  # noqa: F401 - fixture
-from tests.t_workflow.conftest import node_ref, spec_ref
+from harness.tools.shared.spec_runtime.render_check import load_renderer
+from tests.t_workflow.conftest import REPO, node_ref
 
 REVISE = {"revise_plan.md": "# 修订\n- 运输距离改为 300 km\n"}
 
@@ -27,6 +28,8 @@ def _agent(extra=None):
     """Fake agents that write JSON deliverables (requires preflight parses .json) and the LCI directory."""
 
     def on_turn(req):
+        if req.node.id == "lca-report-revise" and req.agent == "executor":
+            _write_files(req.workspace / "artifacts", _report_files(req.workspace.parent, req.node.rev))
         if req.node.id == "lca-mapping-revise" and req.agent == "executor":
             lci = req.workspace / f"artifacts/mapping/LCI.rev{req.node.rev}/processes"
             lci.mkdir(parents=True, exist_ok=True)
@@ -43,13 +46,34 @@ def _revs(root):
     return {n["id"]: n["rev"] for n in m["nodes"]}
 
 
-def _previous_full_run(root):
-    art = root / "workspace/artifacts"
-    for rel, text in {"plan/main_plan.md": "# 计划\n", "bom/bom.json": '{"items": []}',
-                      "mapping/mapping.json": '{"rows": []}', "mapping/LCI/processes/p.json": '{"@id": "p"}',
-                      "report/lca_report.md": "# 报告\n", "report/raw/a.json": '{"gwp": 1}'}.items():
+def _report_files(root, rev):
+    package = "harness/specs/lca-report"
+    folder = root / package / "tests/valid" / ("rev1" if rev else "full")
+    files = {
+        "report/" + path.relative_to(folder).as_posix().replace(".rev1", f".rev{rev}"):
+            path.read_text().replace(".rev1", f".rev{rev}")
+        for path in folder.rglob("*") if path.is_file()
+    }
+    inputs = {}
+    for slot, name in [("report_json", "lca_report"), ("results", "results"), ("calc_plan", "calculation-plan")]:
+        path = revisions.rev_path(f"report/{name}.json", rev)
+        inputs[slot] = json.loads(files[path])
+        if slot == "report_json":
+            inputs[slot]["functional_unit_alignment"][0]["item_ids"] = []
+            files[path] = json.dumps(inputs[slot], ensure_ascii=False)
+    renderer = load_renderer(root, load_spec(root, package), "lca-report-md")
+    files[revisions.rev_path("report/lca_report.md", rev)] = renderer(inputs)
+    return files
+
+
+def _write_files(art, files):
+    for rel, text in files.items():
         (art / rel).parent.mkdir(parents=True, exist_ok=True)
         (art / rel).write_text(text, encoding="utf-8")
+
+
+def _previous_full_run(root):
+    _write_files(root / "workspace/artifacts", ORIGINALS)
     run = root / "workspace/runs/_run"
     run.mkdir(parents=True, exist_ok=True)
     (run / "manifest.json").write_text(json.dumps({"workflow": "full-lca", "status": "completed", "run_id": "r0"}),
@@ -57,8 +81,7 @@ def _previous_full_run(root):
 
 
 ORIGINALS = {"bom/bom.json": '{"items": []}', "mapping/mapping.json": '{"rows": []}',
-             "mapping/LCI/processes/p.json": '{"@id": "p"}', "report/lca_report.md": "# 报告\n",
-             "report/raw/a.json": '{"gwp": 1}', "plan/main_plan.md": "# 计划\n"}
+             "mapping/LCI/processes/p.json": '{"@id": "p"}', **_report_files(REPO, 0), "plan/main_plan.md": "# 计划\n"}
 
 
 def _assert_originals(art):

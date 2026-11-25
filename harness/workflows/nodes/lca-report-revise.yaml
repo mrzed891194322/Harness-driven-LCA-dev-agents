@@ -1,9 +1,13 @@
 id: lca-report-revise
 title: 报告修订
-requires: [plan/revise_plan.md, bom/bom.json, mapping/mapping.json, mapping/LCI, report/lca_report.md]
+requires: [plan/revise_plan.md, bom/bom.json, mapping/mapping.json, mapping/LCI, report/lca_report.json, report/results.json, report/lca_report.md, report/raw]
 produces:
-  - {spec: harness/specs/lca-report.yaml, path: report/lca_report.md}
-inject: [rules/delivery/status.yaml, rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/interpretation.yaml, rules/lca/openlca.yaml, rules/lca/revise.yaml, rules/lca/revise-report.yaml]
+  - {spec: harness/specs/lca-report, path: report/lca_report.json, output: report_json}
+  - {spec: harness/specs/lca-report, path: report/lca_report.md, output: report_md}
+  - {spec: harness/specs/lca-report, path: report/calculation-plan.json, output: calc_plan}
+  - {spec: harness/specs/lca-report, path: report/results.json, output: results}
+  - {spec: harness/specs/lca-report, path: report/raw, output: raw_dir}
+inject: [rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/interpretation.yaml, rules/lca/openlca.yaml, rules/lca/revise.yaml, rules/lca/revise-report.yaml]
 agents:
   executor: {agent: executor, tools: {mcp: [control_openlca]}}
   reviewer: {agent: reviewer, tools: {mcp: [control_openlca]}}

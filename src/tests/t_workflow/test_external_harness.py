@@ -190,6 +190,13 @@ def test_repo_full_lca_product_path_refs():
         ("harness/specs/lca-bom", "bom_json", "bom/bom.json"),
         ("harness/specs/lca-bom", "bom_md", "bom/bom.md"),
     ]
+    assert [(p.spec, p.output, p.path) for p in nodes[2].produces] == [
+        ("harness/specs/lca-report", slot, "report/" + filename) for slot, filename in (
+            ("report_json", "lca_report.json"), ("report_md", "lca_report.md"),
+            ("calc_plan", "calculation-plan.json"), ("results", "results.json"), ("raw_dir", "raw"),
+        )
+    ]
+    assert load_spec(REPO, "harness/specs/lca-report.yaml").format == "legacy"
     assert load_spec(REPO, "harness/specs/lca-bom.yaml").schema_["required"] == ["items"]
 
 
