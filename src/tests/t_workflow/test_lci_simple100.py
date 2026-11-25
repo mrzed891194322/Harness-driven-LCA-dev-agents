@@ -116,7 +116,7 @@ def _ctx(ws: Path, driver) -> NodeContext:
 
 
 def _run(workflow: str, script: Script, ws: Path, monkeypatch) -> None:
-    monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: [])
+    monkeypatch.setattr("backend.workflow.checks.review_claims_gate_errors", lambda *_a, **_k: [])
     _, nodes = load_workflow(REPO, workflow)
     node = nodes[0]
     ctx = _ctx(ws, script)
@@ -205,7 +205,7 @@ def test_t1_assign_summary_is_not_copied_into_executor_prompt(tmp_path: Path, mo
 
 
 def test_tool_use_budget_failure_does_not_pass_on_existing_artifact(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: [])
+    monkeypatch.setattr("backend.workflow.checks.review_claims_gate_errors", lambda *_a, **_k: [])
     ws = _ws(tmp_path)
     _, nodes = load_workflow(REPO, "lci-triage-04")
     node = nodes[0]

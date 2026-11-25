@@ -7,7 +7,7 @@ from harness.tools.shared.spec_runtime.binding import compile_binding
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
 
 ROOT = Path(__file__).resolve().parents[4]
-LEGACY = "harness/specs/lca-bom.yaml"
+LEGACY = "harness/specs/summary.yaml"
 ORCH = "harness/specs/orchestrate"
 HANDOFF = "harness/specs/exec-handoff"
 SEARCH = "src/tests/fixtures/spec_roots/ext/literature-search"

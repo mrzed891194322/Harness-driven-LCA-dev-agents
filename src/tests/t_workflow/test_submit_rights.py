@@ -27,20 +27,20 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
     node = trio[0]
     for thin in (n01[0],):
         agent = "executor"
-        assert thin.is_writer(agent) and thin.is_primary(agent)
-        assert "write" in effective_file_tools(thin, agent)
+        assert thin.is_writer(agent) and thin.spec_binding(REPO, agent).form == "workspace"
+        assert "write" in effective_file_tools(thin, agent, root=REPO)
         sys = inj.system(thin, agent)
         assert "# 交卷\n" in sys
         report = inj.build_session_injection_report(thin, agent, attempt=1, user_prompt="u", run_id="m")
         ft = report["sections"]["tools"]["file_tools"]
         assert "mcp__harness_work__submit" in ft
 
-    assert not node.is_writer("orchestrator") and node.is_primary("orchestrator")
-    assert node.is_writer("executor") and not node.is_primary("executor")
-    assert "submit" not in effective_file_tools(node, "executor")
-    assert "write" in effective_file_tools(node, "executor")
-    assert effective_file_tools(node, "orchestrator") == ["read", "ls", "grep", "find"]
-    assert "write" in effective_file_tools(node, "reviewer")
+    assert not node.is_writer("orchestrator") and node.spec_binding(REPO, "orchestrator").id == "orchestrate"
+    assert node.is_writer("executor") and node.spec_binding(REPO, "executor").form == "workspace"
+    assert "submit" not in effective_file_tools(node, "executor", root=REPO)
+    assert "write" in effective_file_tools(node, "executor", root=REPO)
+    assert effective_file_tools(node, "orchestrator", root=REPO) == ["read", "ls", "grep", "find"]
+    assert "write" in effective_file_tools(node, "reviewer", root=REPO)
 
     ex_sys = inj.system(node, "executor", specs={p.spec: load_spec(REPO, p.spec) for p in node.produces})
     assert "完成时调用 mcp__harness_work__submit" in ex_sys

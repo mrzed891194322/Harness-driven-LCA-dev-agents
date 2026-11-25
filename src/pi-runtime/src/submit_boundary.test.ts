@@ -15,7 +15,7 @@ async function harness(
   batches: AssistantMessage[],
   requireSubmit = true,
   settleExtra: Record<string, unknown> = {},
-  submitTool = "mcp__submit__submit",
+  submitTool = "mcp__custom_ext__submit",
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "submit-boundary-"));
   const file = path.join(dir, "submit.json");
@@ -76,10 +76,10 @@ async function harness(
   async function run() { guard.begin(() => { void session.abort(); }); await session.prompt("offline"); guard.clear(); assert.equal(session.isIdle, true); }
   return { run, calls, file, guard, requests: () => requests };
 }
-const call = (status: string, summary = "dispatch") => fauxToolCall("mcp__submit__submit", { status, summary });
+const call = (status: string, summary = "dispatch") => fauxToolCall("mcp__custom_ext__submit", { status, summary });
 const batch = (...calls: ReturnType<typeof fauxToolCall>[]) => fauxAssistantMessage(calls, { stopReason: "toolUse" });
 
-for (const submitTool of ["mcp__submit__submit", "mcp__harness_work__submit"]) {
+for (const submitTool of ["mcp__custom_ext__submit", "mcp__harness_work__submit"]) {
   test(`SDK: first accepted dispatch via ${submitTool} ends the segment before siblings execute`, { timeout: 5000 }, async t => {
     const dispatch = (status: string, summary = "dispatch") => fauxToolCall(submitTool, { status, summary });
     const h = await harness(t, [batch(fauxToolCall("work", {}), dispatch("assign_executor"),

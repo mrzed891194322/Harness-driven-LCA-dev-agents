@@ -7,7 +7,8 @@ import json
 from backend.workflow import events as events_mod
 from backend.workflow.events import TAIL_BYTES, EventLog, tail_seq
 from backend.workflow.service import WorkflowService
-from harness.tools.mcp.submit.schemas import coerce_stringified_arrays, validate
+from backend.workflow.historical_submit_audit import validate_frozen_head_submit as validate
+from harness.tools.shared.spec_runtime.submit_evaluate import coerce_stringified_arrays
 from tests.t_workflow.test_service import _ok_driver, _project
 
 
@@ -96,7 +97,7 @@ def test_coerce_stringified_artifacts_before_validate(tmp_path):
         "artifacts": json.dumps([str(claims)]),
     }
     assert coerce_stringified_arrays(dict(payload))["artifacts"] == [str(claims)]
-    assert validate("artifact", payload, ctx) == []
+    assert validate("artifact", coerce_stringified_arrays(payload), ctx) == []
     # already-array unchanged
     assert coerce_stringified_arrays({"artifacts": ["/a"]})["artifacts"] == ["/a"]
     # bad string left for schema to reject

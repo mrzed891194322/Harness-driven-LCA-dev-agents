@@ -7,10 +7,7 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
-import importlib.util
 import json
-import os
 import shutil
 import sys
 from pathlib import Path
@@ -107,23 +104,6 @@ def _safe_name(*parts: str) -> str:
     return "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in raw)
 
 
-def _submit_tool_schema(kind: str) -> dict:
-    source = ROOT / "harness/tools/mcp/submit/main.py"
-    mod_name = f"_snapshot_submit_{kind}"
-    spec = importlib.util.spec_from_file_location(mod_name, source)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"cannot load {source}")
-    module = importlib.util.module_from_spec(spec)
-    os.environ["WORKFLOW_SUBMIT_KIND"] = kind
-    spec.loader.exec_module(module)
-    tools = asyncio.run(module.mcp.list_tools())
-    submit = next(t for t in tools if t.name == "submit")
-    schema = getattr(submit, "inputSchema", None) or getattr(submit, "input_schema", None)
-    if schema is None:
-        raise RuntimeError("submit tool has no input schema")
-    return dict(schema)
-
-
 def _binding_edges(root: Path, node: Node, agent: str, spec) -> list[str]:
     edges = [e.when for e in node.outgoing(agent) if e.when]
     if edges:
@@ -161,16 +141,6 @@ def _write_spec_bindings(root: Path, out_dir: Path) -> list[str]:
     return written
 
 
-def _normalize_submit_schema(raw: dict) -> dict:
-    """Drop description-only drift; keep structural constraints."""
-    if "description" in raw:
-        raw = {k: v for k, v in raw.items() if k != "description"}
-    props = raw.get("properties")
-    if isinstance(props, dict):
-        raw["properties"] = {k: _normalize_submit_schema(v) if isinstance(v, dict) else v for k, v in props.items()}
-    return raw
-
-
 def _write_snapshot_set(root: Path, out_dir: Path, *, rewrite_manifest: bool) -> dict[str, str]:
     wf_config.ENV_FILE = SNAPSHOT_WS / "harness-test.env"
     hashes: dict[str, str] = {}
@@ -195,13 +165,6 @@ def _write_snapshot_set(root: Path, out_dir: Path, *, rewrite_manifest: bool) ->
                     files_written.extend([system_path.name, user_path.name])
         finally:
             shutil.rmtree(ws, ignore_errors=True)
-
-    for kind in ("artifact", "verdict"):
-        env_kind = "artifact" if kind == "artifact" else "verdict"
-        schema = _normalize_submit_schema(_submit_tool_schema(env_kind))
-        path = out_dir / f"submit_schema_{kind}.json"
-        path.write_text(_canonical_json(schema), encoding="utf-8")
-        files_written.append(path.name)
 
     _write_spec_bindings(root, out_dir)
 

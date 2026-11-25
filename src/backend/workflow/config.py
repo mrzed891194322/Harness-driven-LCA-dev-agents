@@ -4,7 +4,7 @@ An orchestration lists nodes in order (outer queue). Orch files may live under
 ``harness/workflows/orchestrations/`` or ``.benchmark/{bom,lci}/harness/workflows/orchestrations/``.
 API start still uses the file stem (``workflow: bom-extract-03``); ``list_workflows`` scans
 both orch folders. Inside YAML, ``nodes:`` and ``produces.spec`` must be
-**repo-root-relative paths** (e.g. ``harness/specs/lca-bom.yaml``); no short-name
+**repo-root-relative paths** (e.g. ``harness/specs/lca-bom``); no short-name
 lookup and no extras-first fallback. Absolute paths and ``..`` are rejected.
 
 Each node YAML declares requires / produces / inject / agents / flow / accept.
@@ -24,16 +24,6 @@ from backend.workflow import layout
 
 from backend.workflow.node_exits import TERMINALS
 from backend.workflow.outcome_effects import OutcomeFlag
-
-# Submit enums by deliver.submit kind; a conditional edge's `when` must be one of these (WORKFLOW_DESIGN §3).
-# artifact routing: assign_* are non-terminal (orchestrator hub); done|blocked|redo_upstream terminal.
-# Legacy routing enums (deprecated: binding-driven evaluate uses spec submit outcomes).
-SUBMIT_VALUES = {
-    "artifact": ("done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"),
-    "verdict": ("approve", "reject", "approve_redo_upstream", "terminate"),
-    "assistant": ("done", "blocked"),
-}
-SUBMIT_FIELD = {"artifact": "status", "verdict": "verdict", "assistant": "status"}
 
 _FLOWS_DIR = Path(__file__).resolve().parents[3] / "harness" / "workflows" / "flows"
 
@@ -154,33 +144,8 @@ class Node(_Strict):
     def run_key(self) -> str:
         return self.id if not self.rev else f"{self.id}@rev{self.rev}"
 
-    def kind(self, agent: str) -> str | None:
-        """deliver.submit: ``artifact`` | ``verdict`` | ``None`` (assistant, no submit)."""
-        deliver = self.agents[agent].definition.deliver
-        return deliver.submit if deliver is not None else None
-
-    def role(self, agent: str) -> str:
-        k = self.kind(agent)
-        if k == "artifact":
-            return "executor"
-        if k == "verdict":
-            return "reviewer"
-        return "assistant"
-
-    @property
-    def primary(self) -> str:
-        """唯一主 agent：deliver.submit == artifact（validate_flow 保证恰一）。"""
-        for name in self.agents:
-            if self.kind(name) == "artifact":
-                return name
-        raise ConfigError(f"node {self.id!r}: no primary (artifact) agent")
-
-    def is_primary(self, agent: str) -> bool:
-        """主交卷者：仅 primary 可对节点产物 submit。"""
-        return self.kind(agent) == "artifact"
-
     def is_writer(self, agent: str) -> bool:
-        """产物写权：``access.write.produces``（模板 + 节点 override 合并）。与 ``is_primary`` 正交。"""
+        """产物写权：``access.write.produces``（模板 + 节点 override 合并）。"""
         from backend.workflow.access import produces_write_enabled
 
         return produces_write_enabled(self, agent)
@@ -243,21 +208,19 @@ def validate_flow(node: Node, path: Path, root: Path) -> None:
             raise ConfigError(f"{loc}: edge from unknown agent {edge.from_!r} (agents: {', '.join(agents)})")
         if edge.to not in states:
             raise ConfigError(f"{loc}: edge to unknown state {edge.to!r} (agents or {', '.join(TERMINALS)})")
-        kind = node.kind(edge.from_)
         if edge.when is not None:
-            bucket = kind if kind is not None else "assistant"
-            allowed = _flow_when_allowed(root, node, edge.from_, bucket)
-            if allowed is None or edge.when not in allowed:
-                raise ConfigError(
-                    f"{loc}: when {edge.when!r} is not a {bucket} submit value "
-                    f"{allowed or ()}"
-                )
+            from harness.tools.shared.spec_runtime.binding import compile_binding
+
+            spec = node.spec_binding(root, edge.from_)
+            binding = compile_binding(spec, [edge.when], root=root)
+            if edge.when not in binding.outcomes:
+                raise ConfigError(f"{loc}: when {edge.when!r} is not a {spec.id} submit value")
+            if edge.to == "redo_upstream" and binding.outcomes[edge.when].get("redo_request"):
+                raise ConfigError(f"{loc}: redo_needs_reviewer")
         if (edge.from_, edge.when) in seen:
             raise ConfigError(f"{loc}: duplicate edge {edge.from_}/{edge.when or '(unconditional)'}")
         seen.add((edge.from_, edge.when))
         graph.setdefault(edge.from_, set()).add(edge.to)
-        if edge.to == "redo_upstream" and kind == "artifact":
-            raise ConfigError(f"{loc}: redo_upstream must be approved by a verdict agent (redo_needs_reviewer)")
     for agent in agents:
         whens = [e.when for e in node.outgoing(agent)]
         if None in whens and len(whens) > 1:
@@ -302,21 +265,6 @@ def validate_flow(node: Node, path: Path, root: Path) -> None:
             loc = edge_loc(edge)
             raise ConfigError(f"{loc}: back edge {edge.from_} -> {edge.to} needs `max: <n>`")
     _validate_results_terminal_edges(root, node, path)
-
-
-def _flow_when_allowed(root: Path, node: Node, agent: str, bucket: str) -> tuple[str, ...] | None:
-    base = SUBMIT_VALUES.get(bucket)
-    if base is None:
-        return None
-    try:
-        whens = {e.when for e in node.outgoing(agent) if e.when}
-        spec = node.spec_binding(root, agent)
-        from harness.tools.shared.spec_runtime.binding import compile_binding
-
-        binding = compile_binding(spec, sorted(whens), root=root)
-        return tuple(sorted(set(base) | set(binding.outcomes.keys())))
-    except ConfigError:
-        return base
 
 
 def _validate_results_terminal_edges(root: Path, node: Node, path: Path) -> None:
@@ -433,12 +381,7 @@ class Rule(_Strict):
     description: str = ""
     enabled: bool = True
     order: int = 100
-    applies_to: list[Literal["executor", "assistant", "reviewer"]] | None = None  # Node.role(); deliver.submit artifact/verdict/assistant
-    # inject_when gate (orthogonal to applies_to / role()):
-    #   writer  → access.write.produces ∧ is_primary（薄档写+交卷文案）
-    #   primary → is_primary ∧ ¬access.write.produces（主交卷不写产物，如 03 orch）
-    #   verdict → kind == verdict
-    inject_when: Literal["primary", "writer", "verdict"] | InjectWhen | None = None
+    inject_when: InjectWhen | None = None
     prompt: str = ""
     prompt_items: list[PromptItem] = Field(default_factory=list)
     _source_path: str = PrivateAttr(default="")
@@ -605,9 +548,9 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
     if "rev" in data:
         raise ConfigError(f"{_line_of(path, r'^\s*rev:')}: rev is host-set (queue), not a YAML key")
     inline_defs = _normalize_agents(data, path)
+    flow_in = data.get("flow")
     if isinstance(data.get("agents"), dict):
         agents = data["agents"]
-        flow_in = data.get("flow")
         if flow_in is None:
             data = {**data, "flow": default_flow(agents)}
         elif isinstance(flow_in, dict) and not flow_in.get("edges"):
@@ -626,17 +569,25 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
                 contract = load_v5_contract(contract_path)
                 if set(contract.lifecycle_tools).intersection(agent.tools.mcp_allow.get(name, [])):
                     raise ConfigError(f"{path}: mcp_allow includes a lifecycle tool for {name}")
-    validate_flow(node, path, root)
     for produce in node.produces:
         if not produce.spec:
-            artifact = next(n for n, a in node.agents.items() if node.kind(n) == "artifact")
-            deliver = node.agents[artifact].definition.deliver
-            default = deliver.spec if deliver else None
+            default = next((a.definition.deliver.spec for a in node.agents.values()
+                            if a.definition.deliver and a.definition.deliver.spec), None)
             if not default:
                 raise ConfigError(
                     f"{path}: produces {produce.path!r} has no spec and the artifact agent has no deliver.spec"
                 )
             produce.spec = default
+    if not flow_in or not flow_in.get("edges"):
+        from harness.tools.shared.spec_runtime.binding import compile_binding
+
+        enabled = {}
+        for agent in node.agents:
+            whens = [edge.when for edge in node.outgoing(agent) if edge.when]
+            enabled[agent] = compile_binding(node.spec_binding(root, agent), whens, root=root).outcomes
+        node.flow.edges = [edge for edge in node.flow.edges
+                           if edge.when is None or edge.when in enabled.get(edge.from_, {})]
+    validate_flow(node, path, root)
     return node
 
 
@@ -997,38 +948,34 @@ def _spec_outcome_flags(spec: Spec) -> set[str]:
 def inject_when_matches(
     node: Node,
     agent: str,
-    gate: Literal["primary", "writer", "verdict"] | InjectWhen | None,
+    gate: InjectWhen | None,
     *,
     bound: Spec | None = None,
 ) -> bool:
-    """Match Rule.inject_when against deliver.submit + access.write.produces (via Node.is_writer / is_primary)."""
+    """Match declarative predicates against the active binding and node."""
     if gate is None:
         return True
-    if isinstance(gate, InjectWhen):
-        if gate.is_writer is not None and gate.is_writer != node.is_writer(agent):
+    if gate.is_writer is not None and gate.is_writer != node.is_writer(agent):
+        return False
+    if gate.spec and (bound is None or bound.id != gate.spec):
+        return False
+    if gate.delivery_form and (bound is None or bound.form != gate.delivery_form):
+        return False
+    if gate.outcome_flag and (
+        bound is None or gate.outcome_flag not in _spec_outcome_flags(bound)
+    ):
+        return False
+    if gate.outcome_enabled:
+        from harness.tools.shared.spec_runtime.binding import binding_out_edges, compile_binding
+
+        if bound is None:
             return False
-        if gate.spec and (bound is None or bound.id != gate.spec):
+        binding = compile_binding(bound, binding_out_edges(node, agent, bound))
+        if not set(gate.outcome_enabled) <= binding.outcomes.keys():
             return False
-        if gate.delivery_form and (bound is None or bound.form != gate.delivery_form):
-            return False
-        if gate.outcome_flag and (
-            bound is None or gate.outcome_flag not in _spec_outcome_flags(bound)
-        ):
-            return False
-        if gate.outcome_enabled and bound is not None:
-            outcomes = set((bound.submit or {}).get("outcomes") or {})
-            if not set(gate.outcome_enabled) <= outcomes:
-                return False
-        if gate.node_rev_gt is not None and node.rev <= gate.node_rev_gt:
-            return False
-        return True
-    if gate == "writer":
-        return node.is_writer(agent) and node.is_primary(agent)
-    if gate == "primary":
-        return node.is_primary(agent) and not node.is_writer(agent)
-    if gate == "verdict":
-        return node.kind(agent) == "verdict"
-    return False
+    if gate.node_rev_gt is not None and node.rev <= gate.node_rev_gt:
+        return False
+    return True
 
 
 def agent_bound_spec(root: Path, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> Spec | None:
@@ -1046,29 +993,18 @@ def agent_bound_spec(root: Path, node: Node, agent: str, specs: dict[str, Spec] 
 
 def load_global_rules(
     root: Path,
-    role: str | None = None,
     *,
     node: Node | None = None,
     agent: str | None = None,
     specs: dict[str, Spec] | None = None,
 ) -> list[Rule]:
-    """Load global rules.
-
-    Preferred: ``load_global_rules(root, node=node, agent=agent)`` — filters by
-    ``applies_to`` (via ``node.role(agent)``) **and** ``inject_when`` gates (primary / writer / verdict).
-
-    Legacy/tests: ``load_global_rules(root, role)`` — ``applies_to`` only; rules with
-    ``inject_when`` set are skipped (need a live agent instance to evaluate).
-    """
+    """Load enabled global rules matching the current binding."""
     folder = root / layout.RULES_GLOBAL
     rules = [load_rule(root, str(p.relative_to(root / "harness"))) for p in sorted(folder.glob("*.yaml"))]
     rules = [r for r in rules if r.enabled]
     if node is not None and agent is not None:
-        role = node.role(agent)
-        rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
         bound = agent_bound_spec(root, node, agent, specs)
         rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when, bound=bound)]
-    elif role is not None:
-        rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
+    else:
         rules = [r for r in rules if r.inject_when is None]
     return sorted(rules, key=lambda r: (r.order, r.id))

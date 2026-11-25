@@ -79,7 +79,7 @@ class Script:
 
 
 def _outcome(workflow: str, script: Script, ws: Path, monkeypatch):
-    monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: [])
+    monkeypatch.setattr("backend.workflow.checks.review_claims_gate_errors", lambda *_a, **_k: [])
     _, nodes = load_workflow(REPO, workflow)
     node = nodes[0]
     ctx = NodeContext(

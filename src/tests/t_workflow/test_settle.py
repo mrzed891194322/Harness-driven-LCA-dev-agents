@@ -2,9 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -59,7 +56,7 @@ class Rt:
         if method == "session.run_turn":
             spec = next(p["launch_spec"] for m, p in reversed(self.calls) if "launch_spec" in p)
             bindings = spec["mcp_bindings"]
-            binding = bindings.get("harness_work") or bindings["submit"]
+            binding = bindings["harness_work"]
             rej = Path(binding["env"]["WORKFLOW_REJECTIONS_FILE"])
             rej.parent.mkdir(parents=True, exist_ok=True)
             with rej.open("a", encoding="utf-8") as fh:
@@ -68,12 +65,7 @@ class Rt:
         return self.result
 
 
-@pytest.mark.parametrize("mode", ["harness_work", "legacy_submit"])
-def test_driver_passes_settle_policy_and_logs(wf_root, monkeypatch, mode):
-    if mode == "harness_work":
-        monkeypatch.delenv("HARNESS_WORK_SERVER", raising=False)
-    else:
-        monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
+def test_driver_passes_settle_policy_and_logs(wf_root):
     make_node(wf_root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "a/p.md"}])
     node = load_node(wf_root, node_ref("a"))
     settle = {"submitted": False, "nudges": 2, "turns": 80, "abort_reason": "max_turns",
@@ -89,82 +81,100 @@ def test_driver_passes_settle_policy_and_logs(wf_root, monkeypatch, mode):
     pol = spec["turn_context"]["settle"]
     assert pol["max_nudges"] == 2 and pol["max_turns"] == 100 and pol["timeout_min"] == 120
     assert pol["submit_file"].endswith("runs/a/executor/submit.json")
-    if mode == "harness_work":
-        path = spec["mcp_bindings"]["harness_work"]["env"]["WORKFLOW_WORK_CONTEXT"]
-        ctx = json.loads(Path(path).read_text(encoding="utf-8"))
-        assert ctx["protocol"] == 3 and ctx["is_writer"] is True
-    else:
-        path = spec["mcp_bindings"]["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]
-        ctx = json.loads(Path(path).read_text(encoding="utf-8"))
-        assert ctx["kind"] == "artifact"
+    path = spec["mcp_bindings"]["harness_work"]["env"]["WORKFLOW_WORK_CONTEXT"]
+    ctx = json.loads(Path(path).read_text(encoding="utf-8"))
+    assert ctx["protocol"] == 3 and ctx["is_writer"] is True
     assert ctx["produces"][0]["path"].endswith("artifacts/a/p.md")
     kinds = [e["kind"] for e in _events(wf_root)]
     assert kinds.count("nudge") == 2 and "turn_aborted" in kinds and "submit_rejected" in kinds
 
 
-def _submit(tmp_path, kind, args, context=None):
-    out = tmp_path / f"{kind}.json"
-    rej = tmp_path / f"{kind}.rej.jsonl"
-    out.unlink(missing_ok=True)
-    rej.unlink(missing_ok=True)
-    cf = tmp_path / f"{kind}.context.json"
-    cf.write_text(json.dumps(context or {"kind": kind}))
-    env = {**os.environ, "WORKFLOW_SUBMIT_FILE": str(out), "WORKFLOW_SUBMIT_KIND": kind, "WORKFLOW_REJECTIONS_FILE": str(rej),
-           "WORKFLOW_SUBMIT_CONTEXT": str(cf)}
-    code = ("import asyncio,runpy,sys,json;g=runpy.run_path(sys.argv[1],run_name='m');"
-            "r=asyncio.run(g['mcp'].call_tool('submit', json.loads(sys.argv[2])));print(r)")
-    p = subprocess.run([sys.executable, "-c", code, str(REPO / "harness/tools/mcp/submit/main.py"), json.dumps(args)],
-                       env=env, capture_output=True, text=True, timeout=60)
-    assert p.returncode == 0, p.stderr
-    return out, rej
+@pytest.fixture
+def bound_submit(wf_root, monkeypatch):
+    from backend.workflow.config import load_spec
+    from harness.tools.mcp.harness_work.main import submit
+    from harness.tools.shared.spec_runtime.work_context import build_work_context
+
+    round_no = 0
+    def submit_round(kind, args, context=None):
+        nonlocal round_no
+        round_no += 1
+        context = context or {}
+        produces = context.get("produces", [])
+        ref = spec_ref("paragraph")
+        if produces:
+            write_yaml(wf_root / ref, {"description": "fixture", "schema": produces[0]["schema"], "checks": []})
+        make_node(wf_root, "settle", produces=[{"spec": ref, "path": "b/bom.json"}])
+        node = load_node(wf_root, node_ref("settle"))
+        agent = "executor" if kind == "artifact" else "reviewer"
+        req = TurnRequest(node, agent, round_no, "fixture", wf_root / "workspace", "settle",
+                          f"settle.{agent}", resume=False)
+        launch, out = PiDriver(wf_root, MODEL, runtime=object()).launch_spec(req)
+        env = launch.mcp_bindings["harness_work"]["env"]
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        out.unlink(missing_ok=True)
+        rejects = Path(env["WORKFLOW_REJECTIONS_FILE"])
+        rejects.unlink(missing_ok=True)
+        last = context.get("executor_last") or {}
+        context_path = Path(env["WORKFLOW_WORK_CONTEXT"])
+        work = build_work_context(wf_root, req.workspace, node, agent, specs={ref: load_spec(wf_root, ref)},
+                                  round_no=round_no, binding_doc=json.loads(Path(env["WORKFLOW_SPEC_BINDING_FILE"]).read_text()),
+                                  redo_targets=context.get("redo_targets"), executor_last=last,
+                                  pending_redo=last if last.get("status") == "redo_upstream" else None)
+        work["visible_work_tools"] = json.loads(context_path.read_text())["visible_work_tools"]
+        context_path.write_text(json.dumps(work))
+        submit(args)
+        return out, rejects
+    return submit_round
 
 
 def _rej(rej):
     return rej.read_text(encoding="utf-8") if rej.exists() else ""
 
 
-def test_submit_validates_deliverables(tmp_path):
-    root = tmp_path / "art"
+def test_submit_validates_deliverables(wf_root, bound_submit):
+    root = wf_root / "workspace/artifacts"
     target = root / "b/bom.json"
     ctx = {"kind": "artifact", "artifacts_root": str(root),
            "produces": [{"path": str(target), "schema": {"type": "object", "required": ["items"]}}]}
     done = {"status": "done", "summary": "s", "artifacts": ["b/bom.json"]}
-    out, rej = _submit(tmp_path, "artifact", done, ctx)
+    out, rej = bound_submit("artifact", done, ctx)
     assert not out.exists() and "缺少交付物" in _rej(rej)
     target.parent.mkdir(parents=True)
     target.write_text('{"x": 1}', encoding="utf-8")
-    out, rej = _submit(tmp_path, "artifact", done, ctx)
+    out, rej = bound_submit("artifact", done, ctx)
     assert not out.exists() and "items" in _rej(rej)
     target.write_text('{"items": []}', encoding="utf-8")
-    out, rej = _submit(tmp_path, "artifact", {"status": "done", "summary": "s", "artifacts": ["b/other.json"]}, ctx)
+    out, rej = bound_submit("artifact", {"status": "done", "summary": "s", "artifacts": ["b/other.json"]}, ctx)
     assert not out.exists() and "必须列出全部交付物" in _rej(rej)
-    out, _ = _submit(tmp_path, "artifact", done, ctx)
+    out, _ = bound_submit("artifact", done, ctx)
     assert json.loads(out.read_text(encoding="utf-8"))["status"] == "done"
-    out, rej = _submit(tmp_path, "verdict", {"verdict": "reject", "issues": []})
+    out, rej = bound_submit("verdict", {"verdict": "reject", "issues": []})
     assert not out.exists() and _rej(rej)
 
 
-def test_submit_redo_preconditions(tmp_path):
+def test_submit_redo_preconditions(bound_submit):
     ctx = {"kind": "artifact", "artifacts_root": "/w/artifacts", "produces": [],
            "redo_targets": {"lca-bom": ["bom/bom.json"]}}
     redo = {"status": "redo_upstream", "target_node": "lca-bom", "artifact": "bom/bom.rev1.json",
             "field": "items[3].mass", "evidence": "说明书第 4 页写的是 2.4 kg，而 BOM 里是 24 kg。",
             "requested_change": "把 items[3].mass 改为 2.4 kg"}
-    out, _ = _submit(tmp_path, "artifact", redo, ctx)
+    out, _ = bound_submit("artifact", redo, ctx)
     assert json.loads(out.read_text(encoding="utf-8"))["target_node"] == "lca-bom"
-    out, rej = _submit(tmp_path, "artifact", dict(redo, target_node="lca-mapping"), ctx)
+    out, rej = bound_submit("artifact", dict(redo, target_node="lca-mapping"), ctx)
     assert not out.exists() and "不可回溯" in _rej(rej)
-    out, rej = _submit(tmp_path, "artifact", dict(redo, artifact="plan/plan.md"), ctx)
+    out, rej = bound_submit("artifact", dict(redo, artifact="plan/plan.md"), ctx)
     assert not out.exists() and "不是 lca-bom 的交付物" in _rej(rej)
-    out, rej = _submit(tmp_path, "artifact", dict(redo, evidence="太短"), ctx)
+    out, rej = bound_submit("artifact", dict(redo, evidence="太短"), ctx)
     assert not out.exists()
     vctx = {"kind": "verdict", "executor_last": {"status": "done"}}
-    out, rej = _submit(tmp_path, "verdict", {"verdict": "approve_redo_upstream"}, vctx)
+    out, rej = bound_submit("verdict", {"verdict": "approve_redo_upstream"}, vctx)
     assert not out.exists() and "approve_redo_upstream" in _rej(rej)
     vctx["executor_last"] = redo
-    out, rej = _submit(tmp_path, "verdict", {"verdict": "approve"}, vctx)
+    out, rej = bound_submit("verdict", {"verdict": "approve"}, vctx)
     assert not out.exists() and "只能 approve_redo_upstream" in _rej(rej)
-    out, _ = _submit(tmp_path, "verdict", {"verdict": "approve_redo_upstream", "comment": "证据成立"}, vctx)
+    out, _ = bound_submit("verdict", {"verdict": "approve_redo_upstream", "comment": "证据成立"}, vctx)
     assert json.loads(out.read_text(encoding="utf-8"))["verdict"] == "approve_redo_upstream"
 
 

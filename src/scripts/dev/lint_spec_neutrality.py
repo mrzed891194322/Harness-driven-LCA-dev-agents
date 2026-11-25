@@ -16,6 +16,14 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path[:0] = [str(ROOT), str(ROOT / "src")]
 from backend.workflow import layout  # noqa: E402
 
+from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_KIND_ENV  # noqa: E402
+
+HISTORIC_COMPAT_LITERALS = frozenset({
+    "executor", "reviewer", "orchestrator", "done", "blocked", "redo_upstream", "assign_executor",
+    "assign_reviewer", "approve", "reject", "approve_redo_upstream", "terminate",
+    "orchestrate", "review-verdict", "exec-handoff",
+})
+AUDIT_MODULE = Path("src/backend/workflow/historical_submit_audit.py")
 BASELINE = Path("src/scripts/dev/lint_baselines/spec_neutrality.txt")
 WORKFLOW = Path("src/backend/workflow")
 RUNTIME = Path("harness/tools/shared/spec_runtime")
@@ -30,7 +38,7 @@ CLOSED = {
 COMPAT_MODULES = {
     WORKFLOW / n for n in ("legacy_binding_adapter.py", "legacy_compat.py", "node_exits.py",
                             "outcome_effects.py", "host_blocks.py")
-} | {RUNTIME / "legacy.py", RUNTIME / "forms.py"}
+} | {AUDIT_MODULE, RUNTIME / "legacy.py", RUNTIME / "forms.py"}
 GRAPH_FUNCTIONS = {"_agent_fn", "_next", "run"}
 
 
@@ -130,8 +138,7 @@ def lint(root: Path = ROOT) -> list[str]:
     node_homonyms = (legacy_ids & node_ids) - forbidden
     field_ids = (legacy_ids & fields) - forbidden
     forbidden.update(legacy_refs | (legacy_ids - field_ids))
-    forbidden.add("WORKFLOW_SUBMIT_KIND")
-    historic = {lit for _, lit in baseline}
+    forbidden.add(LEGACY_SUBMIT_KIND_ENV)
     grouped = defaultdict(list)
     errors = []
     for folder in (WORKFLOW, RUNTIME, Path("harness/tools/mcp/harness_work")):
@@ -150,6 +157,8 @@ def lint(root: Path = ROOT) -> list[str]:
             node_literals = _node_id_literals(tree)
             parents = {child: n for n in ast.walk(tree) for child in ast.iter_child_nodes(n)}
             for n in _strings(tree):
+                if rel == AUDIT_MODULE and n.value == LEGACY_SUBMIT_KIND_ENV:
+                    continue
                 if n.value in node_homonyms and n in node_literals:
                     continue
                 if n.value in field_ids:
@@ -161,10 +170,15 @@ def lint(root: Path = ROOT) -> list[str]:
                         continue
                     if isinstance(parent, ast.Call) and isinstance(parent.func, ast.Attribute) and parent.func.attr == "get":
                         continue
+                    if (rel == AUDIT_MODULE and isinstance(parent, ast.List)
+                            and isinstance(container := parents.get(parent), ast.Dict)
+                            and any(isinstance(k, ast.Constant) and k.value == "required" and v is parent
+                                    for k, v in zip(container.keys, container.values))):
+                        continue
                     if isinstance(parent, ast.Tuple) and len(parent.elts) > 1:
                         continue
                 if n.value in forbidden or n.value in field_ids:
-                    if n.value in historic and (rel in COMPAT_MODULES or (graph and n not in scoped)):
+                    if n.value in HISTORIC_COMPAT_LITERALS and (rel in COMPAT_MODULES or (graph and n not in scoped)):
                         continue
                     grouped[str(rel), n.value].append(f"{rel}:{n.lineno}:{n.value}")
 

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from backend.workflow.config import load_spec
-from harness.tools.mcp.submit import schemas
+from backend.workflow.historical_submit_audit import REVIEWER_SCHEMA
 from harness.tools.shared.spec_runtime.binding import ALL_VERDICT_OUTCOMES, compile_binding
 
 REPO = Path(__file__).resolve().parents[3]
@@ -30,7 +30,7 @@ def test_reviewer_binding_properties_match_head():
     binding = compile_binding(spec, ALL_VERDICT_OUTCOMES, root=REPO)
     props = _strip(copy.deepcopy(binding.input_schema.get("properties") or {}))
     head_props: dict = {}
-    for branch in schemas.REVIEWER_SCHEMA["oneOf"]:
+    for branch in REVIEWER_SCHEMA["oneOf"]:
         head_props.update(branch.get("properties") or {})
     head_props = _strip(head_props)
     for key in ("verdict", "summary", "comment", "issues", "reason"):

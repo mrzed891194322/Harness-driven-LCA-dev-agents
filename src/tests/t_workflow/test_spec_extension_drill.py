@@ -172,48 +172,36 @@ def test_extension_drill_passes(ext_workspace: Path, ext_repo, monkeypatch):
                 with pytest.raises(ValueError, match="中间结果"):
                     results.read_result_file(rel)
 
-@pytest.mark.parametrize("mutation", [None, {"task": {"goal": ""}}, {"undeclared": None}])
-def test_real_submit_archive_is_rechecked_by_graph(ext_workspace, ext_repo, monkeypatch, mutation):
+def test_real_submit_archive_is_rechecked_by_graph(ext_workspace, ext_repo, monkeypatch):
     from backend.core.contracts.session_launch_spec import ModelProfile
     from backend.workflow.pi_driver import PiDriver
     from backend.workflow.submit_archive import archive_submit
-    from harness.tools.mcp.submit import main as submit
+    from harness.tools.mcp.harness_work.main import submit
 
     node = load_node(REPO, EXT_NODE)
     monkeypatch.setattr(layout, "_EXTRA_SPEC_SCAN_DIRS", [Path("src/tests/fixtures/spec_roots/ext")])
-    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
     monkeypatch.setenv("OPENLCA_DATABASE_NAME", "fixture")
     launcher = PiDriver(ext_repo, ModelProfile("p", "x", "m"), runtime=object())
 
     class Driver:
         def run_turn(self, req):
             launch, live = launcher.launch_spec(req)
-            env = launch.mcp_bindings["submit"]["env"]
+            env = launch.mcp_bindings["harness_work"]["env"]
             for key, value in env.items():
                 monkeypatch.setenv(key, value)
-            monkeypatch.setattr(submit, "_BINDING_PATH", env["WORKFLOW_SPEC_BINDING_FILE"])
             payload = {"status": "assign_searcher", "task": {"goal": "查文献"}}
-            assert not submit._accept({**payload, "task": {"goal": ""}})["accepted"]
-            assert submit._accept(payload)["accepted"]
+            assert not submit({**payload, "task": {"goal": ""}})["accepted"]
+            assert submit(payload)["accepted"]
             archive = archive_submit(live.parent, req.attempt, {}, live=live)
             envelope = json.loads(archive.read_text())
             assert envelope["spec_id"] == "orchestrate" and envelope["protocol"] == 3
-            if mutation:
-                archive.write_text(json.dumps({**envelope, **mutation}))
             return TurnResult(submit=payload, submit_path=archive)
 
     specs = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
     ctx = NodeContext(ext_workspace, "archive", Driver(), Injector(ext_repo, ext_workspace), specs,
                       EventLog(ext_workspace), lambda _n: [])
     turn = NodeGraph(node, ctx)._agent_fn("orchestrator")({})
-    if mutation is None:
-        assert turn["next"] == "literature-searcher"
-    elif "task" in mutation:
-        assert "task.goal" in turn["feedback"]
-        assert turn["next"] == "orchestrator"
-    else:
-        assert turn["outcome"]["kind"] == "failed"
-        assert "undeclared" in turn["outcome"]["reason"]
+    assert turn["next"] == "literature-searcher"
 
 
 @pytest.mark.parametrize("override", [

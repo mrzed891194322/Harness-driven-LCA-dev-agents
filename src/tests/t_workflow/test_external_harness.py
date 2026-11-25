@@ -84,9 +84,9 @@ def test_bom_extract_tier_switches():
         assert [e.model_dump(exclude_none=True, by_alias=True) for e in node.flow.edges] == default_flow(node.agents)["edges"]
         for role in ("orchestrator", "executor", "reviewer"):
             assert node.agents[role].agent.endswith(f"bom-extract-{role}-{tier}.yaml")
-        assert node.kind("orchestrator") == "artifact"
-        assert node.kind("executor") is None
-        assert node.kind("reviewer") == "verdict"
+        assert node.spec_binding(REPO, "orchestrator").id == "orchestrate"
+        assert node.is_writer("executor") and node.spec_binding(REPO, "executor").form == "workspace"
+        assert node.spec_binding(REPO, "reviewer").on_enter["review_target"]
         assert node.agents["orchestrator"].tools.mcp == []
         assert node.agents["executor"].tools.mcp == []
         assert node.agents["reviewer"].tools.mcp == ["bom_claims_check"]
@@ -125,7 +125,7 @@ def test_bom_extract_tier_switches():
     assert n01[0].agents["executor"].rules == [official_rule]
     assert n02[0].agents["orchestrator"].rules == n03[0].agents["orchestrator"].rules == []
     rsf = load_rule(REPO, "rules/delivery/read-skills-first.yaml")
-    assert set(rsf.applies_to or []) >= {"executor", "assistant", "reviewer"} and "先读" in rsf.prompt
+    assert rsf.inject_when is None and "先读" in rsf.prompt
     # 03: trio — orchestrator (artifact) + executor (assistant writer) + reviewer; no skills
     assert n03[0].agents["orchestrator"].agent.endswith("bom-extract-orchestrator-03.yaml")
     assert n03[0].agents["executor"].agent.endswith("bom-extract-executor-03.yaml")
@@ -133,9 +133,9 @@ def test_bom_extract_tier_switches():
     assert n03[0].agents["executor"].tools.skills == []
     assert n03[0].agents["reviewer"].tools.skills == []
     assert n03[0].agents["orchestrator"].tools.skills == []
-    assert n03[0].kind("orchestrator") == "artifact"
-    assert n03[0].kind("executor") is None  # assistant
-    assert n03[0].kind("reviewer") == "verdict"
+    assert n03[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
+    assert n03[0].is_writer("executor") and n03[0].spec_binding(REPO, "executor").form == "workspace"  # assistant
+    assert n03[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
     assert n03[0].flow.start == "orchestrator"
     assert n03[0].agents["reviewer"].definition.deliver.submit == "verdict"
     assert n03[0].agents["orchestrator"].definition.deliver.submit == "artifact"
@@ -156,9 +156,9 @@ def test_bom_extract_tier_switches():
     ]
     assert n04[0].agents["reviewer"].tools.skills == ["bom-claims-review"]
     assert n04[0].agents["reviewer"].tools.mcp == ["bom_claims_check"]
-    assert n04[0].kind("orchestrator") == "artifact"
-    assert n04[0].kind("executor") is None
-    assert n04[0].kind("reviewer") == "verdict"
+    assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
+    assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
+    assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
     assert n04[0].flow.start == "orchestrator"
 
     # Audit rendered instructions, not just paths: an accidental second binding
@@ -196,8 +196,8 @@ def test_repo_full_lca_product_path_refs():
             ("calc_plan", "calculation-plan.json"), ("results", "results.json"), ("raw_dir", "raw"),
         )
     ]
-    assert load_spec(REPO, "harness/specs/lca-report.yaml").format == "legacy"
-    assert load_spec(REPO, "harness/specs/lca-bom.yaml").schema_["required"] == ["items"]
+    assert load_spec(REPO, "harness/specs/lca-report").format == "package"
+    assert load_spec(REPO, "harness/specs/lca-bom").schema_["required"] == ["items"]
 
 
 def test_path_ref_spec_relative_to_repo_root(tmp_path: Path):
@@ -304,9 +304,9 @@ def test_lci_triage_04_mirror_bom_extract_04():
     )["edges"]
     for role in ("orchestrator", "executor", "reviewer"):
         assert n04[0].agents[role].agent.endswith(f"lci-triage-{role}-04.yaml")
-    assert n04[0].kind("orchestrator") == "artifact"
-    assert n04[0].kind("executor") is None
-    assert n04[0].kind("reviewer") == "verdict"
+    assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
+    assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
+    assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
     assert n04[0].agents["orchestrator"].tools.mcp == []
     # fourfix-business-20261117: 04 加挂只读 check_picklist，不改变 T1。
     assert n04[0].agents["executor"].tools.mcp == [
@@ -373,9 +373,9 @@ def test_lci_mapping_04_mirror_bom_extract_04():
     )["edges"]
     for role in ("orchestrator", "executor", "reviewer"):
         assert n04[0].agents[role].agent.endswith(f"lci-mapping-{role}-04.yaml")
-    assert n04[0].kind("orchestrator") == "artifact"
-    assert n04[0].kind("executor") is None
-    assert n04[0].kind("reviewer") == "verdict"
+    assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
+    assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
+    assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
     assert n04[0].agents["executor"].tools.skills == [
         "pcfbench-executor-note",
         "lci-mapping-flow-04",

@@ -24,7 +24,7 @@ from backend.workflow.config import (
     Spec,
     agent_bound_spec,
     assemble_rule_prompt,
-    bound_spec_for_agent,
+    TERMINALS,
     inject_when_matches,
     load_global_rules,
     load_rule,
@@ -39,6 +39,11 @@ from backend.workflow.config import (
 )
 
 MAX_SCHEMA_SUMMARY = 4000
+
+
+def read_feedback(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    return re.sub(r"^<!-- source: [^\n]* -->\n", "", text, count=1)
 
 
 def _section(name: str, body: str) -> str:
@@ -73,7 +78,7 @@ REDO_RULE_EXECUTOR = ("凡是你自己能在本节点修正的问题，不得报
 REDO_RULE_REVIEWER = "不满足判据的回溯请求一律 reject；符合判据才用 approve_redo_upstream。"
 
 
-def redo_policy(node: Node, specs: dict[str, Spec], targets: dict[str, list[str]], role: str) -> str:
+def redo_policy(node: Node, specs: dict[str, Spec], targets: dict[str, list[str]], can_terminate: bool) -> str:
     """<redo_policy> from the produced specs' ``upstream`` sections (WORKFLOW_DESIGN §4)."""
     criteria, not_up = [], []
     for prod in node.produces:
@@ -83,7 +88,7 @@ def redo_policy(node: Node, specs: dict[str, Spec], targets: dict[str, list[str]
         criteria += [c for c in spec.upstream.criteria if c not in criteria]
         not_up += [c for c in spec.upstream.not_upstream if c not in not_up]
     if not targets:
-        return "本节点不能请求回溯上游（没有可回溯的上游节点）。" + ("问题都在本节点内解决。" if role == "executor" else "")
+        return "本节点不能请求回溯上游（没有可回溯的上游节点）。" + ("问题都在本节点内解决。" if can_terminate else "")
     lines = ["可回溯的上游节点及其交付物：" + "；".join(f"{n}（{', '.join(p)}）" for n, p in targets.items())]
     if criteria:
         lines.append("允许回溯的判据：\n" + "\n".join(f"- {c}" for c in criteria))
@@ -91,7 +96,7 @@ def redo_policy(node: Node, specs: dict[str, Spec], targets: dict[str, list[str]
         lines.append("允许回溯的判据：上游交付物有错误或缺失，且本节点无法从资料自行确定。")
     if not_up:
         lines.append("不属于回溯的情况（本节点自行处理）：\n" + "\n".join(f"- {c}" for c in not_up))
-    lines.append(REDO_RULE_EXECUTOR if role == "executor" else REDO_RULE_REVIEWER)
+    lines.append(REDO_RULE_EXECUTOR if can_terminate else REDO_RULE_REVIEWER)
     return "\n\n".join(lines)
 
 
@@ -151,7 +156,6 @@ class Injector:
 
         Not the 10-10 intended↔effective diff. Host-authored; pi first_request.json is对照 only.
         """
-        role = node.role(agent)
         planned_global: list[str] = []
         loaded: list[str] = []
         rule_failed: list[dict[str, str]] = []
@@ -180,7 +184,7 @@ class Injector:
             for rel in planned_inject + planned_agent:
                 try:
                     rule = load_rule(self.root, rel)
-                    if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
+                    if not rule.enabled:
                         skipped_rules.append({"path": rel, "error": "disabled_or_not_applicable"})
                         continue
                     if not inject_when_matches(node, agent, rule.inject_when, bound=rule_bound):
@@ -275,7 +279,7 @@ class Injector:
             "rev": node.rev if rev is None else rev,
             "agent": agent,
             "attempt": attempt,
-            "role": role,
+            "role": rule_bound.form if rule_bound else "workspace",
             "planned": {
                 "global_rules": planned_global,
                 "inject": planned_inject,
@@ -314,13 +318,12 @@ class Injector:
     def system(self, node: Node, agent: str, specs: dict[str, Spec] | None = None,
                *, active_rules: dict[str, str] | None = None) -> str:
         parts = []
-        role = node.role(agent)
         skip_files, trim_map = merged_rules_policy(node, agent)
         bound = agent_bound_spec(self.root, node, agent, specs)
         seen: dict[str, str] = {}
 
         def append_rule(target, rule):
-            if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
+            if not rule.enabled:
                 return
             if not inject_when_matches(node, agent, rule.inject_when, bound=bound):
                 return
@@ -369,13 +372,13 @@ class Injector:
         agent_def = node.agents[agent].definition
         parts.append(f"# {agent_def.title}\n{agent_def.prompt.strip()}" if agent_def.title else agent_def.prompt.strip())
         tools = node.agents[agent].tools
-        kind = node.kind(agent)
+        is_review_target = bool(bound and (bound.on_enter or {}).get("review_target"))
         can_write = node.is_writer(agent)
         finish = f"完成时调用 {layout.submit_tool()}。"
         tool_bits = "read、ls、grep、find"
         if can_write:
             tool_bits += "、write、edit"
-        elif kind == "verdict":
+        elif is_review_target:
             tool_bits += "、write"  # notes only; scope-limited
         lines = ["# 工具与技能",
                  f"- 文件工具：{tool_bits}；{finish}"]
@@ -400,7 +403,6 @@ class Injector:
     def __call__(self, node: Node, agent: str, attempt: int, rework: str | None, specs: dict[str, Spec],
                  context: dict | None = None) -> str:
         ctx = context or {}
-        role = node.role(agent)
         art = self.ws / "artifacts"
         out = []
         plan_dir = art / "plan"
@@ -439,7 +441,8 @@ class Injector:
             spec = specs[prod.spec]
             grouped.setdefault(spec.id, []).append(prod)
             spec_by_id[spec.id] = spec
-        bound = bound_spec_for_agent(node, agent, specs)
+        bound = agent_bound_spec(self.root, node, agent, specs)
+        is_review_target = bool(bound and (bound.on_enter or {}).get("review_target"))
         pkg_vars = package_template_vars(node)
         rev_note = ""
         if node.rev:
@@ -474,16 +477,17 @@ class Injector:
             if summary:
                 spec_rel = spec.path or resolve_spec_path(self.root, prod.spec).relative_to(self.root).as_posix()
                 body.append(f"结构摘要（完整 schema：`{spec_rel}` 的 schema）：\n{summary}")
-            if role == "reviewer":
+            if is_review_target:
                 body.insert(0, "审核对象：")
             out.append(_section(f"deliverable_{spec_id}", "\n\n".join(body)))
-        policy = redo_policy(node, specs, ctx.get("redo_targets") or {}, role)
+        can_terminate = not is_review_target and any(e.to in TERMINALS for e in node.outgoing(agent))
+        policy = redo_policy(node, specs, ctx.get("redo_targets") or {}, can_terminate)
         if policy and "redo_policy" not in omit:
             out.append(_section("redo_policy", policy))
         if ctx.get("redo"):
             out.append(_section("redo_reason", redo_reason_text(ctx["redo"])))
         last = ctx.get("executor_last")
-        if role == "reviewer":
+        if is_review_target:
             if last:
                 out.append(_section("executor_submit", json.dumps(last, ensure_ascii=False, indent=2)))
             if run_deliverables:
@@ -517,7 +521,12 @@ class Injector:
         else:
             fb_body = f"目录 `{fb_dir}`（只读；尚无 round_*.md）。"
         out.append(_section("host_feedback", fb_body))
-        if role == "reviewer" and attempt > 1:
+        blocks = [b for b in ctx.get("host_blocks") or [] if isinstance(b, dict)
+                  and b.get("node_run_key") == node.run_key and b.get("status") == "open"]
+        if is_review_target and attempt > 1:
+            if "host_blocks" in ctx:
+                prior = next((b for b in reversed(blocks) if b.get("kind") == "rework"), None)
+                rework = read_feedback(self.ws / prior["payload_ref"]) if prior and prior.get("payload_ref") else None
             # Cursor B: re-review must newly submit; prior reject issues optional.
             # T2/T3 04 form a new independent ruling before re-reading the deliverable.
             # Other nodes, including T1, keep the previous wording.
@@ -537,21 +546,17 @@ class Injector:
             if rework:
                 parts.append("上轮 reject 要点：\n" + rework.strip())
             out.append(_section("re_review", "\n\n".join(parts)))
-        elif rework and attempt > 1:
+        elif not is_review_target and "host_blocks" not in ctx and rework and attempt > 1:
             out.append(_section("rework", "只改下面这些问题，其他保持不变。\n\n" + rework))
         digest_by_snap = {
             str(row.get("snapshot_path") or "").replace("\\", "/"): str(row.get("sha256") or "")
             for row in (ctx.get("results") or [])
             if isinstance(row, dict)
         }
-        for blk in ctx.get("host_blocks") or []:
-            if not isinstance(blk, dict):
-                continue
-            if blk.get("status") != "open" or blk.get("target_agent") not in (agent, "", None):
+        for blk in blocks:
+            if blk.get("target_agent") != agent:
                 continue
             kind = blk.get("kind")
-            if kind == "result" and (blk.get("target_agent") != agent or blk.get("node_run_key") != node.run_key):
-                continue
             ref = (blk.get("payload_ref") or "").strip()
             body = ""
             if ref:
@@ -568,6 +573,10 @@ class Injector:
                         if hashlib.sha256(raw).hexdigest() != expect:
                             raise ValueError(f"result 快照与登记摘要不一致：{ref}")
                     body = raw.decode("utf-8", errors="replace")
+            if kind == "rework" and not is_review_target and body.strip():
+                out.append(_section("rework", "只改下面这些问题，其他保持不变。\n\n" + read_feedback(p).strip()))
+            if kind == "check_failure" and body:
+                body = read_feedback(p)
             if kind in ("task", "handoff", "review_result", "check_failure", "result") and body.strip():
                 out.append(_section(kind, body))
         return "\n\n".join(out) + "\n"
