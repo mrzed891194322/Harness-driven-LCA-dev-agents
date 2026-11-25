@@ -52,7 +52,26 @@ def _check_path(path: Path) -> str | None:
     return _parse_error(path)
 
 
-def workspace_schema_findings(workspace: Path, node: Node, specs: dict[str, Spec]) -> list[Finding]:
+def output_schema(spec: Spec, slot: str, repo_root: Path | None = None) -> dict | None:
+    if spec.format == "legacy":
+        return spec.schema_
+    schema_ref = spec.outputs[slot].get("schema")
+    if not schema_ref:
+        return None
+    primary = next((meta["schema"] for meta in spec.outputs.values()
+                    if meta.get("role") == "authority" and meta.get("schema")), None)
+    if schema_ref == primary:
+        return spec.schema_
+    from harness.tools.shared.spec_runtime.package import _rel_pkg
+    from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env
+
+    folder = (repo_root or repo_root_from_env()) / spec.path
+    return json.loads(_rel_pkg(folder, schema_ref).read_text(encoding="utf-8"))
+
+
+def workspace_schema_findings(
+    workspace: Path, node: Node, specs: dict[str, Spec], *, repo_root: Path | None = None,
+) -> list[Finding]:
     art = workspace / "artifacts"
     findings: list[Finding] = []
     for prod in node.produces:
@@ -62,14 +81,20 @@ def workspace_schema_findings(workspace: Path, node: Node, specs: dict[str, Spec
             findings.append(Finding("produce_invalid", "block", f"交付物 {prod.path}: {reason}"))
             continue
         spec = specs.get(prod.spec)
-        if spec is None or spec.schema_ is None:
+        try:
+            slot = getattr(prod, "output", None) or "main"
+            schema = output_schema(spec, slot, repo_root) if spec else None
+        except (KeyError, ValueError, OSError) as exc:
+            findings.append(Finding("schema_validation", "block", f"{prod.path}: {exc}"))
+            continue
+        if schema is None:
             continue
         files = [target] if target.is_file() else sorted(target.rglob("*.json"))
         for file in files:
             if file.suffix.lower() != ".json":
                 continue
             data = json.loads(file.read_text(encoding="utf-8"))
-            for err in jsonschema.Draft202012Validator(spec.schema_).iter_errors(data):
+            for err in jsonschema.Draft202012Validator(schema).iter_errors(data):
                 where = "/".join(str(p) for p in err.absolute_path) or "(根)"
                 try:
                     rel = file.relative_to(art)

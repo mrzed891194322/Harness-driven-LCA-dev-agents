@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "item_id": "B1",
+      "flow_name": null,
+      "flow_id": null,
+      "process_name": null,
+      "process_id": null,
+      "provider_name": null,
+      "provider_id": null,
+      "geography_requested": null,
+      "geography_selected": null,
+      "selection_reason": "库内无专用处置活动",
+      "candidates": []
+    }
+  ]
+}

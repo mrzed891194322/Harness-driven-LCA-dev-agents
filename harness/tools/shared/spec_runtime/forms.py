@@ -57,9 +57,9 @@ def run_form_checks(
         specs = ctx.get("specs") or {}
         if workspace is not None and node is not None and specs:
             findings.extend(
-                workspace_schema_findings(Path(workspace), node, specs)  # type: ignore[arg-type]
+                workspace_schema_findings(Path(workspace), node, specs, repo_root=ctx.get("repo_root"))
             )
-    if form == "receipt" and "artifacts" in payload:
+    if form in ("receipt", "workspace") and "artifacts" in payload:
         given = {_norm(str(a), root) for a in (payload.get("artifacts") or [])}
         for prod in ctx.get("produces") or []:
             rel = _norm(str(prod.get("path") or ""), root)

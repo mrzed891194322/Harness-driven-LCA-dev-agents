@@ -25,6 +25,9 @@ def trusted_spec(root: Path, spec_id: str) -> Spec:
 
     if not isinstance(spec_id, str) or not spec_id or Path(spec_id).name != spec_id or spec_id in (".", ".."):
         raise ValueError(f"invalid bound spec id: {spec_id!r}")
+    legacy = spec_id.endswith(".yaml")
+    if legacy:
+        spec_id = spec_id.removesuffix(".yaml")
     root = root.resolve(strict=True)
     matches = []
     for rel in layout.spec_scan_dirs():
@@ -33,7 +36,13 @@ def trusted_spec(root: Path, spec_id: str) -> Spec:
             if candidate.is_file():
                 if candidate.resolve() != candidate or not candidate.is_relative_to(root):
                     raise ValueError(f"spec outside authorized root: {spec_id}")
-                matches.append(candidate.parent if candidate.name == "spec.yaml" else candidate)
+                if candidate == base / spec_id / "spec.yaml":
+                    if legacy:
+                        continue
+                    matches.append(candidate.parent)
+                else:
+                    matches.append(candidate)
+                break
     if len(matches) != 1:
         raise ValueError(f"expected one authorized spec for {spec_id!r}, found {len(matches)}")
     return load_spec(root, matches[0].relative_to(root).as_posix())
@@ -41,7 +50,11 @@ def trusted_spec(root: Path, spec_id: str) -> Spec:
 
 def document_to_binding(root: Path, doc: dict[str, Any]) -> SpecBinding:
     identity = doc["spec"]
-    spec = trusted_spec(root, identity["id"])
+    # Select the rollback format from host metadata. Never resolve a JSON-supplied path.
+    ref = identity["id"]
+    if identity.get("version") == "0.0.0-legacy":
+        ref += ".yaml"
+    spec = trusted_spec(root, ref)
     if identity.get("format", spec.format) != spec.format:
         raise ValueError("invalid bound spec format")
     binding = compile_binding(spec, list(doc["outcomes"]), root=root)

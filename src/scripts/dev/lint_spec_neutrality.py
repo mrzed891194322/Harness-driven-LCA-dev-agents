@@ -185,6 +185,8 @@ def lint(root: Path = ROOT) -> list[str]:
         names = package_ids if path.name.endswith(".test.ts") else forbidden
         for match in re.finditer(r"""(["'`])([\w./-]+)\1""", source):
             literal = match[2]
+            if path.name.endswith(".test.ts") and literal in node_ids:
+                continue
             if literal in names or set(Path(literal).parts) & package_ids:
                 errors.append(f"{path.relative_to(root)}: extension literal {literal}")
             elif literal in field_ids and not path.name.endswith(".test.ts"):

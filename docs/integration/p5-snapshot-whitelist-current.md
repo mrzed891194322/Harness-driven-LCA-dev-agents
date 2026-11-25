@@ -63,3 +63,16 @@
 | 三个 benchmark 01 薄档写者 | 3 | 原薄档交卷块替换为通用块中的 structured_params_native 与 omit_unused_no_null 两项。 |
 
 P7c 的双模式工具名可逆比较、50 份 user 的窄路径规则及单文件工具名白名单继续生效。绑定、路由指纹和两个 submit schema 沿用此前基线。注入审计记录实际绑定的规格 ID 和生效的使用规则 ID。
+
+### P9 BOM 与 Mapping 的包迁移
+
+本项仅适用于 `full-lca` 的 `lca-bom`、`lca-mapping` 和 `revise-lca` 的两个对应修订节点，共八组角色快照。其余 42 组沿用 P8 的逐字节门禁。
+
+| 快照 | 唯一许可的 P9 变换 |
+| --- | --- |
+| 四份 executor system | 在通用交卷规则之后插入对应包的 workspace spec 块。按原文字节移入旧单文件交付说明、交卷状态选择和包声明的共享规则（BOM 为资料来源、清单完整性；Mapping 为清单完整性、背景适配、openLCA 红线）。删除原位置的同一规则块，其他段落保序。 |
+| 四份 reviewer system | 与 P8 完全相同。 |
+| 八份 user | 结构摘要的旧单文件引用去除 `.yaml`。仅 executor 将原交付说明替换为「交付说明见系统提示词中的 `<spec id=…>`。」。 |
+| 四份 executor binding | 绑定同 ID 的 1.0.0 workspace 包目录，按包编译三个原出口及工具输入 schema，重新核算路由指纹。其余字段、另外 46 份 binding、两份交卷 schema 及 manifest 与 P8 一致。 |
+
+两种工具名的可逆比较继续覆盖全部 50 组，仍仅允许原登记的工作区前缀归一。

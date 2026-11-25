@@ -1,0 +1,31 @@
+id: lca-mapping
+version: 1.0.0
+format: spec-package/v1
+delivery:
+  form: workspace
+  outputs:
+    mapping_json: {role: authority, schema: template/mapping.schema.json}
+prompt: prompt.md
+usage: usage.yaml
+shared_rules: [rules/lca/inventory.yaml, rules/lca/mapping.yaml, rules/lca/openlca.yaml]
+submit:
+  template: template/submit.schema.json
+  route_field: status
+  outcomes:
+    done:
+      required: [summary, artifacts]
+      optional: [handoff]
+      delivers: true
+      forward: {tag: handoff, fields: [handoff]}
+    blocked:
+      required: [reason]
+      escape: true
+      forward: {tag: handoff, fields: [reason]}
+    redo_upstream:
+      required: [target_node, artifact, field, evidence, requested_change]
+      redo_request: true
+checks:
+  - {entry: checks/lci_dir.py:check_lci_dir, severity: block, "on": [done]}
+  - {entry: checks/content_warns.py:check_emission_direction, severity: warn, "on": [done]}
+  - {entry: checks/content_warns.py:check_unassessed_disposal, severity: warn, "on": [done]}
+  - {entry: checks/content_warns.py:check_ledger_counts, severity: warn, "on": [done]}

@@ -186,7 +186,10 @@ def test_repo_full_lca_product_path_refs():
     assert ".benchmark/" not in orch.as_posix()
     wf, nodes = load_workflow(REPO, "full-lca")
     assert wf.id == "full-lca" and {n.id for n in nodes} >= {"lca-bom", "lca-mapping", "lca-report"}
-    assert nodes[0].produces[0].spec == "harness/specs/lca-bom.yaml"
+    assert [(p.spec, p.output, p.path) for p in nodes[0].produces] == [
+        ("harness/specs/lca-bom", "bom_json", "bom/bom.json"),
+        ("harness/specs/lca-bom", "bom_md", "bom/bom.md"),
+    ]
     assert load_spec(REPO, "harness/specs/lca-bom.yaml").schema_["required"] == ["items"]
 
 

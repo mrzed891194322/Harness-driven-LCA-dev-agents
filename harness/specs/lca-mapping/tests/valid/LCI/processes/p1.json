@@ -1,0 +1,30 @@
+{
+  "@type": "Process",
+  "@id": "p1",
+  "description": "1 条输入交换",
+  "exchanges": [
+    {
+      "isInput": true,
+      "flow": {
+        "@id": "material"
+      },
+      "defaultProvider": {
+        "@id": "supplier"
+      }
+    },
+    {
+      "isInput": false,
+      "flow": {
+        "@id": "emission",
+        "name": "Emission to air"
+      }
+    },
+    {
+      "isInput": false,
+      "isQuantitativeReference": true,
+      "flow": {
+        "@id": "product"
+      }
+    }
+  ]
+}

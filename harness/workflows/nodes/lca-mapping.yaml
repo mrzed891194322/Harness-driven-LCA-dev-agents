@@ -2,8 +2,8 @@ id: lca-mapping
 title: 背景映射与 LCI
 requires: [bom/bom.json]
 produces:
-  - {spec: harness/specs/lca-mapping.yaml, path: mapping/mapping.json}
-inject: [rules/delivery/status.yaml, rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/inventory.yaml, rules/lca/mapping.yaml, rules/lca/openlca.yaml]
+  - {spec: harness/specs/lca-mapping, path: mapping/mapping.json, output: mapping_json}
+inject: [rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/inventory.yaml, rules/lca/mapping.yaml, rules/lca/openlca.yaml]
 agents:
   executor: {agent: executor, max_turns: 120, tools: {mcp: [control_openlca]}}
   reviewer: {agent: reviewer, max_turns: 120, tools: {mcp: [control_openlca]}}

@@ -1,0 +1,29 @@
+id: lca-bom
+version: 1.0.0
+format: spec-package/v1
+delivery:
+  form: workspace
+  outputs:
+    bom_json: {role: authority, schema: template/bom.schema.json}
+    bom_md: {role: authority}
+prompt: prompt.md
+usage: usage.yaml
+shared_rules: [rules/lca/knowledge-files.yaml, rules/lca/inventory.yaml]
+submit:
+  template: template/submit.schema.json
+  route_field: status
+  outcomes:
+    done:
+      required: [summary, artifacts]
+      optional: [handoff]
+      delivers: true
+      forward: {tag: handoff, fields: [handoff]}
+    blocked:
+      required: [reason]
+      escape: true
+      forward: {tag: handoff, fields: [reason]}
+    redo_upstream:
+      required: [target_node, artifact, field, evidence, requested_change]
+      redo_request: true
+checks:
+  - {entry: checks/content_warns.py:check_bom_content_warns, severity: warn, "on": [done]}

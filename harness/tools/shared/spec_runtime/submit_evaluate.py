@@ -156,7 +156,7 @@ def _restore_node(ctx: dict, root: Path) -> None:
         if path.is_absolute() or not path.parts or ".." in path.parts:
             raise ValueError(f"invalid produce path: {prod.path!r}")
         if prod.spec:
-            specs[prod.spec] = trusted_spec(root, Path(prod.spec).name.removesuffix(".yaml"))
+            specs[prod.spec] = trusted_spec(root, Path(prod.spec).name)
     ctx["node"] = _NodeView(ctx["node_id"], ctx["node_rev"], produces)
     ctx["specs"] = specs
 
