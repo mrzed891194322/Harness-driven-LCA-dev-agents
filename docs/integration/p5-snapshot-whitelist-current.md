@@ -76,3 +76,12 @@ P7c 的双模式工具名可逆比较、50 份 user 的窄路径规则及单文�
 | 四份 executor binding | 绑定同 ID 的 1.0.0 workspace 包目录，按包编译三个原出口及工具输入 schema，重新核算路由指纹。其余字段、另外 46 份 binding、两份交卷 schema 及 manifest 与 P8 一致。 |
 
 两种工具名的可逆比较继续覆盖全部 50 组，仍仅允许原登记的工作区前缀归一。
+
+## P10b 全量与修订报告节点
+
+相对 P10a，153 份快照中有 8 份变化，仅涉及 `full-lca/lca-report` 和 `revise-lca/lca-report-revise`。
+
+- 两份 executor system 将状态选择、计算基准与解释、openLCA 红线移入交卷段后的报告 spec 块，按包声明插入报告正文和生成与交付规则。
+- 四份 user 将主交付路径切到 `report/lca_report.json` 并附报告 schema 摘要。executor 指向 system 规格，reviewer 展示包正文。修订节点的输入同时列出上版报告 JSON、结果 JSON、Markdown 和 raw 目录。
+- 两份 executor binding 改用 `harness/specs/lca-report` 的 workspace 契约，精确校验三个出口、输入 schema 与重算的路由指纹。
+- 其余 145 份逐字节保持 P10a，其中包括两份 reviewer system 和两份 reviewer binding。双模式仍沿用 P7c 的工具名可逆替换门禁。
