@@ -26,7 +26,8 @@ from backend.core.contracts.session_launch_spec import (
 )
 from backend.workflow import layout
 from backend.workflow.access import compute_scope
-from backend.workflow.config import load_spec
+from backend.workflow.config import DEFAULT_MAX_NUDGES, DEFAULT_MAX_REJECTIONS, load_spec
+from backend.workflow.submit_archive import archive_submit
 from backend.workflow.connection_errors import is_auth_error, is_connection_error
 from backend.workflow.events import EventLog
 from backend.workflow.turn import TurnRequest, TurnResult
@@ -36,6 +37,25 @@ FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
 
 ENV_DATABASE_NAME_MISSING = "env_database_name_missing"
+
+_EXTRA_PATH_KEYS = {
+    "WORKFLOW_SPEC_BINDING_FILE": "spec_binding_file",
+    "WORKFLOW_WORK_CONTEXT": "work_context_file",
+    "WORKFLOW_SUBMIT_CONTEXT": "submit_context_file",
+    "WORKFLOW_REJECTIONS_FILE": "rejections_file",
+}
+
+
+def _extra_path(req: TurnRequest, *keys: str) -> Path | None:
+    for key in keys:
+        val = req.extra.get(key)
+        if val is None:
+            continue
+        if isinstance(val, Path):
+            return val
+        if isinstance(val, str) and val.strip():
+            return Path(val)
+    return None
 
 
 def _visible_mcp_tool_names(allowed_tools: list[str]) -> dict[str, set[str]]:
@@ -157,17 +177,27 @@ class PiDriver:
         for key, value in os.environ.items():
             if key.startswith("OPENLCA_") and str(value).strip():
                 openlca_env[key] = str(value).strip()
-        bindings: dict[str, dict[str, Any]] = {
-            "submit": {
+        submit_env: dict[str, str] = {
+            "WORKFLOW_SUBMIT_FILE": str(submit_file),
+            "PYTHONPATH": str(self.root),
+        }
+        for env_key, extra_keys in _EXTRA_PATH_KEYS.items():
+            keys = (extra_keys,) if isinstance(extra_keys, str) else extra_keys
+            path = _extra_path(req, *keys)
+            if path is not None:
+                submit_env[env_key] = str(path)
+        bindings: dict[str, dict[str, Any]] = {}
+        allowed: list[str] = []
+        kind = req.node.kind(req.agent)
+        if kind is not None:
+            bindings["submit"] = {
                 "command": sys.executable,
                 "args": [str(self.root / "harness/tools/mcp/submit/main.py")],
-                "env": {"WORKFLOW_SUBMIT_FILE": str(submit_file), "WORKFLOW_SUBMIT_KIND": req.node.kind(req.agent) or "assistant",
-                        "PYTHONPATH": str(self.root)},
+                "env": submit_env,
                 "timeout_ms": 60_000,
                 "exposure": "direct",
             }
-        }
-        allowed = ["mcp__submit__submit"]
+            allowed.append("mcp__submit__submit")
         agent = req.node.agents[req.agent]
         for name in agent.tools.mcp:
             cfg_path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
@@ -205,28 +235,39 @@ class PiDriver:
         from backend.workflow.config import DEFAULT_MAX_TURNS
         deliver = req.node.agents[req.agent].definition.deliver
         kind = req.node.kind(req.agent)
-        is_assistant = kind is None
-        context = req.extra.get("submit_context")
-        if context is None:
-            art_root = layout.artifacts_root_for_submit(ws, req.node)
-            context = {"kind": kind or "assistant", "artifacts_root": str(art_root),
-                       "produces": [{"path": str(layout.produce_target(ws, req.node, p.path)),
-                                     "schema": load_spec(self.root, p.spec).schema_}
-                                    for p in req.node.produces] if kind == "artifact" else [],
-                       "redo_targets": {}, "executor_last": None}
-        # Submit context (produces + JSON schemas, redo targets, executor's last submit) goes in a file, never
-        # inline: pi resolves MCP env values as templates, so "$schema"/"$id" broke the server (I-30). The path is
-        # stable per session so a live session's MCP env stays valid; the host rewrites it every turn.
+        if "submit" in bindings:
+            mcp_kind = "verdict" if kind == "verdict" else "artifact"
+            bindings["submit"]["env"]["WORKFLOW_SUBMIT_KIND"] = mcp_kind
         storage = ws / "tmp" / "pi-workflow" / req.run_id / req.session_key
-        context_file = storage / "submit_context.json"
-        context_file.parent.mkdir(parents=True, exist_ok=True)
-        context_file.write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
-        if not is_assistant:
-            bindings["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"] = str(context_file)
-            bindings["submit"]["env"]["WORKFLOW_REJECTIONS_FILE"] = str(agent_dir / "submit_rejections.jsonl")
-        else:
-            bindings.pop("submit", None)
-            mcp_allowed = [t for t in mcp_allowed if not t.startswith("mcp__submit__")]
+        rejections_path = _extra_path(req, "rejections_file") or (agent_dir / "submit_rejections.jsonl")
+        if "submit" in bindings:
+            if "WORKFLOW_REJECTIONS_FILE" not in bindings["submit"]["env"]:
+                bindings["submit"]["env"]["WORKFLOW_REJECTIONS_FILE"] = str(rejections_path)
+            if "WORKFLOW_SUBMIT_CONTEXT" not in bindings["submit"]["env"]:
+                context = req.extra.get("submit_context")
+                if context is None:
+                    art_root = layout.artifacts_root_for_submit(ws, req.node)
+                    context = {
+                        "kind": kind or "assistant",
+                        "artifacts_root": str(art_root),
+                        "produces": [
+                            {
+                                "path": str(layout.produce_target(ws, req.node, p.path)),
+                                "schema": load_spec(self.root, p.spec).schema_,
+                            }
+                            for p in req.node.produces
+                        ]
+                        if kind == "artifact"
+                        else [],
+                        "redo_targets": {},
+                        "executor_last": None,
+                    }
+                context_file = storage / "submit_context.json"
+                context_file.parent.mkdir(parents=True, exist_ok=True)
+                context_file.write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
+                bindings["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"] = str(context_file)
+                if "WORKFLOW_WORK_CONTEXT" not in bindings["submit"]["env"]:
+                    bindings["submit"]["env"]["WORKFLOW_WORK_CONTEXT"] = str(context_file)
         art_root = layout.artifacts_root_for_submit(ws, req.node)
         scope_env = {
             "WORKFLOW_READ_GLOBS": json.dumps([remap(g) for g in scope.read_globs]),
@@ -252,15 +293,15 @@ class PiDriver:
         system = req.extra.get("system", "")
         max_turns = req.node.agents[req.agent].max_turns or (deliver.max_turns if deliver else DEFAULT_MAX_TURNS)
         timeout_min = deliver.timeout_min if deliver else 120.0
-        max_nudges = deliver.max_nudges if deliver else 0
-        max_rejections = deliver.max_rejections if deliver else 0
+        max_nudges = deliver.max_nudges if deliver else DEFAULT_MAX_NUDGES
+        max_rejections = deliver.max_rejections if deliver else DEFAULT_MAX_REJECTIONS
         same_tool_limit = req.node.flow.same_tool_limit
         settle = {"node": req.node.id, "agent": req.agent, "submit_file": str(submit_file),
                   "max_nudges": max_nudges, "max_turns": max_turns, "timeout_min": timeout_min,
                   "max_rejections": max_rejections,
-                  "rejections_file": str(agent_dir / "submit_rejections.jsonl"),
+                  "rejections_file": str(rejections_path),
                   "model_retry_delays_s": model_retry_delays_s(),
-                  "require_submit": not is_assistant,
+                  "require_submit": kind is not None,
                   "same_tool_limit": 0 if same_tool_limit is None else int(same_tool_limit)}
         # T2/T3 01 and 04 only. Turn 100 may end on a natural stop; toolUse still aborts.
         # T1 keeps the inclusive max_turns abort.
@@ -403,15 +444,16 @@ class PiDriver:
             status = str(result.get("status") or "ok")
             aborted = str(outcome.get("stop_reason") or "") == "aborted"
             submit = None
+            submit_path: Path | None = None
             if submit_file.is_file():
                 try:
                     submit = json.loads(submit_file.read_text(encoding="utf-8"))
                 except json.JSONDecodeError:
                     submit = None
                 else:
-                    keep = submit_file.parent / f"attempt_{req.attempt}" / "submit.json"
-                    keep.parent.mkdir(parents=True, exist_ok=True)
-                    submit_file.replace(keep)
+                    submit_path = archive_submit(
+                        submit_file.parent, req.attempt, submit, live=submit_file
+                    )
             settle = result.get("settle") if isinstance(result, dict) else None
             settle = settle if isinstance(settle, dict) else {}
             for item in settle.get("log") or []:
@@ -431,7 +473,9 @@ class PiDriver:
                 # An accepted submit means the turn succeeded; a provider error it recovered from lives only in the
                 # model_retry event (I-32).
                 err = ""
-            return TurnResult(submit=submit, aborted=aborted or bool(abort_reason),
+            if submit is not None and submit_path is None:
+                submit_path = archive_submit(submit_file.parent, req.attempt, submit)
+            return TurnResult(submit=submit, submit_path=submit_path, aborted=aborted or bool(abort_reason),
                               error=err if (status != "ok" or err) else "", fatal=fatal,
                               session_id=str(result.get("pi_session_id") or spec.session_key),
                               nudges=int(settle.get("nudges") or 0), abort_reason=abort_reason)

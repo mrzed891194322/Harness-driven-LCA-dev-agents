@@ -12,6 +12,7 @@ from backend.workflow.config import Node
 @dataclass
 class TurnResult:
     submit: dict[str, Any] | None = None  # arguments of the fixed submit tool (accepted by the MCP)
+    submit_path: Path | None = None  # archived attempt_<N>/submit.json after a turn
     aborted: bool = False
     error: str = ""
     fatal: bool = False  # e.g. model auth failure: stop the whole run

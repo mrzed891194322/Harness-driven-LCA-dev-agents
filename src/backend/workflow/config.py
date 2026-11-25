@@ -25,9 +25,15 @@ from backend.workflow import layout
 TERMINALS = ("done", "failed", "blocked", "redo_upstream")
 # Submit enums by deliver.submit kind; a conditional edge's `when` must be one of these (WORKFLOW_DESIGN §3).
 # artifact routing: assign_* are non-terminal (orchestrator hub); done|blocked|redo_upstream terminal.
-SUBMIT_VALUES = {"artifact": ("done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"),
-                 "verdict": ("approve", "reject", "approve_redo_upstream", "terminate")}
-SUBMIT_FIELD = {"artifact": "status", "verdict": "verdict"}
+# Legacy routing enums (deprecated: binding-driven evaluate uses spec submit outcomes).
+SUBMIT_VALUES = {
+    "artifact": ("done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"),
+    "verdict": ("approve", "reject", "approve_redo_upstream", "terminate"),
+    "assistant": ("done", "blocked"),
+}
+SUBMIT_FIELD = {"artifact": "status", "verdict": "verdict", "assistant": "status"}
+
+_FLOWS_DIR = Path(__file__).resolve().parents[3] / "harness" / "workflows" / "flows"
 
 
 class ConfigError(ValueError):
@@ -96,42 +102,18 @@ DEFAULT_TIMEOUT_MIN = 120.0
 
 
 def default_flow(agents: dict) -> dict:
-    """Flow when a node omits ``flow``.
-
-    - Thin (single writer): executor only.
-    - Review pair: executor ↔ reviewer (reject → executor → reviewer).
-    - Trio (orchestrator + executor + reviewer): start at orchestrator hub — assign_executor → executor
-      (assistant, turn end) → orchestrator → assign_reviewer → reviewer → orchestrator; orchestrator
-      submit done|blocked|redo_upstream. LangGraph-enforced.
-    """
+    """Flow when a node omits ``flow`` — loaded from ``harness/workflows/flows/default-*.yaml``."""
     keys = set(agents)
     if {"orchestrator", "executor", "reviewer"} <= keys:
-        return {"start": "orchestrator", "edges": [
-            {"from": "orchestrator", "when": "assign_executor", "to": "executor"},
-            {"from": "executor", "to": "orchestrator", "max": 5},
-            {"from": "orchestrator", "when": "assign_reviewer", "to": "reviewer"},
-            {"from": "reviewer", "when": "approve", "to": "orchestrator", "max": 5},
-            {"from": "reviewer", "when": "reject", "to": "orchestrator", "max": 3},
-            {"from": "reviewer", "when": "approve_redo_upstream", "to": "redo_upstream"},
-            {"from": "reviewer", "when": "terminate", "to": "failed"},
-            {"from": "orchestrator", "when": "done", "to": "done"},
-            {"from": "orchestrator", "when": "blocked", "to": "blocked"},
-            {"from": "orchestrator", "when": "redo_upstream", "to": "reviewer", "max": 2},
-        ]}
-    if "reviewer" in agents:
-        return {"start": "executor", "edges": [
-            {"from": "executor", "when": "done", "to": "reviewer"},
-            {"from": "executor", "when": "blocked", "to": "blocked"},
-            {"from": "executor", "when": "redo_upstream", "to": "reviewer"},
-            {"from": "reviewer", "when": "approve", "to": "done"},
-            {"from": "reviewer", "when": "reject", "to": "executor", "max": 3},
-            {"from": "reviewer", "when": "approve_redo_upstream", "to": "redo_upstream"},
-            {"from": "reviewer", "when": "terminate", "to": "failed"}]}
-    start = "executor" if "executor" in agents else next(iter(agents))
-    return {"start": start, "edges": [
-        {"from": start, "when": "done", "to": "done"},
-        {"from": start, "when": "blocked", "to": "blocked"},
-        {"from": start, "when": "redo_upstream", "to": "failed"}]}  # redo_needs_reviewer
+        path = _FLOWS_DIR / "default-trio.yaml"
+    elif "reviewer" in agents:
+        path = _FLOWS_DIR / "default-pair.yaml"
+    else:
+        path = _FLOWS_DIR / "default-thin.yaml"
+    data = _load_yaml(path)
+    if not isinstance(data.get("edges"), list):
+        raise ConfigError(f"{path}: default flow needs edges")
+    return data
 
 
 class Produce(_Strict):
@@ -240,13 +222,6 @@ def validate_flow(node: Node, path: Path) -> None:
         return f"{path}:{hits[i]}" if i < len(hits) else where(r"^\s*edges:")
 
     flow, agents = node.flow, node.agents
-    artifacts = [name for name in agents if node.kind(name) == "artifact"]
-    if len(artifacts) != 1:
-        raise ConfigError(
-            f"{where(r'^\s*agents:')}: node must have exactly one artifact agent "
-            f"(deliver.submit: artifact), found {len(artifacts)}"
-            + (f": {', '.join(artifacts)}" if artifacts else "")
-        )
     if flow.start not in agents:
         raise ConfigError(f"{where(r'^\s*start:')}: flow.start {flow.start!r} is not an agent of the node")
     states = set(agents) | set(TERMINALS)
@@ -259,15 +234,14 @@ def validate_flow(node: Node, path: Path) -> None:
         if edge.to not in states:
             raise ConfigError(f"{loc}: edge to unknown state {edge.to!r} (agents or {', '.join(TERMINALS)})")
         kind = node.kind(edge.from_)
-        if kind is None:
-            # assistant: only unconditional edges (turn end → next)
-            if edge.when is not None:
+        if edge.when is not None:
+            bucket = kind if kind is not None else "assistant"
+            allowed = SUBMIT_VALUES.get(bucket)
+            if allowed is None or edge.when not in allowed:
                 raise ConfigError(
-                    f"{loc}: assistant {edge.from_!r} cannot use when={edge.when!r} "
-                    f"(no submit; use unconditional edges)"
+                    f"{loc}: when {edge.when!r} is not a {bucket} submit value "
+                    f"{allowed or ()}"
                 )
-        elif edge.when is not None and edge.when not in SUBMIT_VALUES[kind]:
-            raise ConfigError(f"{loc}: when {edge.when!r} is not a {kind} submit value {SUBMIT_VALUES[kind]}")
         if (edge.from_, edge.when) in seen:
             raise ConfigError(f"{loc}: duplicate edge {edge.from_}/{edge.when or '(unconditional)'}")
         seen.add((edge.from_, edge.when))
@@ -292,11 +266,8 @@ def validate_flow(node: Node, path: Path) -> None:
     reachable = reach(flow.start) | {flow.start}
     if not reachable & {"done"}:
         raise ConfigError(f"{where(r'^\s*(flow|edges):')}: flow cannot reach done")
-    if artifacts[0] not in reachable:
-        raise ConfigError(
-            f"{where(r'^\s*(flow|edges):')}: artifact agent {artifacts[0]!r} is not reachable from "
-            f"flow.start {flow.start!r}"
-        )
+    if not any(e.to == "done" for e in flow.edges):
+        raise ConfigError(f"{where(r'^\s*(flow|edges):')}: flow needs at least one edge to done")
     for state in reachable - set(TERMINALS):
         if not graph.get(state):
             raise ConfigError(f"{where(rf'^\s*{re.escape(state)}:')}: agent {state!r} has no outgoing edge")
@@ -382,8 +353,6 @@ class Spec(_Strict):
     submit: dict | None = None
     render: dict | None = None
     shared_rules: list[str] = Field(default_factory=list)
-    package_hash: str = ""
-    rules_hash: str = ""
     on_enter: dict[str, Any] | None = None
 
 
@@ -922,6 +891,24 @@ def rule_trim_ids(rule_rel: str, trim: dict[str, set[str]]) -> set[str]:
     return out
 
 
+def _spec_outcome_flags(spec: Spec) -> set[str]:
+    flags: set[str] = set()
+    if spec.form == "workspace":
+        flags.add("delivers")
+    for oc in ((spec.submit or {}).get("outcomes") or {}).values():
+        if not isinstance(oc, dict):
+            continue
+        if oc.get("escape"):
+            flags.add("escape")
+        if oc.get("review"):
+            flags.add("review")
+        if oc.get("redo_request"):
+            flags.add("redo_request")
+        if oc.get("forward"):
+            flags.add("forward")
+    return flags
+
+
 def inject_when_matches(
     node: Node,
     agent: str,
@@ -939,6 +926,14 @@ def inject_when_matches(
             return False
         if gate.delivery_form and (bound is None or bound.form != gate.delivery_form):
             return False
+        if gate.outcome_flag and (
+            bound is None or gate.outcome_flag not in _spec_outcome_flags(bound)
+        ):
+            return False
+        if gate.outcome_enabled and bound is not None:
+            outcomes = set((bound.submit or {}).get("outcomes") or {})
+            if not set(gate.outcome_enabled) <= outcomes:
+                return False
         if gate.node_rev_gt is not None and node.rev <= gate.node_rev_gt:
             return False
         return True
@@ -951,12 +946,31 @@ def inject_when_matches(
     return False
 
 
+def agent_bound_spec(root: Path, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> Spec | None:
+    """Bound spec for inject_when: writers use produces; others use legacy inference."""
+    if specs:
+        bound = bound_spec_for_agent(node, agent, specs)
+        if bound is not None:
+            return bound
+    from backend.workflow.legacy_binding_adapter import infer_spec_ref, resolve_spec_ref
+
+    ref, _ = infer_spec_ref(node, agent)
+    if ref is None:
+        return None
+    try:
+        path = resolve_spec_ref(node, agent, ref, root=root)
+        return load_spec(root, path)
+    except ConfigError:
+        return None
+
+
 def load_global_rules(
     root: Path,
     role: str | None = None,
     *,
     node: Node | None = None,
     agent: str | None = None,
+    specs: dict[str, Spec] | None = None,
 ) -> list[Rule]:
     """Load global rules.
 
@@ -972,7 +986,8 @@ def load_global_rules(
     if node is not None and agent is not None:
         role = node.role(agent)
         rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
-        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when, bound=None)]
+        bound = agent_bound_spec(root, node, agent, specs)
+        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when, bound=bound)]
     elif role is not None:
         rules = [r for r in rules if r.applies_to is None or role in r.applies_to]
         rules = [r for r in rules if r.inject_when is None]

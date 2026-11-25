@@ -1,15 +1,13 @@
-"""Submit schemas shared by the submit MCP and the host (WORKFLOW_DESIGN §3): both validate every submit.
-
-``validate(kind, payload, context)`` returns a list of human-readable errors (empty = accepted).
-``context`` (the JSON the host writes to WORKFLOW_SUBMIT_CONTEXT) carries:
-  artifacts_root, produces [{path, schema}], redo_targets {node: [produce rel paths]}, executor_last {status...}|null.
-"""
+"""Submit validation: P5 evaluate path + legacy replay compat + MCP flat schema (HEAD 50662373)."""
 from __future__ import annotations
 
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
+from harness.tools.shared.spec_runtime.submit_tool import decision_to_errors, document_to_binding
 
 _STR = {"type": "string"}
 EXECUTOR_SCHEMA: dict[str, Any] = {"oneOf": [
@@ -45,6 +43,49 @@ REVIEWER_SCHEMA: dict[str, Any] = {"oneOf": [
 SCHEMAS = {"artifact": EXECUTOR_SCHEMA, "verdict": REVIEWER_SCHEMA}
 FIELD = {"artifact": "status", "verdict": "verdict"}
 _REV = re.compile(r"\.rev\d+(?=\.|/|$)")
+_ARRAY_FIELDS = ("artifacts", "issues")
+
+_ALL_ARTIFACT = ["done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"]
+_ALL_VERDICT = ["approve", "reject", "approve_redo_upstream", "terminate"]
+
+_NULL_STR = {"anyOf": [{"type": "string"}, {"type": "null"}], "default": None}
+_NULL_STR_LIST = {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}], "default": None}
+_NULL_ISSUES = {"anyOf": [{"type": "array", "items": _ISSUE}, {"type": "null"}], "default": None}
+
+
+def mcp_flat_input_schema(kind: Literal["artifact", "verdict"], route_enum: list[str] | None = None) -> dict[str, Any]:
+    """HEAD ``50662373`` list_tools shape: flat properties, only route enum may narrow."""
+    if kind == "verdict":
+        enum = sorted(route_enum or _ALL_VERDICT)
+        return {
+            "type": "object",
+            "title": "submitArguments",
+            "required": ["verdict"],
+            "properties": {
+                "verdict": {"type": "string", "title": "Verdict", "enum": enum},
+                "summary": {**_NULL_STR, "title": "Summary"},
+                "issues": {**_NULL_ISSUES, "title": "Issues"},
+                "comment": {**_NULL_STR, "title": "Comment"},
+                "reason": {**_NULL_STR, "title": "Reason"},
+            },
+        }
+    enum = sorted(route_enum or _ALL_ARTIFACT)
+    return {
+        "type": "object",
+        "title": "submitArguments",
+        "required": ["status"],
+        "properties": {
+            "artifact": {**_NULL_STR, "title": "Artifact"},
+            "artifacts": {**_NULL_STR_LIST, "title": "Artifacts"},
+            "evidence": {**_NULL_STR, "title": "Evidence"},
+            "field": {**_NULL_STR, "title": "Field"},
+            "reason": {**_NULL_STR, "title": "Reason"},
+            "requested_change": {**_NULL_STR, "title": "Requested Change"},
+            "status": {"type": "string", "title": "Status", "enum": enum},
+            "summary": {**_NULL_STR, "title": "Summary"},
+            "target_node": {**_NULL_STR, "title": "Target Node"},
+        },
+    }
 
 
 def _schema_errors(kind: str, payload: dict) -> list[str]:
@@ -61,7 +102,6 @@ def _schema_errors(kind: str, payload: dict) -> list[str]:
 
 
 def produce_errors(produces: list[dict]) -> list[str]:
-    """Deliverables must exist (non-empty) and match the spec schema."""
     errors: list[str] = []
     for item in produces:
         path = Path(item["path"])
@@ -96,18 +136,7 @@ def _norm(entry: str, root: str) -> str:
     return p.strip("/")
 
 
-
-_ARRAY_FIELDS = ("artifacts", "issues")
-
-
 def coerce_stringified_arrays(payload: dict) -> dict:
-    """If an array field arrived as a JSON-array string, parse it to a real list.
-
-    Models (esp. Tongji/Qwen) often stringify arrays; the pi-runtime prepareArguments
-    hook fixes the common path, and this keeps host re-validate / direct MCP calls safe.
-    Non-array parse results and bad JSON are left unchanged so schema still rejects clearly.
-    Does not touch write/edit ``content``.
-    """
     out = dict(payload)
     for key in _ARRAY_FIELDS:
         value = out.get(key)
@@ -124,9 +153,56 @@ def coerce_stringified_arrays(payload: dict) -> dict:
             out[key] = parsed
     return out
 
+
+def validate_compat(
+    payload: dict,
+    context: dict | None,
+    *,
+    binding_doc: dict | None = None,
+    check_files: bool = True,
+) -> list[str]:
+    ctx = context or {}
+    if binding_doc is None and ctx.get("protocol") == 3:
+        return []
+    if binding_doc is None:
+        return []
+    from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env
+
+    root = repo_root_from_env()
+    binding = document_to_binding(root, binding_doc)
+    dec = evaluate(binding, payload, ctx, check_files=check_files)
+    return decision_to_errors(dec)
+
+
 def validate(kind: str, payload: dict, context: dict | None = None, *, check_files: bool = True) -> list[str]:
+    """Legacy signature; delegates to evaluate when protocol 3 work_context is present."""
     ctx = context or {}
     payload = coerce_stringified_arrays(payload)
+    if ctx.get("protocol") == 3 and ctx.get("binding_hash"):
+        binding_doc = ctx.get("_binding_doc")
+        if binding_doc:
+            return validate_compat(payload, ctx, binding_doc=binding_doc, check_files=check_files)
+        from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env, document_to_binding
+
+        spec_path = (ctx.get("spec") or {}).get("path") if isinstance(ctx.get("spec"), dict) else None
+        if not spec_path:
+            edges = ctx.get("routes") or []
+            whens = [r.get("when") for r in edges if isinstance(r, dict)]
+            if whens:
+                binding_doc = {
+                    "protocol": 3,
+                    "spec": {"path": spec_path or ctx.get("spec_id", "")},
+                    "route_field": "status" if kind == "artifact" else "verdict",
+                    "outcomes": {w: {} for w in whens if w},
+                    "tool": {"input_schema": {}},
+                    "binding_hash": ctx.get("binding_hash"),
+                }
+        if binding_doc:
+            root = repo_root_from_env()
+            binding = document_to_binding(root, binding_doc)
+            dec = evaluate(binding, payload, ctx, check_files=check_files)
+            return decision_to_errors(dec)
+
     errors = _schema_errors(kind, payload)
     if errors:
         return errors
@@ -145,12 +221,16 @@ def validate(kind: str, payload: dict, context: dict | None = None, *, check_fil
             targets: dict[str, list[str]] = ctx.get("redo_targets") or {}
             target = payload["target_node"]
             if target not in targets:
-                errors.append(f"target_node {target!r} 不可回溯：只能是本次运行中位于当前节点之前且允许回溯的节点 "
-                              f"({', '.join(targets) or '无'})")
+                errors.append(
+                    f"target_node {target!r} 不可回溯：只能是本次运行中位于当前节点之前且允许回溯的节点 "
+                    f"({', '.join(targets) or '无'})"
+                )
             else:
                 want = _REV.sub("", _norm(payload["artifact"], root))
                 if want not in targets[target]:
-                    errors.append(f"artifact {payload['artifact']!r} 不是 {target} 的交付物 ({', '.join(targets[target])})")
+                    errors.append(
+                        f"artifact {payload['artifact']!r} 不是 {target} 的交付物 ({', '.join(targets[target])})"
+                    )
     else:
         last = ctx.get("executor_last") or {}
         if not isinstance(last, dict):

@@ -93,38 +93,22 @@ def test_free_agent_keys_and_inline_checker(wf_root):
     assert node.role("writer") == "executor" and node.role("checker") == "reviewer"
 
 
-def test_artifact_agent_must_be_reachable_from_start(wf_root):
-    """start may be an assistant; the sole artifact agent must still be reachable before done."""
-    flow = {"start": "reviewer", "edges": [
-        {"from": "reviewer", "when": "approve", "to": "done"},
-        {"from": "reviewer", "when": "reject", "to": "failed"},
-        {"from": "reviewer", "when": "terminate", "to": "failed"},
-        {"from": "reviewer", "when": "approve_redo_upstream", "to": "failed"},
-        {"from": "executor", "when": "done", "to": "done"},
-        {"from": "executor", "when": "blocked", "to": "blocked"},
-        {"from": "executor", "when": "redo_upstream", "to": "failed"},
-    ]}
-    make_node(wf_root, "a", flow=flow)
-    with pytest.raises(ConfigError, match=r"a\.yaml:\d+: artifact agent 'executor' is not reachable"):
-        load_node(wf_root, node_ref("a"))
+def test_assistant_may_use_when_edges(wf_root):
+    flow = default_flow({"orchestrator": 1, "executor": 1, "reviewer": 1})
+    make_node(wf_root, "a", flow=flow,
+              agents={"orchestrator": "orchestrator", "executor": {"prompt": "写产物。"}, "reviewer": "reviewer"})
+    node = load_node(wf_root, node_ref("a"))
+    whens = [e.when for e in node.flow.edges if e.from_ == "executor"]
+    assert "done" in whens and "blocked" in whens
 
 
-def test_exactly_one_artifact_agent_required(wf_root):
-    """DELIVERY_PRIMARY_AGENT §3/§8: each node has exactly one deliver.submit: artifact."""
-    helper = {"prompt": "查资料。", "deliver": {"submit": "artifact"}}
+def test_at_least_one_edge_to_done_required(wf_root):
     flow = {"start": "executor", "edges": [
-        {"from": "executor", "when": "done", "to": "done"},
         {"from": "executor", "when": "blocked", "to": "blocked"},
-        {"from": "helper", "when": "done", "to": "done"},
-        {"from": "helper", "when": "blocked", "to": "blocked"}]}
-    make_node(wf_root, "a", flow=flow, agents={"executor": "executor", "helper": helper})
-    with pytest.raises(ConfigError, match=r"a\.yaml:\d+: node must have exactly one artifact agent.*found 2"):
+    ]}
+    make_node(wf_root, "a", flow=flow, agents={"executor": "executor"})
+    with pytest.raises(ConfigError, match=r"a\.yaml:\d+: flow (cannot reach done|needs at least one edge to done)"):
         load_node(wf_root, node_ref("a"))
-    # zero artifact agents: start is reviewer-only
-    make_node(wf_root, "b", flow={"start": "reviewer", "edges": [{"from": "reviewer", "when": "approve", "to": "done"}]},
-              agents={"reviewer": "reviewer"})
-    with pytest.raises(ConfigError, match=r"b\.yaml:\d+: node must have exactly one artifact agent.*found 0"):
-        load_node(wf_root, node_ref("b"))
 
 
 def test_rev_is_host_set(wf_root):

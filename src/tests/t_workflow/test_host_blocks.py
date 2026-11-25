@@ -24,11 +24,7 @@ def _trio(wf_root):
         produces=[{"spec": spec_ref("summary"), "path": "summary/s.md"}],
         agents={
             "orchestrator": "orchestrator",
-            "executor": {
-                "title": "角色：写作者（助手）",
-                "prompt": "按交付要求撰写产物，本角色无交卷。",
-                "access": {"read": {"knowledge": True, "artifacts": True}, "write": {"produces": True}},
-            },
+            "executor": "executor",
             "reviewer": "reviewer",
         },
     )
@@ -47,7 +43,8 @@ def test_reject_opens_rework_approve_closes(wf_root, monkeypatch):
         captured.append({"agent": agent, "attempt": attempt, "feedback": feedback, "prompt": prompt})
         return prompt
 
-    reject_payload = json.loads(BOM_REJECT.read_text(encoding="utf-8"))
+    reject_raw = json.loads(BOM_REJECT.read_text(encoding="utf-8"))
+    reject_payload = {k: reject_raw[k] for k in ("verdict", "issues") if k in reject_raw}
     issue_token = reject_payload["issues"][0]["problem"]
 
     class Script:
@@ -66,11 +63,22 @@ def test_reject_opens_rework_approve_closes(wf_root, monkeypatch):
                 verdict = next(self.reviews)
                 if verdict == "reject":
                     return TurnResult(submit=reject_payload)
-                return TurnResult(submit=json.loads(BOM_APPROVE.read_text(encoding="utf-8")))
-            dest = ws / "artifacts" / "summary" / "s.md"
+                return TurnResult(submit={"verdict": "approve", "comment": "ok"})
+            from backend.workflow import layout
+
+            dest = layout.produce_target(ws, req.node, "summary/s.md")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text("draft", encoding="utf-8")
-            return TurnResult(submit=None)
+            submit = {"status": "done", "summary": "wrote", "artifacts": ["summary/s.md"]}
+            path = (
+                layout.node_dir(ws, req.node.run_key)
+                / req.agent
+                / f"attempt_{req.attempt}"
+                / "submit.json"
+            )
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(submit, ensure_ascii=False), encoding="utf-8")
+            return TurnResult(submit=submit, submit_path=path)
 
     monkeypatch.setattr("backend.workflow.node_graph.review_claims_gate_errors", lambda *_a, **_k: [])
     ctx = NodeContext(
@@ -82,6 +90,7 @@ def test_reject_opens_rework_approve_closes(wf_root, monkeypatch):
         events=EventLog(ws),
         host_checks=lambda _n: [],
         retry_interval=0,
+        repo_root=wf_root,
     )
     outcome = NodeGraph(node, ctx).run()
     assert outcome.kind == "passed"

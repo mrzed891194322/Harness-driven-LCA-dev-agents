@@ -46,6 +46,12 @@ _TCP_LOOPBACK = re.compile(r"^tcp://127\.0\.0\.1:(\d+)$")
 
 EventHandler = Callable[[str, dict[str, Any]], None]
 
+PROTOCOL_VERSION = 2
+
+
+class RuntimeProtocolMismatch(SessionError):
+    """pi-runtime NDJSON protocol version does not match this client."""
+
 # Runtime errors whose message looks like a network/model-endpoint outage are
 # retryable; everything else (bad params, unknown session, model refusal,
 # missing files) is surfaced as-is so it is not misreported as a connection issue.
@@ -346,7 +352,17 @@ class PiRuntimeClient:
             info = self._call(conn, "client.hello", {"label": self.label}, timeout=10.0)
             if isinstance(info, dict) and info.get("pid"):
                 self.runtime_pid = int(info["pid"])
+        self._verify_protocol(conn)
         return conn
+
+    def _verify_protocol(self, conn: _Connection) -> None:
+        version = self._call(conn, "protocol.version", {}, timeout=10.0)
+        actual = version.get("version") if isinstance(version, dict) else None
+        if actual != PROTOCOL_VERSION:
+            self._drop(conn, "protocol version mismatch", grace=0)
+            raise RuntimeProtocolMismatch(
+                f"pi-runtime 协议版本不匹配：期望 {PROTOCOL_VERSION}，实际 {actual}；需重启 pi-runtime"
+            )
 
     def _open(self) -> _Connection:
         if self.private:

@@ -1,0 +1,13 @@
+start: orchestrator
+edges:
+  - {from: orchestrator, when: assign_executor, to: executor}
+  - {from: executor, when: done, to: orchestrator, max: 5}
+  - {from: executor, when: blocked, to: orchestrator, max: 3}
+  - {from: orchestrator, when: assign_reviewer, to: reviewer}
+  - {from: reviewer, when: approve, to: orchestrator, max: 5}
+  - {from: reviewer, when: reject, to: orchestrator, max: 3}
+  - {from: reviewer, when: approve_redo_upstream, to: redo_upstream}
+  - {from: reviewer, when: terminate, to: failed}
+  - {from: orchestrator, when: done, to: done}
+  - {from: orchestrator, when: blocked, to: blocked}
+  - {from: orchestrator, when: redo_upstream, to: reviewer, max: 2}

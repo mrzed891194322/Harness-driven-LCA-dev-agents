@@ -22,7 +22,7 @@ export interface SettlePolicy {
   model_retry_delays_s: number[];
   node?: string;
   agent?: string;
-  /** When false (assistant), turn may end without submit. Default true. */
+  /** Legacy host flag; settle sessions always require submit. */
   require_submit?: boolean;
   /**
    * When true (T2/T3 01 and 04): at turn == max_turns, natural provider stop may end;
@@ -238,7 +238,6 @@ export class SettleGuard {
   /** agent_before_settle handler body. */
   async beforeSettle(): Promise<{ entries?: any[]; continue?: boolean } | undefined> {
     if (this.abortReason || this.submitted()) return undefined;
-    if (this.policy.require_submit === false) return undefined; // assistant: no submit required
     if (this.lastError) {
       // A provider error is not a missing submit: retry after a wait without spending a nudge.
       const err = this.lastError;

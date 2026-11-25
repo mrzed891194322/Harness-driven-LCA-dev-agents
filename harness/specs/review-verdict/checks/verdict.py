@@ -9,6 +9,8 @@ def approve_preconditions(ctx: CheckContext) -> list[Finding]:
         return [Finding("review_mode_invalid", "block", "审查未处于 review 模式")]
     gate = ctx.node_gate(purpose="review_approve")
     if gate.block_count:
+        if gate.items:
+            return list(gate.items)
         return [
             Finding("review_approve_blocked", "block", f"审查批准门禁未通过（{gate.block_count} 项）")
         ]

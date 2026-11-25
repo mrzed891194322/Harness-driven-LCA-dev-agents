@@ -7,7 +7,6 @@ import pytest
 
 from backend.workflow.config import ConfigError, load_spec
 from harness.tools.shared.spec_runtime.package import (
-    canonical_package_hash,
     load_spec_package,
     resolve_package_dir,
     scan_spec_id_conflicts,
@@ -23,8 +22,7 @@ def test_load_pkg_workspace_ok():
     assert spec.format == "package"
     assert spec.form == "workspace"
     assert set(spec.outputs) == {"main", "extra"}
-    assert spec.package_hash
-    assert spec.rules_hash
+    assert "package_hash" not in type(spec).model_fields
 
 
 def test_load_pkg_receipt_ok():
@@ -62,11 +60,39 @@ def test_dual_presence_conflict():
     assert any("conflict-id" in e for e in errors)
 
 
-def test_package_hash_stable():
-    pkg = FIXTURES / "pkg_workspace_ok"
-    h1 = canonical_package_hash(pkg)
-    h2 = canonical_package_hash(pkg)
-    assert h1 == h2
+def test_conflict_scan_deterministic():
+    roots = [FIXTURES / "dual_presence"]
+    assert scan_spec_id_conflicts(REPO, roots) == scan_spec_id_conflicts(REPO, roots)
+
+
+def test_conflict_scan_tests_tree_ignored(tmp_path: Path):
+    """Differences only under tests/ or .pyc must not count as conflicting content."""
+
+    def write_pkg(base: Path, tests_extra: str) -> None:
+        pkg = base / "same-body"
+        pkg.mkdir(parents=True)
+        (pkg / "spec.yaml").write_text(
+            "id: same-body\nformat: spec-package/v1\n"
+            "delivery:\n  form: receipt\n"
+            "submit:\n  template: template/submit.schema.json\n  route_field: status\n"
+            "prompt: prompt.md\nchecks:\n  - entry: checks/always_ok.py:check\n",
+            encoding="utf-8",
+        )
+        (pkg / "prompt.md").write_text("p", encoding="utf-8")
+        (pkg / "template").mkdir()
+        (pkg / "template/submit.schema.json").write_text("{}", encoding="utf-8")
+        (pkg / "checks").mkdir()
+        (pkg / "checks/always_ok.py").write_text("def check(*a, **k):\n    return []\n", encoding="utf-8")
+        (pkg / "tests").mkdir()
+        (pkg / "tests" / "extra.txt").write_text(tests_extra, encoding="utf-8")
+        (pkg / "__pycache__").mkdir()
+        (pkg / "__pycache__/junk.pyc").write_bytes(b"\x00")
+
+    root = tmp_path
+    write_pkg(root / "a", "a")
+    write_pkg(root / "b", "b")
+    errors = scan_spec_id_conflicts(root, [root / "a", root / "b"])
+    assert errors == []
 
 
 def test_render_package_variable():

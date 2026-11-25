@@ -7,7 +7,12 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from backend.workflow.config import Node as _Node
+else:
+    _Node = object
 
 from backend.workflow.config import Spec
 _LEGACY_WRITER = Path(__file__).with_name("legacy_writer_submit.json")
@@ -32,7 +37,6 @@ class SpecBinding:
                 "id": self.spec.id,
                 "version": self.spec.version,
                 "path": self.spec.path,
-                "package_hash": self.spec.package_hash,
                 "form": self.spec.form,
                 "review_target": self.review_target,
             },
@@ -142,3 +146,30 @@ def compile_binding(
 ALL_ARTIFACT_OUTCOMES = ["done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"]
 ALL_VERDICT_OUTCOMES = ["approve", "reject", "approve_redo_upstream", "terminate"]
 ALL_HANDOFF_OUTCOMES = ["done", "blocked"]
+
+
+def binding_out_edges(node: _Node, agent: str, spec: Spec) -> list[str]:
+    edges = [e.when for e in node.outgoing(agent) if e.when]
+    if edges:
+        return edges
+    sid = spec.id
+    if sid == "orchestrate":
+        return list(ALL_ARTIFACT_OUTCOMES)
+    if sid == "review-verdict":
+        return list(ALL_VERDICT_OUTCOMES)
+    if sid == "exec-handoff":
+        return list(ALL_HANDOFF_OUTCOMES)
+    return edges
+
+
+def binding_document(root: Path, node: _Node, agent: str) -> dict[str, Any]:
+    """Normalized spec_binding.json body (matches snapshot_prompts)."""
+    spec = node.spec_binding(root, agent)
+    edges = binding_out_edges(node, agent, spec)
+    binding = compile_binding(spec, edges, root=root)
+    doc = binding.to_dict()
+    doc["agent"] = agent
+    doc["node_id"] = node.id
+    if not doc["tool"].get("description"):
+        doc["tool"]["description"] = f"submit routes: {', '.join(sorted(binding.outcomes))}"
+    return doc

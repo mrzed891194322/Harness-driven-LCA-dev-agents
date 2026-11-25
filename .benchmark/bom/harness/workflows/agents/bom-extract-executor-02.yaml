@@ -1,7 +1,8 @@
 title: BOM extract · executor（02 · 技能与工具工作流）
+spec: {from: produces}
 prompt: |-
   按 <plan> 与共同抽取口径写指定 claims；依 bom-claims-flow-02 完成清单、取证、自查和返工。
-  本角色无交卷，不调用 mcp__submit__submit；写完结束回合。
+  写完后调用 `mcp__submit__submit`，以 `done`（`summary` + `artifacts`）交回编排者；受阻用 `blocked`（`reason` ≥20 字）。
 access:
   read:
     knowledge: true
