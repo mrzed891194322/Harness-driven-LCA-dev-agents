@@ -28,7 +28,13 @@ submit:
     assign_reviewer:
       pattern: "^assign_reviewer$"
       optional: [summary]
+    assign_dispatch:
+      pattern: "^assign_.+$"
+      optional: [summary, task]
+      forward:
+        tag: task
+        fields: [task]
 checks:
   - entry: checks/dispatch.py:task_well_formed
     severity: block
-    "on": [assign_executor, assign_reviewer]
+    "on": [assign_executor, assign_reviewer, assign_dispatch]

@@ -171,5 +171,34 @@ def node_dirs() -> tuple[Path, ...]:
     return NODE_SCAN_DIRS
 
 
+_EXTRA_SPEC_SCAN_DIRS: list[Path] = []
+
+
+def append_spec_scan_dirs(rel: Path | str) -> None:
+    """Test-only hook: extra directories scanned for spec packages (repo-root-relative)."""
+    _EXTRA_SPEC_SCAN_DIRS.append(Path(rel))
+
+
+def reset_extra_spec_scan_dirs() -> None:
+    _EXTRA_SPEC_SCAN_DIRS.clear()
+
+
+def spec_scan_dirs() -> tuple[Path, ...]:
+    return SPEC_SCAN_DIRS + tuple(_EXTRA_SPEC_SCAN_DIRS)
+
+
 def spec_dirs() -> tuple[Path, ...]:
-    return SPEC_SCAN_DIRS
+    return spec_scan_dirs()
+
+
+def results_area_dir(workspace: Path, node_id: str, agent: str, node_or_id=None) -> Path:
+    root = artifacts_root_for_submit(workspace, node_or_id or node_id)
+    return root / "_results" / getattr(node_or_id, "run_key", node_id) / agent
+
+
+def results_area_write_glob(workspace: Path, node_id: str, agent: str, node_or_id=None) -> str:
+    return str(results_area_dir(workspace, node_id, agent, node_or_id)) + "/**"
+
+
+def result_snapshot_path(workspace: Path, node_run_key: str, round_no: int, agent: str, sha8: str) -> Path:
+    return node_dir(workspace, node_run_key) / "results" / f"{int(round_no)}-{agent}-{sha8}.json"

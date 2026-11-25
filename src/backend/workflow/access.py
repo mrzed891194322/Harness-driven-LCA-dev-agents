@@ -31,6 +31,8 @@ class Scope:
     denied_write_globs: list[str]
     toggles: dict[str, bool] = field(default_factory=dict)
     locked: tuple[str, ...] = LOCKED
+    denied_read_globs: list[str] = field(default_factory=list)
+    result_read_grants: list[str] = field(default_factory=list)
 
 
 def produce_dir(path: str) -> str:
@@ -81,11 +83,29 @@ def node_uses_run_checklist(root: Path, node: Node) -> bool:
     return False
 
 
+def _is_results_consumer(root: Path, node: Node, agent: str) -> bool:
+    from harness.tools.shared.spec_runtime.binding import binding_out_edges, compile_binding
+
+    for edge in node.flow.edges:
+        if edge.to != agent or edge.from_ not in node.agents:
+            continue
+        spec = node.spec_binding(root, edge.from_)
+        if spec.form == "results":
+            binding = compile_binding(spec, binding_out_edges(node, edge.from_, spec), root=root)
+            if binding.outcomes.get(edge.when, {}).get("delivers"):
+                return True
+    return False
+
+
 def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, workspace: Path | None = None) -> Scope:
     ws = workspace or (root / layout.WORKSPACE)
     art = ws / "artifacts"
     agent = node.agents[agent_key]
     toggles = merge_toggles(agent_access, agent.access)
+    try:
+        bound_form = node.spec_binding(root, agent_key).form
+    except Exception:  # noqa: BLE001
+        bound_form = "workspace"
 
     bom_extract = layout.node_uses_run_deliverables(node)
     read = {
@@ -130,6 +150,15 @@ def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, 
     read.add(str(root / ".benchmark/schemas") + "/**")
     if not bom_extract:
         read.add(str(root / "harness/rules") + "/**")
+    snapshot_glob = str(layout.node_dir(ws, node.run_key) / "results") + "/**"
+    denied_read = [str(base / "_results") + "/**" for base in (art, layout.run_deliverables_root(ws))]
+    denied_read.append(str(ws / "runs" / "*" / "results") + "/**")
+    result_grants = []
+    if _is_results_consumer(root, node, agent_key):
+        read.add(snapshot_glob)
+        result_grants.append(snapshot_glob)
+    else:
+        denied_read.append(snapshot_glob)
 
     write: set[str] = set()
     notes_glob = layout.agent_intermediate_write_glob(ws, node, node.run_key, agent_key)
@@ -146,7 +175,14 @@ def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, 
     else:
         # reviewer / primary orch / other non-writers: notes dir only
         write.add(notes_glob)
-    denied = [str(art / "plan") + "/**"]  # lock 1 beats everything
+    if bound_form == "results":
+        own_results = layout.results_area_write_glob(ws, node.id, agent_key, node)
+        write.add(own_results)
+        result_grants.append(own_results)
+    denied = [
+        str(art / "plan") + "/**",
+        str(layout.node_dir(ws, node.run_key) / "results") + "/**",
+    ]
     if node.rev:
         # rev k: originals and other revs in the produce dirs are write-denied; only rev k is writable
         from backend.workflow.revisions import split
@@ -156,4 +192,5 @@ def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, 
             for item in sorted(parent.iterdir()) if parent.is_dir() else []:
                 if split(item.name)[1] != node.rev:
                     denied.append(str(item) + ("/**" if item.is_dir() else ""))
-    return Scope(sorted(read), sorted(write), denied, toggles)
+    return Scope(sorted(read), sorted(write), denied, toggles,
+                 denied_read_globs=denied_read, result_read_grants=result_grants)

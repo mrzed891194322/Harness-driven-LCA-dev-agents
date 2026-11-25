@@ -329,6 +329,9 @@ class Runner:
             ev.emit("node_clear", previous=prev.get("status"))
         shutil.rmtree(layout.node_dir(self.ws, item.key), ignore_errors=True)
         revisions.clear(self.art, base, item.rev)
+        res_parent = layout.artifacts_root_for_submit(self.ws, base) / "_results" / item.key
+        if res_parent.is_dir():
+            shutil.rmtree(res_parent, ignore_errors=True)
         node = revisions.at_rev(self.art, base, item.rev)
         errors = requires_errors(self.art, node)
         if errors:

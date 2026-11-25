@@ -59,14 +59,34 @@ def _binding_hash(body: dict[str, Any]) -> str:
     return hashlib.sha256(_canonical(body).encode("utf-8")).hexdigest()
 
 
-def _outcome_enabled(name: str, meta: dict[str, Any], enabled: set[str]) -> bool:
-    if name in enabled:
-        return True
+def _pattern_meta(meta: dict[str, Any]) -> re.Pattern[str] | None:
     pattern = meta.get("pattern")
-    if isinstance(pattern, str):
-        rx = re.compile(pattern)
-        return any(rx.fullmatch(x) for x in enabled)
-    return False
+    if isinstance(pattern, str) and pattern.strip():
+        return re.compile(pattern)
+    return None
+
+
+def _claim_extra_outcomes(
+    outcomes_raw: dict[str, dict[str, Any]],
+    enabled: set[str],
+    compiled: dict[str, dict[str, Any]],
+) -> None:
+    """Attach pattern-only outcomes to flow ``when`` values not already claimed (e.g. assign_searcher)."""
+    patterns: list[tuple[str, re.Pattern[str], dict[str, Any]]] = []
+    for name, meta in outcomes_raw.items():
+        if not isinstance(meta, dict):
+            continue
+        rx = _pattern_meta(meta)
+        if rx is None:
+            continue
+        patterns.append((name, rx, meta))
+    for edge in sorted(enabled):
+        if edge in compiled:
+            continue
+        for _name, rx, meta in patterns:
+            if rx.fullmatch(edge):
+                compiled[edge] = copy.deepcopy(meta)
+                break
 
 
 def _legacy_writer_overlay(spec: Spec) -> dict[str, Any]:
@@ -99,9 +119,9 @@ def compile_binding(
     for name, meta in outcomes_raw.items():
         if not isinstance(meta, dict):
             continue
-        if not _outcome_enabled(name, meta, enabled):
-            continue
-        compiled_outcomes[name] = copy.deepcopy(meta)
+        if name in enabled:
+            compiled_outcomes[name] = copy.deepcopy(meta)
+    _claim_extra_outcomes(outcomes_raw, enabled, compiled_outcomes)
     template_path = submit.get("template")
     properties: dict[str, Any] = {}
     if template_path and spec.path and root is not None:

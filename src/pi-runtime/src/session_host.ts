@@ -47,6 +47,7 @@ import { exportTranscript, type TranscriptState } from "./transcript.js";
 import { SettleGuard, settlePolicyOf } from "./settle_guard.js";
 import { installSubmitBoundary } from "./submit_boundary.js";
 import { installArgCoerceOnSession } from "./arg_coerce.js";
+import { installGuardedReadToolsOnSession } from "./guarded_read_tools.js";
 
 const PROTOCOL_VERSION = 2;
 
@@ -391,12 +392,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   const settle = settlePolicy ? new SettleGuard(settlePolicy) : null;
   const secrets = knownSecrets(spec);
   let sessionRef: AgentSession | null = null;
-  const guard = new PathGuard({
-    sessionKey: spec.session_key,
-    cwd,
-    readGlobs: spec.permission_policy.allowed_read_globs ?? [],
-    writeGlobs: spec.permission_policy.allowed_write_globs ?? [],
-    deniedWriteGlobs: spec.permission_policy.denied_write_globs ?? [],
+  const guard = PathGuard.fromLaunchSpec(spec, {
     logFile: guardLogPath(spec),
     notify: (record) => guardSink.emit?.(record),
   });
@@ -419,7 +415,10 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
         });
         // MCP may re-register tools after connect/reconnect; re-wrap prepareArguments.
         pi.on("mcp_servers_change", () => {
-          if (sessionRef) installArgCoerceOnSession(sessionRef);
+          if (sessionRef) {
+            installArgCoerceOnSession(sessionRef);
+            installGuardedReadToolsOnSession(sessionRef, guard, cwd);
+          }
         });
         hooks.guardMounted = true;
         if (settle) {
@@ -489,6 +488,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   // Stringified JSON arrays (e.g. artifacts: '["path"]') must become real arrays
   // before pi-ai validateToolArguments — attach prepareArguments on every tool.
   installArgCoerceOnSession(session);
+  installGuardedReadToolsOnSession(session, guard, cwd);
   sessionRef = session;
   let effective: Record<string, unknown>;
   try {

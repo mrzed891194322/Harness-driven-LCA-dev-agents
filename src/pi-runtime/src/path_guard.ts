@@ -11,11 +11,13 @@
  * deniedWriteGlobs (official deliverable paths only spec_mcp may write) beat writeGlobs.
  * Empty scopes deny everything (fail closed).
  */
+import type { SessionLaunchSpec } from "./spec.generated.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 export const READ_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const BROWSE_TOOLS = new Set(["grep", "find", "ls"]);
 export const WRITE_TOOLS = new Set(["write", "edit"]);
 
 export interface GuardRecord {
@@ -33,10 +35,13 @@ export interface GuardRecord {
 export interface PathGuardOptions {
   sessionKey: string;
   cwd: string;
+  workspaceRoot?: string;
   readGlobs: string[];
   writeGlobs: string[];
   /** Write-denied even inside writeGlobs (spec_mcp-owned deliverable paths). */
   deniedWriteGlobs?: string[];
+  deniedReadGlobs?: string[];
+  resultReadGrants?: string[];
   /** Where denial / bash records are appended (JSONL). */
   logFile?: string;
   /** Extra live sink (e.g. turn.event to the host). */
@@ -44,14 +49,16 @@ export interface PathGuardOptions {
 }
 
 /** Real path of `p`; for a missing target, realpath the deepest existing ancestor. */
-export function realResolve(p: string): string {
+function resolveExistingAncestor(p: string, strict: boolean): string | undefined {
   let current = path.resolve(p);
   const rest: string[] = [];
   for (;;) {
     try {
       const real = fs.realpathSync.native(current);
       return rest.length ? path.join(real, ...rest.reverse()) : real;
-    } catch {
+    } catch (error) {
+      if (strict && ((error as NodeJS.ErrnoException).code !== "ENOENT" ||
+          fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink())) return undefined;
       const parent = path.dirname(current);
       if (parent === current) {
         return path.resolve(p);
@@ -60,6 +67,10 @@ export function realResolve(p: string): string {
       current = parent;
     }
   }
+}
+
+export function realResolve(p: string): string {
+  return resolveExistingAncestor(p, false)!;
 }
 
 /** Mirror Pi's own path handling: strip a leading '@', expand '~', resolve against cwd. */
@@ -103,18 +114,140 @@ export interface CheckResult {
 export class PathGuard {
   readonly readRoots: string[];
   readonly writeRoots: string[];
+  readonly deniedReadRoots: string[];
+  readonly resultReadRoots: string[];
   readonly deniedWriteRoots: string[];
+  private readonly workspaceBase: string;
+  private readonly realBase: string;
+
+  static fromLaunchSpec(spec: SessionLaunchSpec, sinks: Pick<PathGuardOptions, "logFile" | "notify"> = {}): PathGuard {
+    const policy = spec.permission_policy;
+    return new PathGuard({
+      sessionKey: spec.session_key,
+      cwd: spec.resource_bindings.project_root,
+      workspaceRoot: typeof spec.turn_context.workspace_root === "string" ? spec.turn_context.workspace_root : undefined,
+      readGlobs: policy.allowed_read_globs,
+      writeGlobs: policy.allowed_write_globs,
+      deniedWriteGlobs: policy.denied_write_globs,
+      deniedReadGlobs: policy.denied_read_globs,
+      resultReadGrants: policy.result_read_grants,
+      ...sinks,
+    });
+  }
 
   constructor(private readonly opts: PathGuardOptions) {
-    this.readRoots = rootsFromGlobs(opts.readGlobs);
+    const base = path.resolve(opts.workspaceRoot ?? opts.cwd);
+    const realBase = realResolve(base);
+    this.workspaceBase = base;
+    this.realBase = realBase;
+    const invalidGrants = new Set<string>();
+    this.resultReadRoots = [];
+    for (const glob of opts.resultReadGrants ?? []) {
+      const root = path.resolve(base, glob.replace(/\/\*\*$/, ""));
+      const resolved = realResolve(root);
+      const expected = isInside(root, [base]) ? path.join(realBase, path.relative(base, root)) : root;
+      if (resolved === expected) this.resultReadRoots.push(resolved);
+      else invalidGrants.add(root);
+    }
+    // A redirected grant may also occur verbatim in the ordinary read/write policy.
+    const validRoot = (glob: string) => !invalidGrants.has(path.resolve(base, glob.replace(/\/\*\*$/, "")));
+    this.readRoots = rootsFromGlobs(opts.readGlobs.filter(validRoot));
     // Anything writable is also readable.
-    this.writeRoots = rootsFromGlobs(opts.writeGlobs);
+    this.writeRoots = rootsFromGlobs(opts.writeGlobs.filter(validRoot));
+    const denies = opts.deniedReadGlobs ?? [];
+    this.deniedReadRoots = [...new Set([...rootsFromGlobs(denies),
+      ...denies.map(glob => this.workspacePath(path.resolve(base, glob.replace(/\/\*\*$/, ""))))])];
     this.deniedWriteRoots = rootsFromGlobs(opts.deniedWriteGlobs ?? []);
+  }
+
+  private workspacePath(absolute: string): string {
+    return isInside(absolute, [this.workspaceBase])
+      ? path.join(this.realBase, path.relative(this.workspaceBase, absolute)) : absolute;
+  }
+
+  private allowedByDenies(target: string, browse: boolean): boolean {
+    const requested = target.split(path.sep);
+    for (const pattern of this.deniedReadRoots) {
+      // A single "*" component matches a run key, including ones created after launch.
+      const parts = pattern.split(path.sep);
+      if (!parts.every((part, i) => i >= requested.length || part === "*" || part === requested[i])) continue;
+      if (requested.length < parts.length) {
+        if (browse) continue;  // the browsing executor prunes protected children
+        return false;
+      }
+      const deny = requested.slice(0, parts.length).join(path.sep);
+      const granted = this.resultReadRoots.some(root => isInside(target, [root]) &&
+        (isStrictlyInside(root, [deny]) || (parts.includes("*") && root === deny)));
+      if (!granted) return false;
+    }
+    return true;
+  }
+
+  canRead(target: string): boolean {
+    return isInside(target, [...this.readRoots, ...this.writeRoots]) && this.allowedByDenies(target, false);
+  }
+
+  canBrowse(target: string): boolean {
+    return isInside(target, [...this.readRoots, ...this.writeRoots]) && this.allowedByDenies(target, true);
+  }
+
+  hasDeniedDescendant(dirPath: string): boolean {
+    const parent = realResolve(dirPath).split(path.sep);
+    return this.deniedReadRoots.some(pattern => {
+      const parts = pattern.split(path.sep);
+      return parent.length < parts.length && parent.every((part, i) => parts[i] === "*" || parts[i] === part);
+    });
+  }
+
+  canTraverseEntry(entryPath: string, opts: { followDirSymlink?: boolean } = {}): boolean {
+    try {
+      // A symlink cannot make a protected entry name visible by pointing at a public file.
+      if (!this.allowedByDenies(this.workspacePath(entryPath), true)) return false;
+      const stat = fs.lstatSync(entryPath);
+      const resolved = fs.realpathSync.native(entryPath);
+      if (stat.isSymbolicLink()) {
+        return this.canRead(resolved) && (opts.followDirSymlink !== false || !fs.statSync(resolved).isDirectory());
+      }
+      return stat.isDirectory() ? this.canBrowse(resolved) : this.canRead(resolved);
+    } catch {
+      return false;
+    }
+  }
+
+  private partitionSearchTree(searchPath: string): { excluded: string[]; targets: string[] } {
+    const excluded: string[] = [];
+    const targets: string[] = [];
+    const visit = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const child = path.join(dir, entry.name);
+        const relative = path.relative(searchPath, child);
+        if (!this.canTraverseEntry(child, { followDirSymlink: false })) {
+          excluded.push(relative);
+        } else if (entry.isDirectory() && this.hasDeniedDescendant(child)) {
+          visit(child);
+        } else if (entry.isDirectory() || entry.isFile()) {
+          // Like rg's recursive walk, do not promote symlinks or devices to explicit operands.
+          targets.push(relative);
+        }
+      }
+    };
+    visit(searchPath);
+    return { excluded, targets };
+  }
+
+  collectExcludedRelatives(searchPath: string): string[] {
+    return this.partitionSearchTree(searchPath).excluded;
+  }
+
+  collectSafeSearchTargets(searchPath: string): string[] {
+    return this.partitionSearchTree(searchPath).targets;
   }
 
   check(tool: string, rawPath: string | undefined): CheckResult {
     const requested = rawPath && rawPath.trim() ? rawPath : ".";
-    const resolved = realResolve(toAbsolute(requested, this.opts.cwd));
+    const absolute = toAbsolute(requested, this.opts.cwd);
+    const resolved = resolveExistingAncestor(absolute, !WRITE_TOOLS.has(tool) && this.deniedReadRoots.length > 0);
+    if (!resolved) return { allowed: false, requested, resolved: absolute, reason: "无法解析读取路径" };
     if (WRITE_TOOLS.has(tool)) {
       if (isInside(resolved, this.deniedWriteRoots)) {
         return {
@@ -142,8 +275,10 @@ export class PathGuard {
         reason: `写入路径不在允许范围内（允许：${this.writeRoots.join(", ") || "无"}）`,
       };
     }
-    const roots = [...this.readRoots, ...this.writeRoots];
-    if (isInside(resolved, roots)) {
+    const traversesParent = this.deniedReadRoots.length > 0 && requested.split(path.sep).includes("..");
+    const browse = BROWSE_TOOLS.has(tool);
+    if (!traversesParent && this.allowedByDenies(this.workspacePath(absolute), browse) &&
+        (browse ? this.canBrowse(resolved) : this.canRead(resolved))) {
       return { allowed: true, requested, resolved };
     }
     return {
@@ -154,9 +289,9 @@ export class PathGuard {
     };
   }
 
-  /** Default directory for grep/find/ls called without a path: first read root. */
+  /** Default directory for grep/find/ls called without a path. */
   defaultSearchRoot(): string | null {
-    return this.readRoots[0] ?? null;
+    return this.readRoots.find(root => this.canBrowse(root)) ?? this.writeRoots.find(root => this.canBrowse(root)) ?? null;
   }
 
   record(entry: Omit<GuardRecord, "ts" | "session_key">): void {
@@ -222,7 +357,7 @@ export class PathGuard {
       // Interpreter / system binaries are not data reads.
       if (/^\/(usr|bin|sbin|lib|lib64|etc\/alternatives|dev\/null|proc\/self)\b/.test(token)) continue;
       const resolved = realResolve(toAbsolute(token, this.opts.cwd));
-      if (!isInside(resolved, [...this.readRoots, ...this.writeRoots])) {
+      if (!this.check("read", resolved).allowed) {
         out.push({ requested: token, resolved });
       }
     }

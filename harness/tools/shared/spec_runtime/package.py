@@ -51,7 +51,7 @@ def _forbid_escape(rel: str, *, where: str) -> None:
 
 def _rel_pkg(pkg_dir: Path, member: str) -> Path:
     target = (pkg_dir / member).resolve()
-    if not str(target).startswith(str(pkg_dir.resolve())):
+    if not target.is_relative_to(pkg_dir.resolve()):
         raise ConfigError(f"{pkg_dir}: path escapes package directory: {member!r}")
     return target
 
@@ -154,7 +154,11 @@ def _normalize_checks(raw: list[Any]) -> list[dict[str, Any]]:
         entry = item.get("entry")
         if not entry:
             raise ConfigError("each check needs entry: checks/x.py:fn")
-        out.append(dict(item))
+        normalized = dict(item)
+        # PyYAML reads an unquoted YAML 'on' key as boolean True.
+        if True in normalized:
+            normalized["on"] = normalized.pop(True)
+        out.append(normalized)
     return out
 
 
@@ -204,7 +208,9 @@ def _validate_manifest(pkg_dir: Path, data: dict[str, Any]) -> tuple[dict[str, A
     if not isinstance(delivery, dict) or "form" not in delivery:
         raise ConfigError(f"{pkg_dir}/spec.yaml: delivery.form required")
     form = delivery["form"]
-    if form not in {"workspace", "receipt", "results"}:
+    from harness.tools.shared.spec_runtime.forms import DELIVERY_FORMS
+
+    if form not in DELIVERY_FORMS:
         raise ConfigError(f"{pkg_dir}/spec.yaml: invalid delivery.form {form!r}")
     if form == "workspace" and not isinstance(delivery.get("outputs"), dict):
         raise ConfigError(f"{pkg_dir}/spec.yaml: delivery.outputs required for workspace")
@@ -213,6 +219,7 @@ def _validate_manifest(pkg_dir: Path, data: dict[str, Any]) -> tuple[dict[str, A
     submit = data.get("submit")
     if not isinstance(submit, dict) or not submit.get("template") or not submit.get("route_field"):
         raise ConfigError(f"{pkg_dir}/spec.yaml: submit.template and submit.route_field required")
+    _rel_pkg(pkg_dir, submit["template"])
     if form == "receipt":
         for key, outcome in (submit.get("outcomes") or {}).items():
             if not isinstance(outcome, dict) or not outcome.get("delivers"):
@@ -323,7 +330,7 @@ def resolve_package_dir(root: Path, spec_id: str) -> Path | None:
         yaml_stem = root / f"{spec_id}.yaml"
         if yaml_stem.is_file():
             return None
-    for base in layout.SPEC_SCAN_DIRS:
+    for base in layout.spec_scan_dirs():
         pkg = root / base / spec_id
         if pkg.is_dir() and (pkg / "spec.yaml").is_file():
             return pkg

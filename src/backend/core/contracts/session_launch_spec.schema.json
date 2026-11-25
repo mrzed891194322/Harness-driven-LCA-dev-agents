@@ -240,6 +240,18 @@
           "items": {
             "type": "string"
           }
+        },
+        "denied_read_globs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "result_read_grants": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

@@ -4,6 +4,9 @@ from __future__ import annotations
 from typing import Any
 
 
+TERMINALS = ("done", "failed", "blocked", "redo_upstream")
+
+
 def terminal_outcome(
     terminal: str,
     agent: str,
