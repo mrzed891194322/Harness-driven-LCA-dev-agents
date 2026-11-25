@@ -5,13 +5,18 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import jsonschema
+
+from backend.workflow.outcome_effects import OUTCOME_FLAGS, REVIEW_REJECT
 
 from harness.tools.shared.spec_runtime.api import CheckContext, Finding, ReviewView
 from harness.tools.shared.spec_runtime.binding import SpecBinding
 from harness.tools.shared.spec_runtime.forms import run_form_checks
+
+if TYPE_CHECKING:
+    from backend.workflow.config import Produce
 
 ErrorClass = Literal["none", "protocol", "gate"]
 Mode = Literal["tool", "host"]
@@ -33,8 +38,11 @@ class Decision:
     outputs_digest: str = ""
 
 
-def _clean(raw: dict[str, Any]) -> dict[str, Any]:
-    return {k: v for k, v in raw.items() if v not in (None, "", [])}
+_ENVELOPE_FIELDS = {"submitted_at", "agent", "spec_id", "spec_version", "binding_hash", "protocol"}
+
+
+def archived_payload(raw: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in raw.items() if key not in _ENVELOPE_FIELDS}
 
 
 def coerce_stringified_arrays(payload: dict[str, Any]) -> dict[str, Any]:
@@ -53,6 +61,22 @@ def coerce_stringified_arrays(payload: dict[str, Any]) -> dict[str, Any]:
         if isinstance(parsed, list):
             out[key] = parsed
     return out
+
+
+def normalize_submit_payload(
+    binding: SpecBinding, raw_submit: dict[str, Any], *, mode: Mode = "host",
+) -> dict[str, Any]:
+    payload = coerce_stringified_arrays(archived_payload(raw_submit) if mode == "host" else raw_submit)
+    route = binding.route_field
+    route_value = payload.get(route)
+    if not isinstance(route_value, str) or route_value not in binding.outcomes:
+        return payload
+    forbidden = binding.outcomes[route_value].get("forbidden") or []
+    properties = binding.input_schema.get("properties") or {}
+    return {
+        key: value for key, value in payload.items()
+        if not (key != route and key in properties and key not in forbidden and value in (None, "", []))
+    }
 
 
 def _norm(entry: str, root: str) -> str:
@@ -107,27 +131,50 @@ def _route_edge(routes: list[dict], route_value: str | None) -> str | None:
 
 def _outcome_flags(meta: dict[str, Any] | None) -> dict[str, bool]:
     meta = meta or {}
-    return {
-        "delivers": bool(meta.get("delivers")),
-        "escape": bool(meta.get("escape")),
-        "redo_request": bool(meta.get("redo_request")),
-        "review": bool(meta.get("review")),
-        "forward": bool(meta.get("forward")),
-    }
+    return {key: bool(meta.get(key)) for key in OUTCOME_FLAGS}
 
 
-def _build_check_ctx(ctx: dict[str, Any], binding: SpecBinding, outcome: str | None, payload: dict) -> CheckContext | None:
+@dataclass(frozen=True)
+class _NodeView:
+    id: str
+    rev: int
+    produces: tuple[Produce, ...]
+
+    @property
+    def run_key(self) -> str:
+        return f"{self.id}@rev{self.rev}" if self.rev else self.id
+
+
+def _restore_node(ctx: dict, root: Path) -> None:
+    from backend.workflow.config import Produce
+    from harness.tools.shared.spec_runtime.submit_tool import trusted_spec
+
+    produces = tuple(Produce.model_validate(item) for item in ctx["node_produces"])
+    specs = {}
+    for prod in produces:
+        path = Path(prod.path)
+        if path.is_absolute() or not path.parts or ".." in path.parts:
+            raise ValueError(f"invalid produce path: {prod.path!r}")
+        if prod.spec:
+            specs[prod.spec] = trusted_spec(root, Path(prod.spec).name.removesuffix(".yaml"))
+    ctx["node"] = _NodeView(ctx["node_id"], ctx["node_rev"], produces)
+    ctx["specs"] = specs
+
+
+def _build_check_ctx(
+    ctx: dict[str, Any], binding: SpecBinding, outcome: str, payload: dict, *, escape: bool
+) -> CheckContext:
     root = ctx.get("repo_root")
     workspace = ctx.get("workspace")
     node = ctx.get("node")
     if root is None or workspace is None or node is None:
-        return None
+        raise ValueError("missing submit check context")
+    from backend.workflow.checks import review_claims_gate_errors
     from harness.tools.shared.spec_runtime.forms import workspace_output_readers
 
     form = binding.spec.form or "workspace"
     spec = binding.spec
     specs = ctx.get("specs") or {}
-    escape = bool((ctx.get("flags") or {}).get("escape"))
     readers = workspace_output_readers(Path(workspace), node, spec, escape=escape) if form == "workspace" else {}
     review_raw = ctx.get("review") or {}
     if isinstance(review_raw, dict):
@@ -154,7 +201,7 @@ def _build_check_ctx(ctx: dict[str, Any], binding: SpecBinding, outcome: str | N
         escape=escape,
         pending_redo=ctx.get("pending_redo"),
         review=review,
-        review_approve_fn=ctx.get("review_approve_fn"),
+        review_approve_fn=ctx.get("review_approve_fn") or review_claims_gate_errors,
     )
 
 
@@ -164,21 +211,29 @@ def evaluate(
     context: dict[str, Any] | None = None,
     *,
     check_files: bool = True,
-    mode: Mode = "host",
+    mode: Mode | None = None,
     agent: str = "",
     submit_sha256: str = "",
+    repo_root: Path | None = None,
 ) -> Decision:
     ctx = dict(context or {})
-    ctx.setdefault("mode", mode)
+    if repo_root is None and isinstance(ctx.get("repo_root"), Path):
+        repo_root = ctx["repo_root"]
+    # The legacy comparison API has no work context and explicitly disables files.
+    # An explicit host/tool evaluation always runs its checks, even with check_files=False.
+    live_context = mode is not None or check_files or ctx.get("protocol") == 3 or repo_root is not None
+    mode = mode or "host"
+    ctx["mode"] = mode
+    ctx["repo_root"] = repo_root
     findings: list[Finding] = []
-    payload = coerce_stringified_arrays(_clean(dict(raw_submit)))
+    payload = normalize_submit_payload(binding, raw_submit, mode=mode)
     route = binding.route_field
     route_value = payload.get(route)
     form = binding.spec.form or "receipt"
     routes = list(ctx.get("routes") or [])
     edge_to = _route_edge(routes, str(route_value) if route_value is not None else None)
 
-    if route_value is not None and route_value not in binding.outcomes:
+    if route_value is not None and (not isinstance(route_value, str) or route_value not in binding.outcomes):
         allowed = sorted(binding.outcomes.keys())
         findings.append(
             Finding(
@@ -195,27 +250,48 @@ def evaluate(
             edge=edge_to,
             form=form,
         )
+    outcome_meta = binding.outcomes.get(route_value)
     schema = binding.input_schema
     try:
         jsonschema.Draft202012Validator(schema).validate(payload)
     except jsonschema.ValidationError as exc:
         path = "/".join(str(p) for p in exc.absolute_path) or route
         findings.append(Finding("outcome_field_missing", "protocol", f"{path}: {exc.message}"))
-    route_value = payload.get(route)
-    outcome_meta = binding.outcomes.get(route_value) if route_value is not None else None
     flags = _outcome_flags(outcome_meta)
     if not findings and isinstance(outcome_meta, dict):
         for key in outcome_meta.get("required") or []:
-            if key not in payload:
+            if key not in payload or payload[key] in (None, "", []):
                 findings.append(Finding("outcome_field_missing", "protocol", f"缺少必填字段 {key}"))
         for key in outcome_meta.get("forbidden") or []:
             if key in payload:
                 findings.append(Finding("outcome_field_forbidden", "protocol", f"禁止字段 {key}"))
-    if not findings and route in payload:
-        kind = "artifact" if route == "status" else ("verdict" if route == "verdict" else "")
-        if kind:
-            from harness.tools.mcp.submit.schemas import FIELD, SCHEMAS
+    if binding.spec.format not in ("legacy", "package"):
+        findings.append(Finding("unknown_format", "protocol", f"unsupported spec format {binding.spec.format!r}"))
+    if not findings and binding.spec.format == "package" and outcome_meta is not None:
+        allowed = {route, *outcome_meta.get("required", []), *outcome_meta.get("optional", [])}
+        for key in sorted(payload.keys() - allowed):
+            findings.append(Finding("outcome_field_missing", "protocol", f"{key}: field outside outcome"))
+        minimums = {}
+        if flags["escape"] and "reason" in allowed:
+            minimums["reason"] = 20
+        if flags["redo_request"]:
+            minimums.update(evidence=20, requested_change=10)
+        for key, minimum in minimums.items():
+            if not isinstance(payload.get(key), str) or len(payload[key]) < minimum:
+                findings.append(Finding("outcome_field_missing", "protocol", f"{key}: minimum length {minimum}"))
+        if outcome_meta.get("review") == REVIEW_REJECT:
+            issues = payload.get("issues")
+            if not isinstance(issues, list) or not issues or any(
+                not isinstance(item, dict) or not all(
+                    isinstance(item.get(k), str) and item[k].strip() for k in ("where", "problem", "expected")
+                ) for item in issues
+            ):
+                findings.append(Finding("outcome_field_missing", "protocol", "issues: 缺少具体的问题、位置或预期"))
+    if not findings and binding.spec.format == "legacy" and route in payload:
+        from harness.tools.mcp.submit.schemas import FIELD, SCHEMAS
 
+        kind = next((k for k, field in FIELD.items() if field == route), None)
+        if kind:
             key = FIELD[kind]
             value = payload.get(key)
             matched = False
@@ -235,10 +311,6 @@ def evaluate(
                         f"{key} 必须是 {' | '.join(allowed)} 之一（收到 {value!r}）",
                     )
                 )
-    route_value = payload.get(route)
-    outcome_meta = binding.outcomes.get(route_value) if route_value is not None else None
-    flags = _outcome_flags(outcome_meta)
-    edge_to = _route_edge(routes, str(route_value) if route_value is not None else None)
     if route_value is None:
         findings.append(Finding("outcome_field_missing", "protocol", f"{route} required"))
     elif outcome_meta is None:
@@ -248,7 +320,9 @@ def evaluate(
         )
     error_class: ErrorClass = "protocol" if findings else "none"
     root = str(ctx.get("artifacts_root") or "")
-    if not findings and route_value == "done" and binding.route_field == "status" and not flags.get("delivers"):
+    covers_outputs = (route_value == "done" if binding.spec.format == "legacy"
+                      else "artifacts" in payload or "artifacts" in (outcome_meta or {}).get("required", []))
+    if not findings and covers_outputs and not flags.get("delivers"):
         given = {_norm(a, root) for a in (payload.get("artifacts") or [])}
         for prod in ctx.get("produces") or []:
             rel = _norm(prod["path"], root)
@@ -296,28 +370,35 @@ def evaluate(
         error_class = "gate"
 
     # --- steps 6–11 (gate path continues when protocol clean) ---
+    if not findings and live_context and repo_root is not None and ctx.get("node") is None:
+        try:
+            _restore_node(ctx, repo_root)
+            from harness.tools.shared.spec_runtime.digest import outputs_digest
+
+            ctx["outputs_digest"] = outputs_digest(Path(ctx["workspace"]), ctx["node"], ctx["specs"])
+        except (ValueError, TypeError, KeyError, OSError) as exc:
+            findings.append(Finding("check_crashed", "gate", f"invalid work context: {exc}"))
     if not findings and isinstance(outcome_meta, dict):
         findings.extend(
             run_form_checks(form, outcome_meta=outcome_meta, payload=payload, ctx=ctx, check_files=check_files)
         )
     check_ctx = None
-    if not findings and route_value is not None and binding.spec.path:
-        repo_root = ctx.get("repo_root")
-        if repo_root is not None:
-            from harness.tools.shared.spec_runtime.receipt_checks import run_outcome_checks
+    warnings = []
+    # File-free schema replay has no live node. Every protocol-3 submission has a work context.
+    if not findings and live_context:
+        try:
+            if repo_root is None:
+                raise ValueError("missing trusted repository root")
+            check_ctx = _build_check_ctx(ctx, binding, str(route_value), payload, escape=flags["escape"])
+            if binding.spec.format == "package":
+                from harness.tools.shared.spec_runtime.receipt_checks import run_outcome_checks
 
-            check_ctx = _build_check_ctx(ctx, binding, str(route_value), payload)
-            if check_ctx is not None:
-                check_ctx.escape = flags.get("escape", False)
-                try:
-                    findings.extend(
-                        run_outcome_checks(Path(repo_root), binding.spec, str(route_value), check_ctx)
-                    )
-                except Exception as exc:  # noqa: BLE001
-                    findings.append(Finding("check_crashed", "gate", f"check 执行失败：{exc}"))
-        if check_ctx is not None:
+                for finding in run_outcome_checks(repo_root, binding.spec, str(route_value), check_ctx):
+                    (warnings if finding.severity == "warn" else findings).append(finding)
             for reader in check_ctx.outputs.values():
                 findings.extend(reader.consume_mutations())
+        except Exception as exc:
+            findings.append(Finding("check_crashed", "gate", f"check 执行失败：{exc}"))
     if not findings and not flags.get("redo_request"):
         review_targets = set(ctx.get("review_target_agents") or [])
         dispatch = route_value in ("assign_reviewer", "assign_executor")
@@ -369,7 +450,7 @@ def evaluate(
     return Decision(
         ok=not findings,
         error_class=error_class,
-        findings=findings,
+        findings=findings + warnings,
         outcome=str(route_value) if route_value is not None else None,
         edge=edge_to,
         form=form,

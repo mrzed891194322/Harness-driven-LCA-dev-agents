@@ -42,6 +42,7 @@ from backend.workflow.config import SUBMIT_FIELD, TERMINALS, Node, Spec
 from backend.workflow.connection_errors import is_confirmed_connection_error
 from backend.workflow.events import EventLog
 from backend.workflow.host_blocks import (
+    KIND_RESULT,
     KIND_CHECK_FAILURE,
     KIND_REWORK,
     HostBlockStore,
@@ -55,7 +56,7 @@ from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest
 
 from harness.tools.shared.spec_runtime.binding import SpecBinding, binding_document
 from harness.tools.shared.spec_runtime.digest import outputs_digest
-from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
+from harness.tools.shared.spec_runtime.submit_evaluate import archived_payload, evaluate, normalize_submit_payload
 from harness.tools.shared.spec_runtime.submit_tool import decision_to_errors, document_to_binding
 from harness.tools.shared.spec_runtime.work_context import build_work_context
 
@@ -94,6 +95,7 @@ class NodeState(TypedDict, total=False):
     last: dict[str, dict]
     history: Annotated[list[dict], operator.add]
     feedback: str | None
+    results: list[dict]
     host_blocks: list[dict]
     review: dict | None
     pending_redo: dict | None
@@ -128,7 +130,7 @@ class NodeContext:
     redo_targets: dict[str, list[str]] = field(default_factory=dict)  # {earlier node: [produce rel paths]}
     redo: dict | None = None  # why this queue item exists (redo segment)
     retry_interval: float = 2.0
-    repo_root: Path | None = None  # harness/specs resolution; defaults below workspace
+    repo_root: Path | None = None  # otherwise use the host injector's configured root
 
 
 def _issues_text(issues: list[dict]) -> str:
@@ -182,17 +184,7 @@ class NodeGraph:
         root = getattr(self.ctx.prompt_builder, "root", None)
         if root is not None:
             return Path(root)
-        ws = self.ctx.workspace.resolve()
-        if (ws.parent / "harness").is_dir():
-            return ws.parent
-        cur = ws
-        for _ in range(12):
-            if (cur / "pyproject.toml").is_file() and (cur / "harness").is_dir():
-                return cur
-            if cur.parent == cur:
-                break
-            cur = cur.parent
-        return ws.parent
+        raise ValueError("missing host repository root for spec resolution")
 
     def _turn_storage(self, req: TurnRequest) -> Path:
         storage = self.ctx.workspace / "tmp" / "pi-workflow" / self.ctx.run_id / req.session_key
@@ -351,7 +343,13 @@ class NodeGraph:
             attempt = attempts.get(agent, 0) + 1
             last = dict(state.get("last") or {})
             executor_last = next((v for k, v in last.items() if node.kind(k) == "artifact"), None)
-            context = {"redo": ctx.redo, "executor_last": executor_last, "redo_targets": ctx.redo_targets}
+            context = {
+                "redo": ctx.redo,
+                "executor_last": executor_last,
+                "redo_targets": ctx.redo_targets,
+                "host_blocks": state.get("host_blocks"),
+                "results": state.get("results"),
+            }
             # Rework feedback: writers always; verdict re-entry (attempt>1) gets prior reject
             # issues so inject can build <re_review> (Cursor B).
             if node.is_writer(agent):
@@ -490,9 +488,23 @@ class NodeGraph:
                     "step": step,
                     "outcome": {"kind": "failed", "reason": "submit_invalid: binding_drift", "code": "binding_drift"},
                 }
-            binding = document_to_binding(self._repo_root(), bind_doc)
+            try:
+                if bind_doc["spec"]["id"] != node.spec_binding(self._repo_root(), agent).id:
+                    raise ValueError("unexpected bound spec id")
+                binding = document_to_binding(self._repo_root(), bind_doc)
+            except (KeyError, ValueError, OSError) as exc:
+                ev.emit("submit_rejected", errors=[str(exc)], by="host")
+                return {"step": step, "attempts": attempts,
+                        "outcome": {"kind": "failed", "reason": f"submit_invalid: {exc}"}}
             root = self._repo_root()
             bound_spec = node.spec_binding(root, agent)
+            produce_ctx = [
+                {
+                    "path": str(layout.produce_target(ctx.workspace, node, p.path)),
+                    "schema": ctx.specs[p.spec].schema_ if p.spec in ctx.specs else None,
+                }
+                for p in node.produces
+            ]
             eval_ctx = {
                 **work_doc,
                 "workspace": ctx.workspace,
@@ -504,27 +516,20 @@ class NodeGraph:
                 "node_has_review_target": self._node_has_review_target(node),
                 "review_target_agents": self._review_target_agents(node),
                 "review_approve_fn": lambda *_a, **_k: review_claims_gate_errors(ctx.workspace, node, ctx.specs),
-                "produces": [
-                    {
-                        "path": str(layout.produce_target(ctx.workspace, node, p.path)),
-                        "schema": ctx.specs[p.spec].schema_,
-                    }
-                    for p in node.produces
-                    if p.spec in ctx.specs
-                ]
-                if node.is_writer(agent)
-                else work_doc.get("produces") or [],
+                "bound_spec": bound_spec,
+                "results_area": work_doc.get("results_area"),
+                "produces": produce_ctx if (node.is_writer(agent) or bound_spec.form == "results") else work_doc.get("produces") or [],
             }
             dec = evaluate(
                 binding,
                 raw,
                 eval_ctx,
-                check_files=node.is_writer(agent),
+                check_files=node.is_writer(agent) or bound_spec.form == "results",
                 mode="host",
                 agent=agent,
                 submit_sha256=submit_sha,
             )
-            sub = {k: v for k, v in raw.items() if k not in ("submitted_at", "agent", "spec_id", "binding_hash", "protocol")}
+            sub = normalize_submit_payload(binding, raw, mode="host") if dec.ok else archived_payload(raw)
             update: dict[str, Any] = {
                 "attempts": attempts,
                 "step": step,
@@ -710,6 +715,39 @@ class NodeGraph:
                 }
                 return update
             self._remember_assign_summary(agent, sub, state, update, attempt)
+            blocks.consume_inbound_blocks(agent, node.run_key, (KIND_RESULT,))
+            if dec.form == "results" and dec.flags.get("delivers") and work_doc.get("results_area"):
+                from backend.workflow.outcome_effects import plan_results_delivery
+
+                outcome_meta = binding.outcomes.get(str(route_val)) or {}
+                delivery_patch = plan_results_delivery(
+                    workspace=ctx.workspace,
+                    node_id=node.id,
+                    node_run_key=node.run_key,
+                    agent=agent,
+                    round_no=attempt,
+                    payload=sub,
+                    results_area=str(work_doc.get("results_area")),
+                    spec_id=bound_spec.id,
+                    edge_to=dec.edge,
+                    forward=outcome_meta.get("forward") if isinstance(outcome_meta, dict) else None,
+                )
+                if delivery_patch.get("results_row"):
+                    results = list(state.get("results") or [])
+                    results.append(delivery_patch["results_row"])
+                    update["results"] = results
+                rb = delivery_patch.get("result_block")
+                if isinstance(rb, dict) and rb.get("target_agent"):
+                    blocks.open_block(
+                        KIND_RESULT,
+                        target_agent=str(rb["target_agent"]),
+                        node_run_key=node.run_key,
+                        source_agent=agent,
+                        payload_ref=str(rb.get("payload_ref") or ""),
+                        round=int(rb.get("round") or attempt),
+                        tag=str(rb.get("tag") or "result"),
+                        snapshot_sha256=str(rb.get("snapshot_sha256") or ""),
+                    )
             patched_review = update.get("review")
             if patched_review and isinstance(patched_review, dict) and route_val not in (
                 "approve",
@@ -809,6 +847,7 @@ class NodeGraph:
             "history": [],
             "feedback": None,
             "host_blocks": [],
+            "results": [],
             "review": None,
             "pending_redo": None,
             "orchestrator_host_gated": False,

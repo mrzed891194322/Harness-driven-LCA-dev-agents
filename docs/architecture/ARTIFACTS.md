@@ -11,6 +11,9 @@
   bom-extract tiers put host feedback under `runs/_run/feedback/<run_key>/` (cleared with `_run` on `prepare_fresh`).
   `runs/_run/` — manifest, `events.jsonl`, `orchestrator.lock`, per-run deliverables (`artifacts/`), notes,
   checklists, feedback (bom-extract); `revisions.json` (revise runs).
+- A results producer writes under `_results/<run_key>/<agent>/` in its artifact root. The host stores accepted snapshots in
+  `workspace/runs/<run_key>/results/` and injects each open result into the addressed consumer's next turn.
+  The run key includes `@rev<N>` for revisions. The results page and downloads exclude both intermediate directories.
 - `workspace/tmp/` — scratch. Workflow sessions live at `tmp/pi-workflow/<run_id>/<node_run_key>.<agent>/session.jsonl`; the sibling `submit_context.json` is refreshed on each turn. Each role retains its session through review, host-check and transport retries; roles and runs have separate histories. Live sessions are released together when the workflow finishes.
 
 A fresh full-lca clears `artifacts/` (except `README.md`), `runs/` (keeps the lock) and `tmp/`.

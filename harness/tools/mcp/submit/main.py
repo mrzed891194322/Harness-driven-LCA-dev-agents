@@ -4,47 +4,41 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 import time
 import tempfile
 from pathlib import Path
 from typing import Literal
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
+from harness.tools.shared.spec_runtime.submit_evaluate import evaluate, normalize_submit_payload
 from harness.tools.shared.spec_runtime.submit_tool import (
     decision_to_errors,
     document_to_binding,
     load_binding_document,
+    register_submit,
     repo_root_from_env,
 )
-from schemas import validate, validate_compat
+from harness.tools.mcp.submit.schemas import validate
 
 mcp = MCPServer("submit", instructions="完成本轮工作后调用 submit 一次。未用到的可选参数请省略，不要传 null。")
 
 KIND = os.environ.get("WORKFLOW_SUBMIT_KIND", "artifact")
 _BINDING_PATH = os.environ.get("WORKFLOW_SPEC_BINDING_FILE")
-_REPO = repo_root_from_env()
-
-
-def _binding_active() -> bool:
-    return bool(_BINDING_PATH and Path(_BINDING_PATH).is_file())
 
 
 def _context() -> dict:
     for key in ("WORKFLOW_WORK_CONTEXT", "WORKFLOW_SUBMIT_CONTEXT"):
         path = os.environ.get(key)
-        if path and Path(path).is_file():
+        if path:
             try:
                 raw = json.loads(Path(path).read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError) as exc:
                 raise ToolError(f"submit 上下文不可读：{exc}") from exc
-            return raw if isinstance(raw, dict) else {}
+            if not isinstance(raw, dict):
+                raise ToolError("submit 上下文必须是对象")
+            return raw
     return {}
 
 
@@ -71,19 +65,26 @@ def _reject(errors: list[str]) -> dict:
 
 def _accept(payload: dict) -> dict:
     ctx = _context()
-    if _binding_active():
-        doc = load_binding_document(_BINDING_PATH)
-        binding = document_to_binding(_REPO, doc)
-        if ctx.get("binding_hash") and ctx["binding_hash"] != doc.get("binding_hash"):
-            return _reject(["binding_hash 与宿主不一致"])
-        dec = evaluate(binding, payload, ctx, check_files=True)
-        errors = decision_to_errors(dec)
-        if not errors:
-            errors = validate_compat(payload, ctx, binding_doc=doc)
+    doc = None
+    if _BINDING_PATH or ctx.get("protocol") == 3:
+        try:
+            root = repo_root_from_env()
+            if not _BINDING_PATH:
+                raise ValueError("missing host spec binding")
+            doc = load_binding_document(_BINDING_PATH)
+            binding = document_to_binding(root, doc)
+            if ctx.get("protocol") != 3 or ctx.get("binding_hash") != binding.binding_hash:
+                raise ValueError("binding_hash 与宿主不一致")
+            dec = evaluate(binding, payload, ctx, mode="tool", repo_root=root)
+            if not dec.ok:
+                return _reject(decision_to_errors(dec))
+            payload = normalize_submit_payload(binding, payload, mode="tool")
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            return _reject([str(exc)])
     else:
         errors = validate(KIND, payload, ctx)
-    if errors:
-        return _reject(errors)
+        if errors:
+            return _reject(errors)
     path = os.environ.get("WORKFLOW_SUBMIT_FILE")
     if not path:
         raise ToolError("WORKFLOW_SUBMIT_FILE 未设置，无法落盘 submit.json")
@@ -95,8 +96,7 @@ def _accept(payload: dict) -> dict:
         tmp = Path(fh.name)
         try:
             meta = {**payload, "submitted_at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
-            if _binding_active():
-                doc = load_binding_document(_BINDING_PATH)
+            if doc is not None:
                 meta["spec_id"] = (doc.get("spec") or {}).get("id")
                 meta["binding_hash"] = doc.get("binding_hash")
                 meta["protocol"] = 3
@@ -179,5 +179,21 @@ else:
         )
 
 
+async def _run_bound_server():
+    from mcp.server.lowlevel import Server
+    from mcp.server.stdio import stdio_server
+
+    binding = document_to_binding(repo_root_from_env(), load_binding_document(_BINDING_PATH))
+    server = Server("submit")
+    register_submit(server, binding, _accept)
+    async with stdio_server() as (incoming, outgoing):
+        await server.run(incoming, outgoing, server.create_initialization_options())
+
+
 if __name__ == "__main__":
-    mcp.run()
+    if _BINDING_PATH:
+        import asyncio
+
+        asyncio.run(_run_bound_server())
+    else:
+        mcp.run()

@@ -1,0 +1,25 @@
+id: ext-node
+title: P6 扩展演练节点（夹具）
+requires: []
+produces:
+  - {path: ext/summary.md, spec: harness/specs/paragraph.yaml}
+inject: []
+agents:
+  orchestrator:
+    agent: harness/workflows/agents/orchestrator.yaml
+  literature-searcher:
+    agent: src/tests/fixtures/workflows/ext/agents/literature-searcher.yaml
+  calculator:
+    agent: src/tests/fixtures/workflows/ext/agents/calculator.yaml
+flow:
+  start: orchestrator
+  on_exhausted: failed
+  edges:
+    - {from: orchestrator, when: assign_searcher, to: literature-searcher}
+    - {from: orchestrator, when: assign_calculator, to: calculator}
+    - {from: literature-searcher, when: report, to: orchestrator, max: 3}
+    - {from: literature-searcher, when: blocked, to: orchestrator, max: 2}
+    - {from: calculator, when: report, to: orchestrator, max: 3}
+    - {from: calculator, when: blocked, to: orchestrator, max: 2}
+    - {from: orchestrator, when: done, to: done}
+    - {from: orchestrator, when: blocked, to: blocked}

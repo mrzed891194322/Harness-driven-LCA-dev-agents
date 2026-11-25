@@ -34,7 +34,7 @@
 | P1 T4 系统化 | 已随后续阶段推进；隔离树 (d) 仍不导入 |
 | P2–P4 | 已实施并提交；P4-FIX HEAD 为 `5f9616f21396258f503ffbad38e4f2532c6eaa59` |
 | P5 显式 submit 与通用路由 | 已本地提交并经理负责人离线实施验收：`29baba3f5e28faf8eafb98c2e5cc80d0ed45c841`。不是全绿/部署验收。专项决定见下方分篇。 |
-| P6 results 形态 / 扩展演练 / 中立性 | 未在本文件对应提交中；实施与验收另记 |
+| P6 results 形态 / 扩展演练 / 中立性 | 本分支本提交落地离线阶段（非全绿或部署验收）。[N6 扩展中立性与 ①-D 目录浏览边界](p6-spec-neutrality.md) |
 | P7 `harness_work` 吸收 submit | 未开始；`{{submit_tool}}` 与开关翻转见 [p5-submit-tool-token-deferred-p7c.md](p5-submit-tool-token-deferred-p7c.md) |
 | P8–P11 | 未开始 |
 | F1 / F2（pi npm 升级、技能更新含 T1–T4 更名） | 后置 |

@@ -39,8 +39,8 @@ FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
 ENV_DATABASE_NAME_MISSING = "env_database_name_missing"
 
 _EXTRA_PATH_KEYS = {
-    "WORKFLOW_SPEC_BINDING_FILE": "spec_binding_file",
-    "WORKFLOW_WORK_CONTEXT": "work_context_file",
+    "WORKFLOW_SPEC_BINDING_FILE": ("spec_binding_path", "spec_binding_file"),
+    "WORKFLOW_WORK_CONTEXT": ("work_context_path", "work_context_file"),
     "WORKFLOW_SUBMIT_CONTEXT": "submit_context_file",
     "WORKFLOW_REJECTIONS_FILE": "rejections_file",
 }
@@ -129,12 +129,18 @@ def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     return allowed
 
 
-def effective_file_tools(node, agent: str) -> list[str]:
-    """File tools from access.write.produces and deliver.submit kind (not slot names)."""
+def effective_file_tools(node, agent: str, *, root: Path | None = None) -> list[str]:
+    """File tools from access.write.produces, deliver.submit kind, and results-form agents."""
     if node.is_writer(agent):
         return list(FILE_TOOLS_EXEC)
     if node.kind(agent) == "verdict":
         return list(FILE_TOOLS_REVIEW)
+    if root is not None:
+        try:
+            if node.spec_binding(root, agent).form == "results":
+                return ["read", "ls", "grep", "find", "write", "edit"]
+        except Exception:  # noqa: BLE001
+            pass
     return list(FILE_TOOLS_READ)
 
 
@@ -178,8 +184,9 @@ class PiDriver:
             if key.startswith("OPENLCA_") and str(value).strip():
                 openlca_env[key] = str(value).strip()
         submit_env: dict[str, str] = {
+            "WORKFLOW_REPO_ROOT": str(self.root.resolve()),
             "WORKFLOW_SUBMIT_FILE": str(submit_file),
-            "PYTHONPATH": str(self.root),
+            "PYTHONPATH": os.pathsep.join(map(str, (self.root, self.root / "src"))),
         }
         for env_key, extra_keys in _EXTRA_PATH_KEYS.items():
             keys = (extra_keys,) if isinstance(extra_keys, str) else extra_keys
@@ -270,6 +277,9 @@ class PiDriver:
                     bindings["submit"]["env"]["WORKFLOW_WORK_CONTEXT"] = str(context_file)
         art_root = layout.artifacts_root_for_submit(ws, req.node)
         scope_env = {
+            "WORKFLOW_WORKSPACE_ROOT": str(ws.absolute()),
+            "WORKFLOW_DENIED_READ_GLOBS": json.dumps([remap(g) for g in scope.denied_read_globs]),
+            "WORKFLOW_RESULT_READ_GRANTS": json.dumps([remap(g) for g in scope.result_read_grants]),
             "WORKFLOW_READ_GLOBS": json.dumps([remap(g) for g in scope.read_globs]),
             "WORKFLOW_WRITE_GLOBS": json.dumps([remap(g) for g in scope.write_globs]),
             "WORKFLOW_DENIED_WRITE_GLOBS": json.dumps([remap(g) for g in scope.denied_write_globs]),
@@ -289,7 +299,7 @@ class PiDriver:
             )
         check_mcp_env(bindings)
         # Writers get exec tools; verdict gets notes write; primary non-writer (orch) read-only.
-        file_tools = effective_file_tools(req.node, req.agent)
+        file_tools = effective_file_tools(req.node, req.agent, root=self.root)
         system = req.extra.get("system", "")
         max_turns = req.node.agents[req.agent].max_turns or (deliver.max_turns if deliver else DEFAULT_MAX_TURNS)
         timeout_min = deliver.timeout_min if deliver else 120.0
@@ -324,6 +334,7 @@ class PiDriver:
             model_profile=self.model,
             system_sections=[SystemSection(id="workflow_system", content=system, source_hash=_sha(system))],
             turn_context={"engine": "workflow", "node": req.node.id, "rev": req.node.rev, "attempt": req.attempt,
+                          "workspace_root": str(ws.absolute()),
                           "settle": settle},
             knowledge_bindings=[],
             resource_bindings={
@@ -335,6 +346,8 @@ class PiDriver:
                 allowed_tools=file_tools + mcp_allowed,
                 allowed_read_globs=read_globs,
                 allowed_write_globs=[remap(g) for g in scope.write_globs],
+                denied_read_globs=[remap(g) for g in scope.denied_read_globs],
+                result_read_grants=[remap(g) for g in scope.result_read_grants],
                 denied_write_globs=[remap(g) for g in scope.denied_write_globs],
                 deny_shell=True,
             ),

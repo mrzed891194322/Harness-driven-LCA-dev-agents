@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from backend.workflow.config import Spec
 from harness.tools.shared.spec_runtime.binding import SpecBinding, compile_binding
 
 
@@ -17,39 +18,47 @@ def load_binding_document(path: str | Path) -> dict[str, Any]:
     return data
 
 
-def document_to_binding(root: Path, doc: dict[str, Any]) -> SpecBinding:
+def trusted_spec(root: Path, spec_id: str) -> Spec:
+    """Resolve a host binding identity exclusively in the configured spec roots."""
+    from backend.workflow import layout
     from backend.workflow.config import load_spec
 
-    spec_path = (doc.get("spec") or {}).get("path")
-    if not spec_path:
-        raise ValueError("binding 缺少 spec.path")
-    spec = load_spec(root, spec_path)
-    edges = sorted((doc.get("outcomes") or {}).keys())
-    binding = compile_binding(spec, edges, root=root)
-    tool = doc.get("tool") or {}
-    if tool.get("input_schema"):
-        binding.input_schema = tool["input_schema"]
-    if doc.get("outcomes"):
-        binding.outcomes = dict(doc["outcomes"])
-    if doc.get("route_field"):
-        binding.route_field = str(doc["route_field"])
-    if doc.get("binding_hash"):
-        binding.binding_hash = str(doc["binding_hash"])
-    binding.review_target = bool((doc.get("spec") or {}).get("review_target"))
+    if not isinstance(spec_id, str) or not spec_id or Path(spec_id).name != spec_id or spec_id in (".", ".."):
+        raise ValueError(f"invalid bound spec id: {spec_id!r}")
+    root = root.resolve(strict=True)
+    matches = []
+    for rel in layout.spec_scan_dirs():
+        base = root / rel
+        for candidate in (base / spec_id / "spec.yaml", base / f"{spec_id}.yaml"):
+            if candidate.is_file():
+                if candidate.resolve() != candidate or not candidate.is_relative_to(root):
+                    raise ValueError(f"spec outside authorized root: {spec_id}")
+                matches.append(candidate.parent if candidate.name == "spec.yaml" else candidate)
+    if len(matches) != 1:
+        raise ValueError(f"expected one authorized spec for {spec_id!r}, found {len(matches)}")
+    return load_spec(root, matches[0].relative_to(root).as_posix())
+
+
+def document_to_binding(root: Path, doc: dict[str, Any]) -> SpecBinding:
+    identity = doc["spec"]
+    spec = trusted_spec(root, identity["id"])
+    if identity.get("format", spec.format) != spec.format:
+        raise ValueError("invalid bound spec format")
+    binding = compile_binding(spec, list(doc["outcomes"]), root=root)
+    if binding.binding_hash != doc.get("binding_hash"):
+        raise ValueError("binding_drift")
     return binding
 
 
 def repo_root_from_env() -> Path:
-    raw = os.environ.get("PYTHONPATH", "")
-    if raw:
-        first = raw.split(os.pathsep)[0]
-        if first and Path(first).is_dir():
-            return Path(first)
-    return Path.cwd()
+    value = os.environ.get("WORKFLOW_REPO_ROOT")
+    if not value or not Path(value).is_absolute() or not (Path(value) / "harness/specs").is_dir():
+        raise ValueError("WORKFLOW_REPO_ROOT must identify the host repository")
+    return Path(value).resolve()
 
 
 def decision_to_errors(dec) -> list[str]:
-    return [f.msg for f in dec.findings]
+    return [f.msg for f in dec.findings if f.severity != "warn"]
 
 
 def submit_tool_descriptor(binding: SpecBinding) -> dict[str, Any]:
@@ -62,11 +71,7 @@ def submit_tool_descriptor(binding: SpecBinding) -> dict[str, Any]:
 
 
 def register_submit(server: Any, binding: SpecBinding, handler: Any) -> None:
-    """Register single ``submit`` on ``mcp.server.lowlevel.Server`` (§3.7).
-
-    ``harness/tools/mcp/submit/main.py`` still runs the high-level ``MCPServer`` wrapper;
-    this helper is the shared lowlevel path for ``harness_work`` and tests.
-    """
+    """Register the current host-bound submit descriptor and JSON call handler."""
     import mcp.types as types
 
     tool = submit_tool_descriptor(binding)

@@ -22,7 +22,9 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator,
 
 from backend.workflow import layout
 
-TERMINALS = ("done", "failed", "blocked", "redo_upstream")
+from backend.workflow.node_exits import TERMINALS
+from backend.workflow.outcome_effects import OutcomeFlag
+
 # Submit enums by deliver.submit kind; a conditional edge's `when` must be one of these (WORKFLOW_DESIGN §3).
 # artifact routing: assign_* are non-terminal (orchestrator hub); done|blocked|redo_upstream terminal.
 # Legacy routing enums (deprecated: binding-driven evaluate uses spec submit outcomes).
@@ -206,7 +208,7 @@ class Node(_Strict):
         return load_spec(root, path)
 
 
-def validate_flow(node: Node, path: Path) -> None:
+def validate_flow(node: Node, path: Path, root: Path) -> None:
     """Graph checks that need resolved agents; every error carries ``file:line``."""
     def where(pattern: str) -> str:
         return _line_of(path, pattern)
@@ -236,7 +238,7 @@ def validate_flow(node: Node, path: Path) -> None:
         kind = node.kind(edge.from_)
         if edge.when is not None:
             bucket = kind if kind is not None else "assistant"
-            allowed = SUBMIT_VALUES.get(bucket)
+            allowed = _flow_when_allowed(root, node, edge.from_, bucket)
             if allowed is None or edge.when not in allowed:
                 raise ConfigError(
                     f"{loc}: when {edge.when!r} is not a {bucket} submit value "
@@ -291,6 +293,38 @@ def validate_flow(node: Node, path: Path) -> None:
         if edge.max is None:
             loc = edge_loc(edge)
             raise ConfigError(f"{loc}: back edge {edge.from_} -> {edge.to} needs `max: <n>`")
+    _validate_results_terminal_edges(root, node, path)
+
+
+def _flow_when_allowed(root: Path, node: Node, agent: str, bucket: str) -> tuple[str, ...] | None:
+    base = SUBMIT_VALUES.get(bucket)
+    if base is None:
+        return None
+    try:
+        whens = {e.when for e in node.outgoing(agent) if e.when}
+        spec = node.spec_binding(root, agent)
+        from harness.tools.shared.spec_runtime.binding import compile_binding
+
+        binding = compile_binding(spec, sorted(whens), root=root)
+        return tuple(sorted(set(base) | set(binding.outcomes.keys())))
+    except ConfigError:
+        return base
+
+
+def _validate_results_terminal_edges(root: Path, node: Node, path: Path) -> None:
+    """I2: results-form agents must not route directly to workflow terminals."""
+    for agent in node.agents:
+        try:
+            bound = node.spec_binding(root, agent)
+        except ConfigError:
+            continue
+        if bound.form != "results":
+            continue
+        for edge in node.outgoing(agent):
+            if edge.to in TERMINALS:
+                raise ConfigError(
+                    f"{path}: I2 results agent {agent!r} cannot have terminal edge when={edge.when!r} to={edge.to!r}"
+                )
 
 
 def back_edge_rounds(node: Node) -> int:
@@ -328,9 +362,9 @@ class Upstream(_Strict):
 
 class InjectWhen(_Strict):
     spec: str | None = None
-    delivery_form: Literal["workspace", "receipt", "results"] | None = None
+    delivery_form: DeliveryForm | None = None
     outcome_enabled: list[str] | None = None
-    outcome_flag: Literal["delivers", "escape", "review", "forward", "redo_request"] | None = None
+    outcome_flag: OutcomeFlag | None = None
     is_writer: bool | None = None
     node_rev_gt: int | None = Field(default=None, ge=0)
 
@@ -340,7 +374,7 @@ class Spec(_Strict):
     path: str = ""  # repo-root-relative path of the YAML file or package dir
     format: Literal["legacy", "package"] = "legacy"
     version: str = ""
-    form: Literal["workspace", "receipt", "results"] = "workspace"
+    form: DeliveryForm = "workspace"
     prompt: str = ""  # legacy: rendered description; package: empty (use templates)
     prompt_template: str = ""
     usage_template: str = ""
@@ -354,6 +388,13 @@ class Spec(_Strict):
     render: dict | None = None
     shared_rules: list[str] = Field(default_factory=list)
     on_enter: dict[str, Any] | None = None
+
+
+# The spec runtime facade imports Spec. Resolve its form type after Spec exists.
+from harness.tools.shared.spec_runtime.forms import DeliveryForm  # noqa: E402
+
+Spec.model_rebuild()
+InjectWhen.model_rebuild()
 
 
 class Deliver(_Strict):
@@ -568,7 +609,7 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     _resolve_agents(root, node, path, inline_defs)
-    validate_flow(node, path)
+    validate_flow(node, path, root)
     for produce in node.produces:
         if not produce.spec:
             artifact = next(n for n, a in node.agents.items() if node.kind(n) == "artifact")

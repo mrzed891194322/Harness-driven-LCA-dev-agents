@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 BlockStatus = Literal["open", "consumed", "closed"]
 BlockKind = Literal["review_result", "rework", "check_failure", "task", "handoff", "result", "re_review"]
 
+BLOCK_KINDS = get_args(BlockKind)
+
+KIND_RESULT = "result"
 KIND_REWORK = "rework"
 KIND_CHECK_FAILURE = "check_failure"
 KIND_REVIEW_RESULT = "review_result"
@@ -28,6 +31,7 @@ class HostBlock:
     node_run_key: str = ""
     round: int = 1
     payload_ref: str = ""
+    snapshot_sha256: str = ""
     status: BlockStatus = "open"
     closed_by: str = ""
     closed_reason: str = ""
@@ -86,6 +90,7 @@ class HostBlockStore:
         payload_ref: str = "",
         round: int = 1,
         tag: str = "",
+        snapshot_sha256: str = "",
     ) -> HostBlock:
         block = HostBlock(
             id=self._new_id(),
@@ -96,6 +101,7 @@ class HostBlockStore:
             node_run_key=node_run_key,
             round=round,
             payload_ref=payload_ref,
+            snapshot_sha256=snapshot_sha256,
             status="open",
         )
         self.blocks.append(block)
@@ -130,6 +136,19 @@ class HostBlockStore:
                 block.close(by=by, reason=reason)
                 closed.append(block.id)
         return closed
+
+    def consume_inbound_blocks(self, agent: str, node_run_key: str, kinds: tuple[str, ...] = (KIND_RESULT,)) -> list[str]:
+        consumed: list[str] = []
+        for block in self.blocks:
+            if (
+                block.status == "open"
+                and block.target_agent == agent
+                and block.node_run_key == node_run_key
+                and block.kind in kinds
+            ):
+                block.status = "consumed"
+                consumed.append(block.id)
+        return consumed
 
     def open_blocks_for_agent(self, agent: str, node_run_key: str) -> list[HostBlock]:
         return [

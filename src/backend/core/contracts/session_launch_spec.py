@@ -55,6 +55,8 @@ class PermissionPolicy:
     deny_shell: bool = True
     # Official deliverable paths only the submit/spec MCP may write (beats allowed_write_globs).
     denied_write_globs: list[str] = field(default_factory=list)
+    denied_read_globs: list[str] = field(default_factory=list)
+    result_read_grants: list[str] = field(default_factory=list)
 
 
 class ResourceBindings(TypedDict):

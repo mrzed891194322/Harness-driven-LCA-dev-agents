@@ -1,0 +1,14 @@
+title: 资料搜索（夹具）
+prompt: |
+  写入 `_results` 区内的 literature.json 后 `report` 交卷。
+spec: src/tests/fixtures/spec_roots/ext/literature-search
+access:
+  read:
+    knowledge: false
+    artifacts: true
+  write: {}
+deliver:
+  submit: artifact
+  spec: src/tests/fixtures/spec_roots/ext/literature-search
+  max_turns: 10
+  max_nudges: 0

@@ -163,14 +163,14 @@ def validate_compat(
 ) -> list[str]:
     ctx = context or {}
     if binding_doc is None and ctx.get("protocol") == 3:
-        return []
+        return ["protocol 3 requires a protected host binding"]
     if binding_doc is None:
         return []
     from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env
 
     root = repo_root_from_env()
     binding = document_to_binding(root, binding_doc)
-    dec = evaluate(binding, payload, ctx, check_files=check_files)
+    dec = evaluate(binding, payload, ctx, check_files=check_files, mode="tool", repo_root=root)
     return decision_to_errors(dec)
 
 
@@ -178,30 +178,8 @@ def validate(kind: str, payload: dict, context: dict | None = None, *, check_fil
     """Legacy signature; delegates to evaluate when protocol 3 work_context is present."""
     ctx = context or {}
     payload = coerce_stringified_arrays(payload)
-    if ctx.get("protocol") == 3 and ctx.get("binding_hash"):
-        binding_doc = ctx.get("_binding_doc")
-        if binding_doc:
-            return validate_compat(payload, ctx, binding_doc=binding_doc, check_files=check_files)
-        from harness.tools.shared.spec_runtime.submit_tool import repo_root_from_env, document_to_binding
-
-        spec_path = (ctx.get("spec") or {}).get("path") if isinstance(ctx.get("spec"), dict) else None
-        if not spec_path:
-            edges = ctx.get("routes") or []
-            whens = [r.get("when") for r in edges if isinstance(r, dict)]
-            if whens:
-                binding_doc = {
-                    "protocol": 3,
-                    "spec": {"path": spec_path or ctx.get("spec_id", "")},
-                    "route_field": "status" if kind == "artifact" else "verdict",
-                    "outcomes": {w: {} for w in whens if w},
-                    "tool": {"input_schema": {}},
-                    "binding_hash": ctx.get("binding_hash"),
-                }
-        if binding_doc:
-            root = repo_root_from_env()
-            binding = document_to_binding(root, binding_doc)
-            dec = evaluate(binding, payload, ctx, check_files=check_files)
-            return decision_to_errors(dec)
+    if ctx.get("protocol") == 3:
+        return ["protocol 3 requires a protected host binding"]
 
     errors = _schema_errors(kind, payload)
     if errors:

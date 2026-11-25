@@ -206,7 +206,7 @@ class Injector:
 
         tools = node.agents[agent].tools
         from backend.workflow.pi_driver import effective_file_tools, mcp_permission_tools
-        file_tools = effective_file_tools(node, agent)
+        file_tools = effective_file_tools(node, agent, root=self.root)
         mcp_tools = mcp_permission_tools(self.root, node, agent)
         # Report tools must match real MCP/permission: submit only for primary or verdict.
         report_file_tools = list(file_tools) + [layout.SUBMIT_TOOL]
@@ -521,12 +521,19 @@ class Injector:
             out.append(_section("re_review", "\n\n".join(parts)))
         elif rework and attempt > 1:
             out.append(_section("rework", "只改下面这些问题，其他保持不变。\n\n" + rework))
+        digest_by_snap = {
+            str(row.get("snapshot_path") or "").replace("\\", "/"): str(row.get("sha256") or "")
+            for row in (ctx.get("results") or [])
+            if isinstance(row, dict)
+        }
         for blk in ctx.get("host_blocks") or []:
             if not isinstance(blk, dict):
                 continue
             if blk.get("status") != "open" or blk.get("target_agent") not in (agent, "", None):
                 continue
             kind = blk.get("kind")
+            if kind == "result" and (blk.get("target_agent") != agent or blk.get("node_run_key") != node.run_key):
+                continue
             ref = (blk.get("payload_ref") or "").strip()
             body = ""
             if ref:
@@ -534,8 +541,16 @@ class Injector:
                 if not p.is_absolute():
                     p = self.ws / ref
                 if p.is_file():
-                    body = p.read_text(encoding="utf-8")
-            if kind in ("task", "handoff", "review_result", "check_failure") and body.strip():
+                    import hashlib
+
+                    raw = p.read_bytes()
+                    ref_norm = ref.replace("\\", "/")
+                    expect = str(blk.get("snapshot_sha256") or "") or digest_by_snap.get(ref_norm, "")
+                    if kind == "result" and expect:
+                        if hashlib.sha256(raw).hexdigest() != expect:
+                            raise ValueError(f"result 快照与登记摘要不一致：{ref}")
+                    body = raw.decode("utf-8", errors="replace")
+            if kind in ("task", "handoff", "review_result", "check_failure", "result") and body.strip():
                 out.append(_section(kind, body))
         return "\n\n".join(out) + "\n"
 

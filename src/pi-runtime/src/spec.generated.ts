@@ -62,6 +62,8 @@ export interface PermissionPolicy {
   allowed_write_globs: string[];
   deny_shell?: boolean;
   denied_write_globs?: string[];
+  denied_read_globs?: string[];
+  result_read_grants?: string[];
 }
 
 export interface SessionStorage {
@@ -308,6 +310,18 @@ export const LAUNCH_SPEC_SCHEMA = {
           "type": "boolean"
         },
         "denied_write_globs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "denied_read_globs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "result_read_grants": {
           "type": "array",
           "items": {
             "type": "string"
