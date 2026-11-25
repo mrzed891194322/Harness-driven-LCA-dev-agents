@@ -497,7 +497,12 @@ class NodeGraph:
                 bind_doc = json.loads(bind_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, ValueError):
                 bind_doc = None
-            if bind_doc != binding_document(self._repo_root(), node, agent):
+            try:
+                expected_doc = binding_document(self._repo_root(), node, agent)
+            except (KeyError, ValueError, OSError) as exc:
+                ev.emit("submit_rejected", errors=[str(exc)], by="host")
+                return {"attempts": attempts, "step": step, "outcome": {"kind": "failed", "reason": str(exc)}}
+            if bind_doc != expected_doc:
                 ev.emit("submit_rejected", errors=["binding_drift"], by="host")
                 return {"attempts": attempts, "step": step,
                         "outcome": {"kind": "failed", "reason": "submit_invalid: binding_drift", "code": "binding_drift"}}
@@ -550,6 +555,15 @@ class NodeGraph:
                 agent=agent,
                 submit_sha256=submit_sha,
             )
+            render_records = []
+            if dec.ok and dec.flags.get("delivers") and node.is_writer(agent):
+                from harness.tools.shared.spec_runtime.evaluate import derived_findings
+
+                failures = derived_findings(ctx.workspace, node, spec_map, root, render_records)
+                if failures:
+                    dec.ok = False
+                    dec.error_class = "gate"
+                    dec.findings.extend(failures)
             # A failed early check can short-circuit node_gate. Its digest is the fresh
             # outputs_digest, computed above before processing this submission.
             host_gate = dec.gate_digest or (fresh_digest if raw.get("gate_digest") else "")
@@ -673,6 +687,14 @@ class NodeGraph:
                 update["review"] = merged["review"]
             if "pending_redo" in merged:
                 update["pending_redo"] = merged["pending_redo"]
+            if render_records:
+                record_path = layout.node_dir(ctx.workspace, node.run_key) / "render_record.json"
+                record = render_records[0] if len(render_records) == 1 else render_records
+                scratch = record_path.with_suffix(".tmp")
+                scratch.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                scratch.replace(record_path)
+                for item in render_records:
+                    ev.emit("render", **item)
             route_val = sub.get(binding.route_field)
             ev.emit("submit", **_submit_event(sub), **audit)
             ev.emit("host_checks", ok=True, errors=[], spec_id=bound_spec.id, **audit)

@@ -1,0 +1,42 @@
+id: lca-report
+version: 1.0.0
+format: spec-package/v1
+delivery:
+  form: workspace
+  outputs:
+    report_json: {role: authority, schema: template/report.schema.json, skeleton: template/report.skeleton.json}
+    report_md: {role: derived, derived_from: report_json, render: lca-report-md}
+    calc_plan: {role: authority, schema: template/calculation-plan.schema.json}
+    results: {role: authority, schema: template/results.schema.json, frozen: true}
+    raw_dir: {role: dir, nonempty: true, json_parseable: true}
+prompt: prompt.md
+usage: usage.yaml
+shared_rules: [rules/lca/interpretation.yaml, rules/lca/openlca.yaml]
+render:
+  lca-report-md:
+    entry: render/render.py:render_full
+    version: 1.0.0
+    sha256: 1a0559d3f118b9096ab512fa1a59938a7946f80251b7d744ec23a8a4fab33bff
+    inputs: [report_json, results, calc_plan]
+submit:
+  template: template/submit.schema.json
+  route_field: status
+  outcomes:
+    done:
+      required: [summary, artifacts]
+      optional: [handoff]
+      delivers: true
+      forward: {tag: handoff, fields: [handoff]}
+    blocked:
+      required: [reason]
+      escape: true
+      forward: {tag: handoff, fields: [reason]}
+    redo_upstream:
+      required: [target_node, artifact, field, evidence, requested_change]
+      redo_request: true
+checks:
+  - {entry: checks/raw_integrity.py:check, severity: block, "on": [done]}
+  - {entry: checks/refs.py:check, severity: block, "on": [done]}
+  - {entry: checks/provenance.py:check, severity: block, "on": [done]}
+  - {entry: checks/revision.py:check, severity: block, "on": [done], when: {node_rev_gt: 0}}
+  - {entry: checks/requirements_coverage.py:check, severity: warn, "on": [done]}

@@ -1,0 +1,21 @@
+{
+  "schema": "openlca/raw-lcia-results",
+  "status": "success",
+  "resource_released": false,
+  "product_system": {
+    "id": "ps-b"
+  },
+  "impact_method": {
+    "id": "method-1"
+  },
+  "calculation_setup": {
+    "amount": 1
+  },
+  "impact_categories": [
+    {
+      "name": "气候",
+      "amount": 1.125,
+      "unit": "kg CO2-eq"
+    }
+  ]
+}

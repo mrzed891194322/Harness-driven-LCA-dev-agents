@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Literal
 
 Purpose = Literal["submit", "node_gate", "validate", "review_approve", "terminal"]
@@ -121,6 +122,7 @@ class CheckContext:
     pending_redo: dict[str, Any] | None = None
     review: ReviewView | None = None
     entered_from: dict[str, Any] | None = None
+    repo_root: Path | None = None
     _gate_cache: dict[str, GateResult] = field(default_factory=dict, repr=False)
 
     def node_gate(self, purpose: Purpose = "node_gate") -> GateResult:
@@ -138,6 +140,7 @@ class CheckContext:
             mode=self.mode,
             purpose=purpose,  # type: ignore[arg-type]
             review_approve_fn=self.review_approve_fn,
+            repo_root=self.repo_root,
         )
         self._gate_cache[key] = result
         return result

@@ -14,7 +14,7 @@ def validate(work, payload=None, subject="bound"):
     if subject == "node_produces":
         ctx = dict(work.context)
         _restore_node(ctx, work.root)
-        gate = node_gate(Path(ctx["workspace"]), ctx["node"], ctx["specs"], mode="tool", purpose="validate")
+        gate = node_gate(Path(ctx["workspace"]), ctx["node"], ctx["specs"], mode="tool", purpose="validate", repo_root=work.root)
         return {"ok": gate.block_count == 0, "node_gate": asdict(gate)}
     if subject != "bound":
         raise ValueError("unknown validation subject")

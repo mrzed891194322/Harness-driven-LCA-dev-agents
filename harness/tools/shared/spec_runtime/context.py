@@ -21,6 +21,7 @@ def build_check_context(
     mode: Mode = "host",
     purpose: Purpose = "node_gate",
     escape: bool = False,
+    repo_root: Path | None = None,
     review_approve_fn: Callable[..., list[str]] | None = None,
 ) -> CheckContext:
     art = workspace / "artifacts"
@@ -29,6 +30,7 @@ def build_check_context(
     digest = outputs_digest(workspace, node, specs)
     return CheckContext(
         mode=mode,
+        repo_root=repo_root,
         purpose=purpose,
         workspace=workspace,
         artifacts_root=art,
