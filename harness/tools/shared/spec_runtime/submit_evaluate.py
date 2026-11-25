@@ -38,7 +38,7 @@ class Decision:
     outputs_digest: str = ""
 
 
-_ENVELOPE_FIELDS = {"submitted_at", "agent", "spec_id", "spec_version", "binding_hash", "protocol"}
+_ENVELOPE_FIELDS = {"submitted_at", "agent", "spec_id", "spec_version", "binding_hash", "protocol", "gate_digest"}
 
 
 def archived_payload(raw: dict[str, Any]) -> dict[str, Any]:
@@ -188,7 +188,7 @@ def _build_check_ctx(
         review = review_raw if isinstance(review_raw, ReviewView) else None
     return CheckContext(
         mode=ctx.get("mode") or "host",
-        purpose="submit",
+        purpose=ctx.get("purpose", "submit"),
         workspace=Path(workspace),
         artifacts_root=Path(ctx.get("artifacts_root") or Path(workspace) / "artifacts"),
         node=node,
@@ -215,6 +215,7 @@ def evaluate(
     agent: str = "",
     submit_sha256: str = "",
     repo_root: Path | None = None,
+    purpose="submit",
 ) -> Decision:
     ctx = dict(context or {})
     if repo_root is None and isinstance(ctx.get("repo_root"), Path):
@@ -223,6 +224,7 @@ def evaluate(
     # An explicit host/tool evaluation always runs its checks, even with check_files=False.
     live_context = mode is not None or check_files or ctx.get("protocol") == 3 or repo_root is not None
     mode = mode or "host"
+    ctx["purpose"] = purpose
     ctx["mode"] = mode
     ctx["repo_root"] = repo_root
     findings: list[Finding] = []
@@ -399,11 +401,13 @@ def evaluate(
                 findings.extend(reader.consume_mutations())
         except Exception as exc:
             findings.append(Finding("check_crashed", "gate", f"check 执行失败：{exc}"))
+    gate_digest = ""
     if not findings and not flags.get("redo_request"):
         review_targets = set(ctx.get("review_target_agents") or [])
         dispatch = route_value in ("assign_reviewer", "assign_executor")
         if edge_to and edge_to in review_targets and check_ctx is not None and not dispatch:
             gate = check_ctx.node_gate(purpose="node_gate")
+            gate_digest = gate.digest
             if gate.block_count > 0:
                 lead = gate.items[0].msg if gate.items else "送审入口门禁未通过"
                 findings.append(Finding("review_target_blocked", "gate", lead))
@@ -411,7 +415,6 @@ def evaluate(
         error_class = "gate"
 
     patch: dict[str, Any] = {}
-    gate_digest = ""
     if not findings and isinstance(outcome_meta, dict):
         from backend.workflow.outcome_effects import plan
 

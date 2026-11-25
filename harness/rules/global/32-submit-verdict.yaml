@@ -5,5 +5,5 @@ order: 32
 inject_when:
   spec: review-verdict
 prompt: |
-  - 核对完毕**必须**调用 `mcp__submit__submit`（MCP）提交 `verdict`；不要只读不交卷。可用取值以工具描述中的出边枚举为准。
+  - 核对完毕**必须**调用 `{{submit_tool}}`（MCP）提交 `verdict`；不要只读不交卷。可用取值以工具描述中的出边枚举为准。
   - 审核者：`verdict=…` 及对应字段。未用到的参数省略，不要传 null。

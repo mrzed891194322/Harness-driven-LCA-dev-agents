@@ -7,6 +7,7 @@ pi auto-load is off in the runtime (noContextFiles, no skills/templates, project
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -25,7 +26,7 @@ from backend.core.contracts.session_launch_spec import (
     SystemSection,
 )
 from backend.workflow import layout
-from backend.workflow.access import compute_scope
+from backend.workflow.access import compute_scope, work_tools
 from backend.workflow.config import DEFAULT_MAX_NUDGES, DEFAULT_MAX_REJECTIONS, load_spec
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.connection_errors import is_auth_error, is_connection_error
@@ -84,7 +85,7 @@ def _resolve_mcp_require_value(root: Path, env_key: str, config_key: str) -> str
     return None
 
 
-def preflight_mcp_requires(root: Path, allowed_tools: list[str]) -> str | None:
+def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, audit=None) -> str | None:
     """§3.11: visible tools intersecting ``needed_by`` require configured env values."""
     from harness.tools.mcp.config import load_v5_contract
 
@@ -97,10 +98,22 @@ def preflight_mcp_requires(root: Path, allowed_tools: list[str]) -> str | None:
         for req in contract.requires:
             if not req.env:
                 continue
+            if req.kind == "file":
+                env = ((bindings or {}).get(server) or {}).get("env") or {}
+                value = env.get(req.env)
+                ok = bool(value and Path(value).is_file())
+                if audit is not None:
+                    audit.append({"server": server, "env": req.env, "kind": req.kind, "ok": ok})
+                if not ok:
+                    return f"missing_host_file: {req.env}"
+                continue
             needed = set(req.needed_by) & tool_names
             if not needed:
                 continue
-            if not _resolve_mcp_require_value(root, req.env, req.config):
+            ok = bool(_resolve_mcp_require_value(root, req.env, req.config))
+            if audit is not None:
+                audit.append({"server": server, "env": req.env, "kind": req.kind, "ok": ok})
+            if not ok:
                 return ENV_DATABASE_NAME_MISSING
     return None
 
@@ -114,6 +127,8 @@ def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     spec = node.agents[agent]
     allowed: list[str] = []
     for name in spec.tools.mcp:
+        if name == "harness_work":
+            continue
         cfg_path = root / layout.TOOLS_MCP / name / "v5.yaml"
         cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         whitelist = spec.tools.mcp_allow.get(name)
@@ -196,7 +211,39 @@ class PiDriver:
         bindings: dict[str, dict[str, Any]] = {}
         allowed: list[str] = []
         kind = req.node.kind(req.agent)
-        if kind is not None:
+        if layout.work_server() == "harness_work":
+            from harness.tools.mcp.config import load_v5_contract
+            from harness.tools.shared.spec_runtime.binding import binding_document
+            from harness.tools.shared.spec_runtime.work_context import build_work_context
+
+            folder = self.root / layout.TOOLS_MCP / "harness_work"
+            contract = load_v5_contract(folder / "v5.yaml")
+            visible = work_tools(self.root, req.node, req.agent, contract)
+            storage = req.workspace / "tmp/pi-workflow" / req.run_id / req.session_key
+            storage.mkdir(parents=True, exist_ok=True)
+            binding_path = Path(submit_env.get("WORKFLOW_SPEC_BINDING_FILE", storage / "spec_binding.json"))
+            context_path = Path(submit_env.get("WORKFLOW_WORK_CONTEXT", storage / "work_context.json"))
+            if "WORKFLOW_SPEC_BINDING_FILE" not in submit_env:
+                doc = binding_document(self.root, req.node, req.agent)
+                binding_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            if "WORKFLOW_WORK_CONTEXT" in submit_env:
+                context = json.loads(context_path.read_text(encoding="utf-8"))
+            else:
+                doc = json.loads(binding_path.read_text(encoding="utf-8"))
+                context = build_work_context(self.root, req.workspace, req.node, req.agent, specs={},
+                                             round_no=req.attempt, binding_doc=doc)
+            context["visible_work_tools"] = visible
+            context_path.write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
+            submit_env.update(WORKFLOW_SPEC_BINDING_FILE=str(binding_path), WORKFLOW_WORK_CONTEXT=str(context_path),
+                              WORKFLOW_SUBMIT_CONTEXT=str(context_path),
+                              WORKFLOW_REJECTIONS_FILE=str(_extra_path(req, "rejections_file") or
+                                                           submit_file.with_name("submit_rejections.jsonl")),
+                              WORKFLOW_RENDER_EVENTS_FILE=str(storage / "render_events.jsonl"))
+            bindings["harness_work"] = {"command": sys.executable, "args": [str(folder / "main.py")],
+                                        "env": submit_env, "timeout_ms": 60_000, "exposure": "direct"}
+            req.extra["harness_work_bound"] = True
+            allowed.extend(f"mcp__harness_work__{tool}" for tool in visible)
+        elif kind is not None:
             bindings["submit"] = {
                 "command": sys.executable,
                 "args": [str(self.root / "harness/tools/mcp/submit/main.py")],
@@ -207,6 +254,8 @@ class PiDriver:
             allowed.append("mcp__submit__submit")
         agent = req.node.agents[req.agent]
         for name in agent.tools.mcp:
+            if name == "harness_work":
+                continue
             cfg_path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
             cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
             args = [str(a) for a in cfg.get("args") or []]
@@ -311,7 +360,7 @@ class PiDriver:
                   "max_rejections": max_rejections,
                   "rejections_file": str(rejections_path),
                   "model_retry_delays_s": model_retry_delays_s(),
-                  "require_submit": kind is not None,
+                  "require_submit": kind is not None or "harness_work" in bindings,
                   "same_tool_limit": 0 if same_tool_limit is None else int(same_tool_limit)}
         # T2/T3 01 and 04 only. Turn 100 may end on a natural stop; toolUse still aborts.
         # T1 keeps the inclusive max_turns abort.
@@ -319,7 +368,7 @@ class PiDriver:
             settle["max_turns_allow_terminal_turn"] = True
         if kind == "verdict" and req.attempt > 1:
             settle["nudge_text"] = (
-                f"复审回合：上轮 verdict 不算本回合交付；请重读当前产物后再次调用 {layout.SUBMIT_TOOL}。"
+                f"复审回合：上轮 verdict 不算本回合交付；请重读当前产物后再次调用 {layout.submit_tool()}。"
             )
         read_globs = [remap(g) for g in scope.read_globs]
         if not layout.node_uses_run_deliverables(req.node):
@@ -394,13 +443,19 @@ class PiDriver:
             events = EventLog(req.workspace).bind(node=req.node.id, rev=req.node.rev, agent=req.agent,
                                                   attempt=req.attempt, step=req.step or None)
             spec, submit_file = self.launch_spec(req)
-            missing = preflight_mcp_requires(self.root, spec.permission_policy.allowed_tools)
+            requires = []
+            missing = preflight_mcp_requires(self.root, spec.permission_policy.allowed_tools, spec.mcp_bindings, requires)
             if missing:
                 events.emit("env_config_error", code=missing)
                 return TurnResult(error=missing, fatal=True, abort_reason=missing)
             recovered = (was_live or force_recovered) and submit_file.is_file()
             if not recovered:
                 submit_file.unlink(missing_ok=True)
+                work_env = spec.mcp_bindings.get("harness_work", {}).get("env", {})
+                if bind_file := work_env.get("WORKFLOW_SPEC_BINDING_FILE"):
+                    from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+
+                    accepted_record(Path(bind_file), req.attempt).unlink(missing_ok=True)
             rejections = submit_file.with_name("submit_rejections.jsonl")
             seen_rejections = _count_lines(rejections)
             payload = {"launch_spec": spec.to_dict()}
@@ -413,7 +468,22 @@ class PiDriver:
                 else:
                     self.runtime.request("session.create", payload, timeout=CREATE_TIMEOUT_S)
                     self.live.add(spec.session_key)
-                events.emit("session_ready", session_key=spec.session_key, tools=spec.permission_policy.allowed_tools,
+                hashes = {}
+                for name in spec.mcp_bindings:
+                    path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
+                    if path.is_file():
+                        hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+                work = spec.mcp_bindings.get("harness_work") or spec.mcp_bindings.get("submit") or {}
+                path = work.get("env", {}).get("WORKFLOW_SPEC_BINDING_FILE")
+                if path:
+                    doc = json.loads(Path(path).read_text(encoding="utf-8"))
+                else:
+                    from harness.tools.shared.spec_runtime.binding import binding_document
+
+                    doc = binding_document(self.root, req.node, req.agent)
+                events.emit("session_ready", requires=requires, mcp_v5_sha256=hashes,
+                            spec_id=doc.get("spec", {}).get("id"), form=doc.get("spec", {}).get("form"),
+                            binding_hash=doc.get("binding_hash"), session_key=spec.session_key, tools=spec.permission_policy.allowed_tools,
                             mcp=sorted(spec.mcp_bindings))
                 self.active = spec.session_key
                 streamed = self._stream_settle(spec.session_key, req, events)

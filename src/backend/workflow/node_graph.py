@@ -29,7 +29,7 @@ import hashlib
 import json
 import operator
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
@@ -275,6 +275,12 @@ class NodeGraph:
         data_path = paths[0]
         raw_bytes = data_path.read_bytes()
         sha = hashlib.sha256(raw_bytes).hexdigest()
+        if req.extra.get("harness_work_bound"):
+            from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+
+            record = accepted_record(Path(req.extra["spec_binding_path"]), attempt)
+            if not record.is_file() or hashlib.sha256(record.read_bytes()).hexdigest() != sha:
+                raise ValueError("submit differs from the accepted envelope")
         try:
             raw = json.loads(raw_bytes.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -430,7 +436,15 @@ class NodeGraph:
                 node, agent, attempt, req, state, last, executor_last
             )
             ev.emit("turn_start", model=node.agents[agent].model, resume=req.resume)
+            render_events = self._turn_storage(req) / "render_events.jsonl"
+            render_offset = render_events.stat().st_size if render_events.is_file() else 0
             result = ctx.driver.run_turn(req)
+            if render_events.is_file():
+                with render_events.open("rb") as records:
+                    records.seek(render_offset)
+                    for line in records:
+                        record = json.loads(line)
+                        ev.emit("render", **{k: record[k] for k in ("slot", "renderer", "renderer_sha256", "path")})
             ev.emit("turn_end", submitted=result.submit is not None, abort_reason=result.abort_reason,
                     error=result.error[:500], aborted=result.aborted, nudges=result.nudges)
             if result.fatal:
@@ -479,7 +493,14 @@ class NodeGraph:
             if wc_path:
                 Path(wc_path).write_text(json.dumps(work_doc, ensure_ascii=False, indent=2), encoding="utf-8")
             bind_path = Path(req.extra["spec_binding_path"])
-            bind_doc = json.loads(bind_path.read_text(encoding="utf-8"))
+            try:
+                bind_doc = json.loads(bind_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, ValueError):
+                bind_doc = None
+            if bind_doc != binding_document(self._repo_root(), node, agent):
+                ev.emit("submit_rejected", errors=["binding_drift"], by="host")
+                return {"attempts": attempts, "step": step,
+                        "outcome": {"kind": "failed", "reason": "submit_invalid: binding_drift", "code": "binding_drift"}}
             on_disk_hash = bind_doc.get("binding_hash") or ""
             if on_disk_hash and work_doc.get("binding_hash") and on_disk_hash != work_doc.get("binding_hash"):
                 ev.emit("submit_rejected", errors=["binding_drift"], by="host")
@@ -529,6 +550,13 @@ class NodeGraph:
                 agent=agent,
                 submit_sha256=submit_sha,
             )
+            # A failed early check can short-circuit node_gate. Its digest is the fresh
+            # outputs_digest, computed above before processing this submission.
+            host_gate = dec.gate_digest or (fresh_digest if raw.get("gate_digest") else "")
+            audit = {"outcome": dec.outcome, "form": dec.form, "gate_digest": host_gate,
+                     "outputs_digest": fresh_digest, "findings": [asdict(f) for f in dec.findings]}
+            if raw.get("gate_digest") and raw["gate_digest"] != host_gate:
+                ev.emit("gate_drift", tool_gate_digest=raw["gate_digest"], **audit)
             sub = normalize_submit_payload(binding, raw, mode="host") if dec.ok else archived_payload(raw)
             update: dict[str, Any] = {
                 "attempts": attempts,
@@ -538,6 +566,7 @@ class NodeGraph:
             }
             if not dec.ok:
                 errors = decision_to_errors(dec)
+                ev.emit("host_checks", ok=False, errors=errors, spec_id=bound_spec.id, **audit)
                 terminal_fail = any(f.code == "terminal_guard_failed" for f in dec.findings)
                 if terminal_fail and agent == "orchestrator" and sub.get("status") == "done":
                     gate = "review_gate"
@@ -607,8 +636,8 @@ class NodeGraph:
                 post_host = list(ctx.host_checks(node) or [])
                 update["orchestrator_host_gated"] = True
             if post_host:
-                ev.emit("submit", **_submit_event(sub))
-                ev.emit("host_checks", ok=False, errors=post_host, spec_id=bound_spec.id)
+                ev.emit("submit", **_submit_event(sub), **audit)
+                ev.emit("host_checks", ok=False, errors=post_host, spec_id=bound_spec.id, **audit)
                 ev.emit("submit_rejected", errors=post_host, by="host", gate="host_checks")
                 lead = "宿主检查未通过，只改这些问题，其他保持不变：\n"
                 fb_text = self._write_feedback(
@@ -645,8 +674,8 @@ class NodeGraph:
             if "pending_redo" in merged:
                 update["pending_redo"] = merged["pending_redo"]
             route_val = sub.get(binding.route_field)
-            ev.emit("submit", **_submit_event(sub))
-            ev.emit("host_checks", ok=True, errors=[], spec_id=bound_spec.id)
+            ev.emit("submit", **_submit_event(sub), **audit)
+            ev.emit("host_checks", ok=True, errors=[], spec_id=bound_spec.id, **audit)
             if binding.route_field == "verdict" and route_val == "approve":
                 gate_errs = review_claims_gate_errors(ctx.workspace, node, ctx.specs)
                 if gate_errs:

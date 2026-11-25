@@ -57,6 +57,14 @@ class Tools(_Strict):
     mcp_allow: dict[str, list[str]] = Field(default_factory=dict)
 
 
+    @field_validator("mcp_allow")
+    @classmethod
+    def lifecycle_is_host_bound(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
+        if any("submit" in names for names in value.values()):
+            raise ValueError("submit is host-bound and cannot appear in mcp_allow")
+        return value
+
+
 class Agent(_Strict):
     agent: str = ""  # template short name or repo-rel path; "" = inline definition
     spec: str | dict[str, Any] | None = None
@@ -474,6 +482,7 @@ def template_vars(env_file: Path | None = None) -> dict[str, str]:
         out[var] = value
     if out["project_category"] != OPENLCA_PROJECT_CATEGORY:
         raise ConfigError(f"OPENLCA_PROJECT_CATEGORY must equal the locked category {OPENLCA_PROJECT_CATEGORY!r}")
+    out["submit_tool"] = layout.submit_tool()
     return out
 
 
@@ -508,7 +517,6 @@ def render_package_text(text: str, source: Path | str, variables: dict[str, str]
 def package_template_vars(node: Node) -> dict[str, str]:
     out = dict(template_vars())
     out["node_id"] = node.id
-    out["submit_tool"] = layout.SUBMIT_TOOL
     for prod in node.produces:
         slot = (prod.output or "main").strip() or "main"
         out[f"outputs.{slot}"] = prod.path
@@ -609,6 +617,15 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     _resolve_agents(root, node, path, inline_defs)
+    from harness.tools.mcp.config import load_v5_contract
+
+    for agent in node.agents.values():
+        for name in set(agent.tools.mcp) | agent.tools.mcp_allow.keys():
+            contract_path = root / layout.TOOLS_MCP / name / "v5.yaml"
+            if contract_path.is_file():
+                contract = load_v5_contract(contract_path)
+                if set(contract.lifecycle_tools).intersection(agent.tools.mcp_allow.get(name, [])):
+                    raise ConfigError(f"{path}: mcp_allow includes a lifecycle tool for {name}")
     validate_flow(node, path, root)
     for produce in node.produces:
         if not produce.spec:

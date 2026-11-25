@@ -209,7 +209,7 @@ class Injector:
         file_tools = effective_file_tools(node, agent, root=self.root)
         mcp_tools = mcp_permission_tools(self.root, node, agent)
         # Report tools must match real MCP/permission: submit only for primary or verdict.
-        report_file_tools = list(file_tools) + [layout.SUBMIT_TOOL]
+        report_file_tools = list(file_tools) + [layout.submit_tool()]
         skill_rows: list[dict[str, Any]] = []
         tool_errors: list[dict[str, str]] = []
         for skill in tools.skills:
@@ -353,7 +353,7 @@ class Injector:
         tools = node.agents[agent].tools
         kind = node.kind(agent)
         can_write = node.is_writer(agent)
-        finish = f"完成时调用 {layout.SUBMIT_TOOL}。"
+        finish = f"完成时调用 {layout.submit_tool()}。"
         tool_bits = "read、ls、grep、find"
         if can_write:
             tool_bits += "、write、edit"
@@ -507,13 +507,13 @@ class Injector:
                 parts = [
                     "执行者已按上轮 issues 改过产物。复审必须重新独立裁定，不得因为已经 reject 过而降低标准。",
                     "先读 `<plan>`，独立检索并在审核笔记写下独立裁定，然后再读当前交付物比对。",
-                    f"**本回合必须再次调用 {layout.SUBMIT_TOOL} 提交新的 verdict**；"
+                    f"**本回合必须再次调用 {layout.submit_tool()} 提交新的 verdict**；"
                     "上轮已接受的 verdict 不算本回合交付。",
                 ]
             else:
                 parts = [
                     "执行者已按上轮 issues 改过产物；请重读当前交付文件，"
-                    f"**本回合必须再次调用 {layout.SUBMIT_TOOL} 提交新的 verdict**；"
+                    f"**本回合必须再次调用 {layout.submit_tool()} 提交新的 verdict**；"
                     "上轮已接受的 verdict 不算本回合交付。"
                 ]
             if rework:

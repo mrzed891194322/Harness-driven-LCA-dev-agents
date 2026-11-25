@@ -25,6 +25,8 @@ def build_work_record(workspace: Path, *, manifest: dict[str, Any] | None = None
         kind = str(rec.get("kind") or "")
         step_kinds.append(
             {
+                **{k: rec[k] for k in ("form", "outputs_digest", "gate_digest", "findings", "tool_gate_digest",
+                                        "renderer", "renderer_sha256", "slot", "path") if k in rec},
                 "seq": rec.get("seq"),
                 "ts": rec.get("ts"),
                 "kind": kind,
@@ -146,6 +148,10 @@ def render_work_record_md(data: dict[str, Any]) -> str:
         if step.get("reason"):
             reason = str(step["reason"]).replace("\n", " ")
             bit += f" ({reason[:160]})"
+        details = {k: step[k] for k in ("form", "outputs_digest", "gate_digest", "findings", "tool_gate_digest",
+                                        "slot", "renderer", "renderer_sha256", "path") if k in step}
+        if details:
+            bit += " " + json.dumps(details, ensure_ascii=False)
         lines.append(bit)
     lines.append("")
     return "\n".join(lines)

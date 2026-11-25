@@ -50,6 +50,11 @@ def document_to_binding(root: Path, doc: dict[str, Any]) -> SpecBinding:
     return binding
 
 
+def accepted_record(binding_path: Path, round_no: int) -> Path:
+    """First accepted envelope, in the host-owned turn directory outside agent write roots."""
+    return binding_path.with_name(f"accepted-{int(round_no)}.json")
+
+
 def repo_root_from_env() -> Path:
     value = os.environ.get("WORKFLOW_REPO_ROOT")
     if not value or not Path(value).is_absolute() or not (Path(value) / "harness/specs").is_dir():
@@ -70,20 +75,24 @@ def submit_tool_descriptor(binding: SpecBinding) -> dict[str, Any]:
     }
 
 
-def register_submit(server: Any, binding: SpecBinding, handler: Any) -> None:
+def register_submit(server: Any, binding: SpecBinding, handler: Any, *, helpers=()) -> None:
     """Register the current host-bound submit descriptor and JSON call handler."""
     import mcp.types as types
 
     tool = submit_tool_descriptor(binding)
 
+    descriptors = [tool, *(descriptor for descriptor, _ in helpers)]
+    handlers = {descriptor["name"]: callback for descriptor, callback in helpers}
+    handlers[tool["name"]] = handler
+
     async def _list_tools(_req, _params):
-        return types.ListToolsResult(tools=[types.Tool(**tool)])
+        return types.ListToolsResult(tools=[types.Tool(**d) for d in descriptors])
 
     async def _call_tool(_req, params: types.CallToolRequestParams):
-        if params.name != tool["name"]:
+        if params.name not in handlers:
             raise ValueError(f"unknown tool {params.name!r}")
         raw = params.arguments if isinstance(params.arguments, dict) else {}
-        result = handler(dict(raw))
+        result = handlers[params.name](dict(raw))
         text = json.dumps(result, ensure_ascii=False)
         return types.CallToolResult(content=[types.TextContent(type="text", text=text)])
 

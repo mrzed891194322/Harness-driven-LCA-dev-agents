@@ -194,3 +194,23 @@ def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, 
                     denied.append(str(item) + ("/**" if item.is_dir() else ""))
     return Scope(sorted(read), sorted(write), denied, toggles,
                  denied_read_globs=denied_read, result_read_grants=result_grants)
+
+
+def work_tools(root: Path, node: Node, agent: str, contract) -> list[str]:
+    from backend.workflow.config import load_spec
+
+    spec = node.spec_binding(root, agent)
+    visible = set(contract.readonly_tools)
+    if node.is_writer(agent):
+        specs = [spec, *(load_spec(root, p.spec) for p in node.produces if p.spec)]
+        if any((s.result or {}).get("skeleton") or any(o.get("skeleton") for o in s.outputs.values())
+               for s in specs):
+            visible.add("spec_scaffold")
+        if any(s.render for s in specs):
+            visible.add("spec_render")
+    if spec.form == "results" and (spec.result or {}).get("skeleton"):
+        visible.add("spec_scaffold")
+    whitelist = node.agents[agent].tools.mcp_allow.get("harness_work")
+    if whitelist is not None:
+        visible.intersection_update(whitelist)
+    return sorted((visible - set(contract.deny_tools)) | set(contract.lifecycle_tools))
