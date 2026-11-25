@@ -1,3 +1,8 @@
-id: u
-title: U
-items: []
+- id: verdict-delivery
+  title: 审核裁决交卷
+  order: 10
+  prompt_items:
+    - id: submit_verdict_readonly
+      text: 核对完毕**必须**调用 `{{submit_tool}}` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
+    - id: actionable_issues
+      text: "`reject` 时一次列全可定位的 `issues`（`where` / `problem` / `expected`），不提交 `artifacts`。"

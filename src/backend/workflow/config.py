@@ -906,6 +906,31 @@ def load_rule(root: Path, rel: str) -> Rule:
     return rule
 
 
+def parse_usage_rules(raw_yaml: str, *, spec_id: str, source: Path | str,
+                      variables: dict[str, str] | None = None) -> list[UsageRule]:
+    try:
+        data = yaml.safe_load(raw_yaml)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{source}: invalid usage YAML: {exc}") from exc
+    if isinstance(data, dict) and set(data) == {"id", "title", "items"} and data["items"] == []:
+        return []
+    if not isinstance(data, list):
+        raise ConfigError(f"{source}: usage must be a list of rules")
+    rules = []
+    for entry in data:
+        rule = _validate(UsageRule, entry, Path(source))
+        if not rule.id.strip() or any(not item.text.strip() for item in rule.prompt_items):
+            raise ConfigError(f"{source}: usage rule needs a nonempty id and text")
+        rule.id = f"spec:{spec_id}/{rule.id}"
+        if variables is not None:
+            for item in rule.prompt_items:
+                item.text = render_package_text(item.text, source, variables)
+            rule.prompt = render_package_text(rule.prompt, source, variables)
+            rule.prompt = assemble_rule_prompt(rule)
+        rules.append(rule)
+    return sorted(rules, key=lambda rule: (rule.order, rule.id))
+
+
 def assemble_rule_prompt(rule: Rule, *, skip_item_ids: set[str] | None = None) -> str:
     skip = skip_item_ids or set()
     if rule.prompt_items:
@@ -923,6 +948,8 @@ def _rule_ref_match(rule_rel: str, entry: str) -> bool:
     if not entry:
         return False
     norm = rule_rel.replace("\\", "/")
+    if norm.startswith("spec:"):
+        return entry in (norm, norm.partition("/")[2])
     if entry == norm or entry == norm.split("harness/", 1)[-1]:
         return True
     return norm.endswith("/" + entry) or norm.endswith(entry)
@@ -1005,21 +1032,16 @@ def inject_when_matches(
 
 
 def agent_bound_spec(root: Path, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> Spec | None:
-    """Bound spec for inject_when: writers use produces; others use legacy inference."""
-    if specs:
-        bound = bound_spec_for_agent(node, agent, specs)
-        if bound is not None:
-            return bound
-    from backend.workflow.legacy_binding_adapter import infer_spec_ref, resolve_spec_ref
+    """Resolve the agent's declared (or inferred) binding for injection."""
+    from backend.workflow.legacy_binding_adapter import resolve_spec_ref
 
-    ref, _ = infer_spec_ref(node, agent)
-    if ref is None:
-        return None
     try:
-        path = resolve_spec_ref(node, agent, ref, root=root)
+        path = resolve_spec_ref(node, agent, node.spec_binding_ref(agent), root=root)
+        if specs and path in specs:
+            return specs[path]
         return load_spec(root, path)
     except ConfigError:
-        return None
+        return bound_spec_for_agent(node, agent, specs) if specs else None
 
 
 def load_global_rules(

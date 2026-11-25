@@ -6,7 +6,6 @@ delivery:
   form: receipt
 prompt: prompt.md
 usage: usage.yaml
-prompt_status: deferred
 on_enter:
   review_target: true
 submit:

@@ -1,1 +1,4 @@
-submit: mcp__submit__submit
+- id: results-submit
+  title: 中间结果交卷
+  order: 10
+  prompt: 写完结果区 `literature.json` 后调用 `{{submit_tool}}` 提交 `status=report`（含 `summary` 与 `result_path`）；受阻提交 `status=blocked`（含 `reason`）。

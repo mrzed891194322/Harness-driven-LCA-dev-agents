@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import filecmp
-import hashlib
 import json
 import os
 import subprocess
@@ -18,9 +17,6 @@ REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "src/scripts/dev/snapshot_prompts.py"
 COMMITTED = REPO / "src/tests/snapshots/head-50662373"
 COMMITTED_BINDINGS = COMMITTED / "spec_binding"
-
-# P5：两角色 / 三角色 reviewer·orchestrator 允许的唯一新增句（规则 30-submit-writer / 31·32）
-TWO_ROLE_SYSTEM_EXTRA = "可用取值以工具描述中的出边枚举为准。"
 
 _THREE_ROLE_WRITER_BINDINGS = frozenset(
     {
@@ -42,12 +38,61 @@ _WRITING_HANDOFF_OUTCOMES = {
     "blocked": {"required": ["reason"]},
 }
 
-_SUBMIT_WRITER_BLOCK = """# 交卷（写作者）
-- 产物交付与结案**必须**调用 `mcp__submit__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__submit__submit`；不要只落盘不交卷。可用取值以工具描述中的出边枚举为准。
+_OLD_WRITER = """# 交卷（写作者）
+- 产物交付与结案**必须**调用 `mcp__submit__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__submit__submit`；不要只落盘不交卷。
 - `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
 - 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——两条不要写反。
-- 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。
-"""
+- 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
+
+_OLD_THIN = """# 交卷（写作者）
+- `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
+- 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
+
+_OLD_PRIMARY = """# 交卷（主 agent）
+- 你是本节点**主 agent**：产物交卷**必须**调用 `mcp__submit__submit`（MCP）。核对路径已齐后 `mcp__submit__submit` `done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+- 编排中枢：`assign_executor` / `assign_reviewer` 派工（非终态）；`reject` 回到你后再 `assign_executor` 返工。
+- **不要**用 write/edit 改交付物；写产物由 flow 中的写作者完成。
+- `mcp__submit__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入。
+- `status=done|blocked|redo_upstream`；未用到的参数省略，不要传 null。"""
+
+_OLD_REVIEW = """# 交卷（审核）
+- 核对完毕**必须**调用 `mcp__submit__submit`（MCP）提交 `verdict`；不要只读不交卷。
+- 审核者：`verdict=…` 及对应字段。未用到的参数省略，不要传 null。"""
+
+_GENERIC_SUBMIT = """# 交卷
+- 本回合完成工作后**必须**调用 `mcp__submit__submit`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
+- `mcp__submit__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——与交卷参数类型不要串线。
+- 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
+
+_THIN_SUBMIT = """# 交卷
+- `mcp__submit__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
+
+_REVIEW_BLOCK = """<spec id=review-verdict version=1.0.0 form=receipt>
+本规格定义审核裁决回执契约（`delivery.form: receipt`，路由字段 `verdict`）：
+- `approve`：当前交付物满足 `<plan>`、交付规格与门禁要求（可选 `summary`、`comment`；有待处理回溯请求或门禁未清零时不得 `approve`）。
+- `reject`：存在必须返工的问题，必填非空数组 `issues`（每项为含非空字符串 `where`、`problem`、`expected` 的对象，可选 `comment`），宿主转发为 `<rework>`。
+- `approve_redo_upstream`：仅当存在待审回溯请求且符合 `<redo_policy>` 时批准回溯（可选 `comment`）。
+- `terminate`：问题无法通过本节点返工解决时终止，必填 `reason`（≥20 字，可选 `comment`）。
+
+# 审核裁决交卷
+- 核对完毕**必须**调用 `mcp__submit__submit` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
+- `reject` 时一次列全可定位的 `issues`（`where` / `problem` / `expected`），不提交 `artifacts`。
+</spec>"""
+
+_PRIMARY_BLOCK = """<spec id=orchestrate version=1.0.0 form=receipt>
+本规格定义编排中枢回执契约（`delivery.form: receipt`，路由字段 `status`）：
+- `assign_*`（如 `assign_executor`、`assign_reviewer` 或节点流声明的 `assign_<agent>`）：派工非终态出口；可附 `summary`，向执行或辅助角色派工时可附结构化 `task` 对象（`{goal, instructions?, focus_paths?, acceptance?}`，`goal` 必填非空字符串；仅显式传入 `task` 时宿主才转发 `<task>` 块）。
+- `done`：节点终态交卷，必填 `summary` 与 `artifacts`（非空路径字符串数组）。
+- `blocked`：缺关键依据无法继续时的受控逃生出口，必填 `reason`。
+- `redo_upstream`：符合 `<redo_policy>` 时请求回溯上游节点，必填 `target_node`、`artifact`、`field`、`evidence`、`requested_change`。
+
+# 编排调度与主交卷
+- 你是本节点**主 agent**：只负责调度流转与汇总交卷，**不要**用 `write` / `edit` 修改交付物；写产物由 flow 中的写作者完成。
+- 通过 `mcp__submit__submit` 选择 `assign_*` 派工；收到审核 `reject` 后必须再次派写作者返工并重新送审，不得跳过复审直接 `done`。
+- 经最新审核 `approve` 且核对目标路径齐全后，调用 `mcp__submit__submit` 提交 `status=done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+</spec>"""
 
 _F1_ROLE_LINE = (
     "- 写完后调用 `mcp__submit__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
@@ -110,27 +155,12 @@ def _pair_workflow(prefix: str) -> bool:
     )
 
 
-def _is_two_role_prompt(name: str, *, user: bool) -> bool:
-    if _ORCHESTRATOR in name:
-        return False
-    if not name.endswith("__user.txt" if user else "__system.txt"):
-        return False
-    if "__executor__" not in name and "__reviewer__" not in name:
-        return False
-    return _pair_workflow(_workflow_prefix(name))
-
-
 def _is_two_role_binding(name: str) -> bool:
     if not name.endswith(".json") or _ORCHESTRATOR in name:
         return False
     if "__executor__" not in name and "__reviewer__" not in name:
         return False
     return _pair_workflow(_workflow_prefix(name))
-
-
-def _is_trio_family(name: str) -> bool:
-    prefix = _workflow_prefix(name.replace("__system.txt", "").replace("__user.txt", "").replace(".json", ""))
-    return _orch_snapshot_exists(prefix)
 
 
 def _run_snapshot(out: Path, *, legacy: bool = False) -> subprocess.CompletedProcess[str]:
@@ -153,10 +183,6 @@ def _binding_names(root: Path) -> list[str]:
     if not folder.is_dir():
         return []
     return sorted(p.name for p in folder.glob("*.json"))
-
-
-def _strip_two_role_whitelist(text: str) -> str:
-    return text.replace(TWO_ROLE_SYSTEM_EXTRA, "")
 
 
 _SPEC_HASH_KEYS = frozenset({"package_hash", "rules_hash"})
@@ -221,15 +247,15 @@ def _inject_submit_writer_block(text: str) -> str:
         return text
     if "指出冲突。" in text:
         needle = "- 知识库与计划冲突时，以计划为准，并在交付说明中指出冲突。\n\n"
-        return text.replace(needle, needle + _SUBMIT_WRITER_BLOCK + "\n", 1)
+        return text.replace(needle, needle + _GENERIC_SUBMIT + "\n\n", 1)
     needle = "- 它不会出现在提示词里"
     if needle in text:
-        return text.replace(needle, _SUBMIT_WRITER_BLOCK + "\n" + needle, 1)
+        return text.replace(needle, _GENERIC_SUBMIT + "\n\n" + needle, 1)
     short_kb = (
         "# 知识库\n- `harness/knowledge/` 存放用户上传的参考资料（如案例研究、数据说明），只读。\n\n"
     )
     if short_kb in text:
-        return text.replace(short_kb, short_kb + _SUBMIT_WRITER_BLOCK + "\n", 1)
+        return text.replace(short_kb, short_kb + _GENERIC_SUBMIT + "\n\n", 1)
     return text
 
 
@@ -243,28 +269,39 @@ def _baseline_executor_system_expected(committed: str, name: str) -> str:
     return t
 
 
-def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
+_THIN_SYSTEMS = {
+    f"{name}__{name}__executor__attempt1__system.txt"
+    for name in ("bom-extract-01", "lci-mapping-01", "lci-triage-01")
+}
+
+
+def _system_group(name: str) -> str:
+    if "__reviewer__" in name:
+        return "review"
     if name in _THREE_ROLE_WRITER_SYSTEMS:
+        return "trio_writer"
+    if _ORCHESTRATOR in name:
+        return "primary"
+    if name in _THIN_SYSTEMS:
+        return "thin"
+    assert "__executor__" in name
+    return "writer"
+
+
+def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
+    group = _system_group(name)
+    if group == "trio_writer":
         expected = _baseline_executor_system_expected(committed, name)
-        if fresh != expected:
-            pytest.fail(f"three-role writer system drift: {name}")
-        return
-    if _is_two_role_prompt(name, user=False):
-        assert fresh.count(TWO_ROLE_SYSTEM_EXTRA) == 1, name
-        assert _strip_two_role_whitelist(fresh) == committed, name
-        return
-    if name.endswith("__system.txt") and (
-        _ORCHESTRATOR in name
-        or ("__reviewer__" in name and _is_trio_family(name))
-        or ("__executor__" in name and committed != fresh and _strip_two_role_whitelist(fresh) == committed)
-    ):
-        assert fresh.count(TWO_ROLE_SYSTEM_EXTRA) == 1, name
-        assert _strip_two_role_whitelist(fresh) == committed, name
-        return
-    if name.endswith("__system.txt") and "__executor__" in name and _is_trio_family(name):
-        pytest.fail(f"unexpected trio executor system not in writer whitelist: {name}")
-    if committed != fresh:
-        pytest.fail(f"snapshot system drift: {name}")
+    else:
+        old, new = {
+            "review": (_OLD_REVIEW, _GENERIC_SUBMIT + "\n\n" + _REVIEW_BLOCK),
+            "primary": (_OLD_PRIMARY, _GENERIC_SUBMIT + "\n\n" + _PRIMARY_BLOCK),
+            "thin": (_OLD_THIN, _THIN_SUBMIT),
+            "writer": (_OLD_WRITER, _GENERIC_SUBMIT),
+        }[group]
+        assert committed.count(old) == 1, name
+        expected = committed.replace(old, new, 1)
+    assert fresh == expected, name
 
 
 def test_spec_binding_generation_is_deterministic(tmp_path: Path):
@@ -340,18 +377,11 @@ def test_snapshot_matches_committed_baseline(tmp_path: Path):
             pytest.fail(f"snapshot drift: {name}")
 
 
-@pytest.mark.skipif(not COMMITTED.is_dir(), reason="committed snapshot tree missing")
-def test_two_role_system_whitelist_sentence_only(tmp_path: Path):
-    out = tmp_path / "fresh"
-    proc = _run_snapshot(out, legacy=True)
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    for name in sorted(
-        f.name for f in out.iterdir() if f.is_file() and _is_two_role_prompt(f.name, user=False)
-    ):
-        c = COMMITTED / name
-        f = out / name
-        assert f.read_text(encoding="utf-8").count(TWO_ROLE_SYSTEM_EXTRA) == 1
-        assert _strip_two_role_whitelist(f.read_text(encoding="utf-8")) == c.read_text(encoding="utf-8")
+def test_system_whitelist_covers_five_disjoint_groups():
+    from collections import Counter
+
+    groups = Counter(_system_group(p.name) for p in COMMITTED.glob("*__system.txt"))
+    assert groups == {"review": 20, "writer": 15, "trio_writer": 6, "primary": 6, "thin": 3}
 
 
 @pytest.mark.skipif(not COMMITTED.is_dir(), reason="committed snapshot tree missing")

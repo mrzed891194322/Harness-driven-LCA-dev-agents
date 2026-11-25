@@ -19,6 +19,7 @@ import yaml
 from backend.workflow import layout
 from backend.workflow.access import node_uses_run_checklist
 from backend.workflow.config import (
+    ConfigError,
     Node,
     Spec,
     agent_bound_spec,
@@ -30,6 +31,7 @@ from backend.workflow.config import (
     load_spec,
     merged_rules_policy,
     package_template_vars,
+    parse_usage_rules,
     render_package_text,
     resolve_spec_path,
     rule_skipped,
@@ -194,12 +196,14 @@ class Injector:
         except Exception as exc:  # noqa: BLE001
             rule_failed.append({"path": "rules/global/*", "error": str(exc)[:300]})
 
-        bound = bound_spec_for_agent(node, agent, specs_map) if specs_map else None
-        spec_id = bound.id if bound else ""
+        spec_id = rule_bound.id if rule_bound else ""
         system_text = ""
         system_errors: list[dict[str, str]] = list(rule_failed)
         try:
-            system_text = self.system(node, agent, specs=specs_map or None)
+            active_rules: dict[str, str] = {}
+            system_text = self.system(node, agent, specs=specs_map or None, active_rules=active_rules)
+            loaded = list(active_rules)
+            rule_paths = list(active_rules.values())
         except Exception as exc:  # noqa: BLE001
             system_errors.append({"path": "(system)", "error": str(exc)[:300]})
         system_ok = bool(system_text.strip()) and not system_errors
@@ -306,48 +310,62 @@ class Injector:
                     text = text.replace(old, new)
         return text
 
-    def _package_spec_block(self, node: Node, agent: str, specs: dict[str, Spec]) -> str:
-        bound = bound_spec_for_agent(node, agent, specs)
-        if bound is None or bound.format != "package" or bound.prompt_status == "deferred":
-            return ""
-        variables = package_template_vars(node)
-        prompt_body = render_package_text(bound.prompt_template, bound.path, variables).strip()
-        lines = [
-            f"<spec id={bound.id} version={bound.version} form={bound.form}>",
-            prompt_body,
-            "</spec>",
-        ]
-        return "\n".join(lines)
-
-    # ---- system prompt (1–3 spec/rules, 4 agent, 5 tools) ----
-    def system(self, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> str:
+    # ---- system prompt: global rules, bound spec, observer usage, node rules, agent and tools ----
+    def system(self, node: Node, agent: str, specs: dict[str, Spec] | None = None,
+               *, active_rules: dict[str, str] | None = None) -> str:
         parts = []
         role = node.role(agent)
         skip_files, trim_map = merged_rules_policy(node, agent)
-        bound = bound_spec_for_agent(node, agent, specs) if specs else None
-        for rule in load_global_rules(self.root, node=node, agent=agent, specs=specs):
-            text = self._rule_prompt_text(node, agent, rule, skip_files=skip_files, trim_map=trim_map)
-            if text:
-                parts.append(f"# {rule.title}\n{text}")
-        if specs:
-            spec_block = self._package_spec_block(node, agent, specs)
-            if spec_block:
-                parts.append(spec_block)
-        seen_rule_ids: set[str] = set()
-        for extra in node.inject + node.agents[agent].rules:
-            rule = load_rule(self.root, extra)
+        bound = agent_bound_spec(self.root, node, agent, specs)
+        seen: dict[str, str] = {}
+
+        def append_rule(target, rule):
             if not rule.enabled or (rule.applies_to is not None and role not in rule.applies_to):
-                continue
-            rule_bound = agent_bound_spec(self.root, node, agent, specs)
-            if not inject_when_matches(node, agent, rule.inject_when, bound=rule_bound):
-                continue
-            rid = rule.id or extra
-            if rid in seen_rule_ids:
-                continue
-            seen_rule_ids.add(rid)
+                return
+            if not inject_when_matches(node, agent, rule.inject_when, bound=bound):
+                return
             text = self._rule_prompt_text(node, agent, rule, skip_files=skip_files, trim_map=trim_map)
-            if text:
-                parts.append(f"# {rule.title}\n{text}")
+            if not text:
+                return
+            block = f"# {rule.title}\n{text}"
+            if rule.id in seen:
+                if seen[rule.id] != block:
+                    raise ConfigError(f"conflicting rule text for {rule.id}")
+                return
+            seen[rule.id] = block
+            target.append(block)
+            if active_rules is not None:
+                active_rules[rule.id] = rule._source_path or rule.id
+
+        def append_usage(target, spec, audience, variables):
+            if spec.usage_template:
+                rules = parse_usage_rules(spec.usage_template, spec_id=spec.id,
+                                          source=spec.path, variables=variables)
+                for rule in rules:
+                    if rule.audience in (audience, "all"):
+                        append_rule(target, rule)
+
+        for rule in load_global_rules(self.root, node=node, agent=agent, specs=specs):
+            append_rule(parts, rule)
+        if bound and bound.format == "package" and bound.prompt_status != "deferred":
+            variables = package_template_vars(node)
+            body = render_package_text(bound.prompt_template, bound.path, variables).strip()
+            blocks = [body] if body else []
+            append_usage(blocks, bound, "bound", variables)
+            for rel in bound.shared_rules:
+                if (self.root / "harness" / rel).is_file():
+                    append_rule(blocks, load_rule(self.root, rel))
+            if blocks:
+                content = "\n\n".join(blocks)
+                parts.append(f"<spec id={bound.id} version={bound.version} form={bound.form}>\n{content}\n</spec>")
+        for ref in dict.fromkeys(prod.spec for prod in node.produces if prod.spec):
+            produced = (specs or {}).get(ref) or load_spec(self.root, ref)
+            if produced.format == "package" and produced.prompt_status != "deferred" and (
+                bound is None or produced.id != bound.id
+            ):
+                append_usage(parts, produced, "observer", package_template_vars(node))
+        for extra in node.inject + node.agents[agent].rules:
+            append_rule(parts, load_rule(self.root, extra))
         agent_def = node.agents[agent].definition
         parts.append(f"# {agent_def.title}\n{agent_def.prompt.strip()}" if agent_def.title else agent_def.prompt.strip())
         tools = node.agents[agent].tools
