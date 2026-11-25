@@ -8,6 +8,7 @@ lookup, no extras-first fallback). Rules stay product-side. Agents default to pr
 """
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 HARNESS_DIRS = ("rules", "specs", "knowledge", "tools", "workflows")
@@ -59,7 +60,19 @@ BOM_EXTRACT_WRITE_BOUNDARY_ITEM = (
 )
 
 # Pi / MCP tool id exposed to the model for harness submit.
+WORK_SERVER = "legacy_submit"
 SUBMIT_TOOL = "mcp__submit__submit"
+
+def work_server() -> str:
+    name = (os.environ.get("HARNESS_WORK_SERVER") or "").strip() or WORK_SERVER
+    if name not in ("legacy_submit", "harness_work"):
+        raise ValueError(f"unknown work server: {name!r}")
+    return name
+
+
+def submit_tool() -> str:
+    return SUBMIT_TOOL if work_server() == "legacy_submit" else "mcp__harness_work__submit"
+
 
 
 def node_uses_run_deliverables(node_or_id) -> bool:

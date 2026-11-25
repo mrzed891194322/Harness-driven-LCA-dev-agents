@@ -134,7 +134,7 @@ def lint(root: Path = ROOT) -> list[str]:
     historic = {lit for _, lit in baseline}
     grouped = defaultdict(list)
     errors = []
-    for folder in (WORKFLOW, RUNTIME):
+    for folder in (WORKFLOW, RUNTIME, Path("harness/tools/mcp/harness_work")):
         for path in sorted((root / folder).rglob("*.py")):
             rel = path.relative_to(root)
             source = path.read_text()
