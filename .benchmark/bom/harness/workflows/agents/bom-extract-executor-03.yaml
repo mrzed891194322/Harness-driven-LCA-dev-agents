@@ -2,7 +2,7 @@ title: BOM extract · executor（03 · 最小硬编排）
 spec: {from: produces}
 prompt: |-
   按 <plan> 与共同抽取口径读 knowledge，写指定 claims；满足交付 schema。返工逐条回应最新 issues，只改问题及其影响的内容，保持无关条目与 claim_id 稳定。
-  写完后调用 `mcp__submit__submit`，以 `done`（`summary` + `artifacts`）交回编排者；受阻用 `blocked`（`reason` ≥20 字）。
+  写完后调用 `{{submit_tool}}`，以 `done`（`summary` + `artifacts`）交回编排者；受阻用 `blocked`（`reason` ≥20 字）。
 access:
   read:
     knowledge: true

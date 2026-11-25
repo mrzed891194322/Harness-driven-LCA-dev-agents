@@ -14,16 +14,18 @@ const policy = {
   same_tool_limit: 3,
 };
 
-test("submit clears same-tool streak", () => {
-  const g = new SettleGuard(policy);
-  g.begin(() => {});
-  const args = { path: "workspace/x", edits: [{ oldText: "a", newText: "b" }] };
-  assert.equal(g.onToolCall("edit", args), undefined);
-  assert.equal(g.onToolCall("edit", args), undefined);
-  assert.equal(g.onToolCall("edit", args)?.phase, "soft");
-  assert.equal(g.onToolCall("mcp__submit__submit", { status: "done", summary: "ok" }), undefined);
-  assert.equal(g.onToolCall("edit", args), undefined);
-});
+for (const submitTool of ["mcp__submit__submit", "mcp__harness_work__submit"]) {
+  test(`${submitTool} clears same-tool streak`, () => {
+    const g = new SettleGuard(policy);
+    g.begin(() => {});
+    const args = { path: "workspace/x", edits: [{ oldText: "a", newText: "b" }] };
+    assert.equal(g.onToolCall("edit", args), undefined);
+    assert.equal(g.onToolCall("edit", args), undefined);
+    assert.equal(g.onToolCall("edit", args)?.phase, "soft");
+    assert.equal(g.onToolCall(submitTool, { status: "done", summary: "ok" }), undefined);
+    assert.equal(g.onToolCall("edit", args), undefined);
+  });
+}
 
 test("different args reset streak before soft limit", () => {
   const g = new SettleGuard(policy);

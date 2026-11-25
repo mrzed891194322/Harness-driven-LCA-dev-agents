@@ -1,5 +1,5 @@
 title: LCI mapping · 01
-prompt: 将 mapping 写入交付路径后调用 `mcp__submit__submit`。
+prompt: 将 mapping 写入交付路径后调用 `{{submit_tool}}`。
 access:
   read:
     knowledge: true

@@ -59,7 +59,7 @@ def test_reviewer_re_review_section(wf_root):
     assert "<re_review>" not in first
     second = inj(node, "reviewer", 2, "- 位置：claims[0]；问题：单位缩短", specs)
     assert "<re_review>" in second
-    assert "必须再次调用 mcp__submit__submit" in second
+    assert "必须再次调用 mcp__harness_work__submit" in second
     assert "上轮已接受的 verdict 不算本回合交付" in second
     assert "上轮 reject 要点" in second and "单位缩短" in second
     assert "<rework>" not in second
@@ -101,8 +101,8 @@ def test_bom_extract_01_submit_tool_and_deliverable_path():
     specs = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
     inj = Injector(REPO)
     sys = inj.system(node, "executor")
-    assert "mcp__submit__submit" in sys
-    assert "完成时调用 mcp__submit__submit" in sys
+    assert "mcp__harness_work__submit" in sys
+    assert "完成时调用 mcp__harness_work__submit" in sys
     assert "workspace/artifacts/<类型>" not in sys
     assert "runs/_run/artifacts" in sys
     assert "runs/_run/notes" in sys
@@ -114,7 +114,7 @@ def test_bom_extract_01_submit_tool_and_deliverable_path():
     assert "runs/bom-extract-01/executor" not in user
     report = inj.build_session_injection_report(node, "executor", attempt=1, user_prompt=user, run_id="dry")
     ft = report["sections"]["tools"]["file_tools"]
-    assert "mcp__submit__submit" in ft
+    assert "mcp__harness_work__submit" in ft
 
 
 def test_bom_extract_01_reviewer_notes_under_run():

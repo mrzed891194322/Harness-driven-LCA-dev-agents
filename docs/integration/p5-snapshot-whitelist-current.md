@@ -43,3 +43,9 @@
 - 禁止新鲜 `*__system.txt` 出现「无交卷」「不调用 mcp__submit__submit」「不要调用 `mcp__submit__submit`」（由 `test_fresh_system_prompts_no_no_submit_contradiction` 守卫）
 
 `.benchmark` 六个写者模板在 P5 已加 `spec: {from: produces}` 并替换无交卷句（字面 `mcp__submit__submit`，F2=A）。
+
+### P7c 离线默认通道与回退快照
+
+离线默认通道为 `harness_work`，设置 `HARNESS_WORK_SERVER=legacy_submit` 可运行原通道。回退模式沿用上面的 P5 白名单。比较新鲜 user 提示词与冻结基线时，只将当前仓库的 `.local/spec-v21-impl/snapshot-ws/` 完整绝对路径前缀替换为冻结时的同一工作区前缀。同树两种模式之间直接比较原始字节。
+
+默认模式的 50 份 system 提示词仅允许将 `mcp__submit__submit` 改为 `mcp__harness_work__submit`。50 份 user 中，只有 `bom-extract-01__bom-extract-01__executor__attempt1__user.txt` 的交付说明允许同一替换，其余 49 份无工具名且逐字节相等。默认提示词禁止残留旧名、未展开的占位符及否定交卷句。两种模式的文件集合、schema 和绑定一致，绑定沿用原路由指纹并排除已退役的内容哈希。默认模式重复生成的顶层文件和绑定逐字节一致。

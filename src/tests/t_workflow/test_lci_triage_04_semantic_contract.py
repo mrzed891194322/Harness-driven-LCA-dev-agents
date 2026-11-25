@@ -217,7 +217,8 @@ def test_terminal_turn_budget_is_t2_t3_only(
         assert bool(settle.get("max_turns_allow_terminal_turn")) is expect_terminal
         assert "deliverable_files" not in settle
     assert files[0] == files[1]
-    assert settle["require_submit"] is (agent != "executor" or node.kind(agent) is not None)
+    assert "harness_work" in spec.mcp_bindings
+    assert settle["require_submit"] is True
 
 
 def test_attribute_comparison_stays_in_t2_skills_and_out_of_t1_t3() -> None:

@@ -5,6 +5,7 @@ import copy
 import filecmp
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -75,7 +76,16 @@ _NO_SUBMIT_PHRASES = (
     "不要调用 `mcp__submit__submit`",
 )
 
+_LEGACY_SUBMIT = "mcp__submit__submit"
+_WORK_SUBMIT = "mcp__harness_work__submit"
+_USER_SUBMIT_TOOL_FILES = frozenset({"bom-extract-01__bom-extract-01__executor__attempt1__user.txt"})
+
 _ORCHESTRATOR = "__orchestrator__"
+
+
+def _normalize_snapshot_ws_prefix(text: str) -> str:
+    recorded = "/home/yuandu/Programming/wt-spec-unified-20261124/.local/spec-v21-impl/snapshot-ws/"
+    return text.replace(f"{REPO}/.local/spec-v21-impl/snapshot-ws/", recorded)
 
 
 def _workflow_prefix(name: str) -> str:
@@ -123,10 +133,15 @@ def _is_trio_family(name: str) -> bool:
     return _orch_snapshot_exists(prefix)
 
 
-def _run_snapshot(out: Path) -> subprocess.CompletedProcess[str]:
+def _run_snapshot(out: Path, *, legacy: bool = False) -> subprocess.CompletedProcess[str]:
+    env = os.environ.copy()
+    env.pop("HARNESS_WORK_SERVER", None)
+    if legacy:
+        env["HARNESS_WORK_SERVER"] = "legacy_submit"
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--out", str(out)],
         cwd=REPO,
+        env=env,
         capture_output=True,
         text=True,
         timeout=600,
@@ -266,7 +281,7 @@ def test_spec_binding_generation_is_deterministic(tmp_path: Path):
 @pytest.mark.skipif(not COMMITTED_BINDINGS.is_dir(), reason="committed spec_binding missing")
 def test_spec_binding_matches_committed_baseline(tmp_path: Path):
     out = tmp_path / "fresh"
-    proc = _run_snapshot(out)
+    proc = _run_snapshot(out, legacy=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     committed, fresh = _binding_names(COMMITTED), _binding_names(out)
     assert committed == fresh
@@ -275,6 +290,7 @@ def test_spec_binding_matches_committed_baseline(tmp_path: Path):
             json.loads((COMMITTED_BINDINGS / name).read_text(encoding="utf-8"))
         )
         fresh_doc = json.loads((out / "spec_binding" / name).read_text(encoding="utf-8"))
+        assert fresh_doc["tool"]["name"] == "submit", name
         _assert_fresh_binding_has_no_retired_hashes(fresh_doc, name)
         if name in _THREE_ROLE_WRITER_BINDINGS:
             _assert_three_role_writer_binding(fresh_doc, name)
@@ -300,7 +316,7 @@ def test_snapshot_generation_is_deterministic(tmp_path: Path):
 @pytest.mark.skipif(not COMMITTED.is_dir(), reason="committed snapshot tree missing")
 def test_snapshot_matches_committed_baseline(tmp_path: Path):
     out = tmp_path / "fresh"
-    proc = _run_snapshot(out)
+    proc = _run_snapshot(out, legacy=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     committed_names = {p.name for p in COMMITTED.iterdir() if p.is_file()}
     fresh_names = {p.name for p in out.iterdir() if p.is_file()}
@@ -310,7 +326,8 @@ def test_snapshot_matches_committed_baseline(tmp_path: Path):
             assert filecmp.cmp(COMMITTED / name, out / name, shallow=False), name
             continue
         if name.endswith("__user.txt"):
-            assert filecmp.cmp(COMMITTED / name, out / name, shallow=False), f"user drift: {name}"
+            fresh = (out / name).read_bytes().decode("utf-8")
+            assert _normalize_snapshot_ws_prefix(fresh).encode("utf-8") == (COMMITTED / name).read_bytes(), name
             continue
         if name.endswith("__system.txt"):
             _compare_system_prompt(
@@ -326,7 +343,7 @@ def test_snapshot_matches_committed_baseline(tmp_path: Path):
 @pytest.mark.skipif(not COMMITTED.is_dir(), reason="committed snapshot tree missing")
 def test_two_role_system_whitelist_sentence_only(tmp_path: Path):
     out = tmp_path / "fresh"
-    proc = _run_snapshot(out)
+    proc = _run_snapshot(out, legacy=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     for name in sorted(
         f.name for f in out.iterdir() if f.is_file() and _is_two_role_prompt(f.name, user=False)
@@ -347,3 +364,35 @@ def test_fresh_system_prompts_no_no_submit_contradiction(tmp_path: Path):
         text = path.read_text(encoding="utf-8")
         for phrase in _NO_SUBMIT_PHRASES:
             assert phrase not in text, f"{path.name} contains {phrase!r}"
+
+
+def test_default_mode_differs_from_legacy_only_by_tool_name(tmp_path: Path):
+    legacy, default = tmp_path / "legacy", tmp_path / "default"
+    for out in (legacy, default):
+        proc = _run_snapshot(out, legacy=(out == legacy))
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    def inventory(folder):
+        return {p.relative_to(folder) for p in folder.rglob("*") if p.is_file()}
+
+    files = inventory(default)
+    assert files == inventory(legacy) == inventory(COMMITTED)
+    users = {p.name for p in files if p.name.endswith("__user.txt")}
+    assert len(users) == 50 and _USER_SUBMIT_TOOL_FILES <= users
+    assert sum(p.name.endswith("__system.txt") for p in files) == 50
+    for path in sorted(files):
+        current = (default / path).read_bytes()
+        fallback = (legacy / path).read_bytes()
+        if path.name.endswith(("__system.txt", "__user.txt")):
+            text = current.decode("utf-8")
+            assert _LEGACY_SUBMIT not in text, path
+            assert "{{submit_tool}}" not in text, path
+            for forbidden in _NO_SUBMIT_PHRASES:
+                assert forbidden not in text, (path, forbidden)
+                assert forbidden.replace(_LEGACY_SUBMIT, _WORK_SUBMIT) not in text, path
+            if path.name.endswith("__system.txt") or path.name in _USER_SUBMIT_TOOL_FILES:
+                assert _WORK_SUBMIT in text, path
+                current = current.replace(_WORK_SUBMIT.encode(), _LEGACY_SUBMIT.encode())
+            else:
+                assert _WORK_SUBMIT not in text, path
+        assert current == fallback, path

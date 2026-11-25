@@ -45,9 +45,20 @@ class FakeRuntime:
         if method == "session.run_turn" and self.submit is not None:
             spec = next(p["launch_spec"] for m, p in reversed(self.calls)
                         if p.get("launch_spec", {}).get("session_key") == params["session_key"])
-            f = Path(spec["mcp_bindings"]["submit"]["env"]["WORKFLOW_SUBMIT_FILE"])
+            bindings = spec["mcp_bindings"]
+            binding = bindings.get("harness_work") or bindings["submit"]
+            env = binding["env"]
+            raw_bytes = json.dumps(self.submit, ensure_ascii=False).encode("utf-8")
+            f = Path(env["WORKFLOW_SUBMIT_FILE"])
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(json.dumps(self.submit), encoding="utf-8")
+            f.write_bytes(raw_bytes)
+            if "harness_work" in bindings:
+                from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+
+                round_no = json.loads(Path(env["WORKFLOW_WORK_CONTEXT"]).read_text(encoding="utf-8"))["round"]
+                record = accepted_record(Path(env["WORKFLOW_SPEC_BINDING_FILE"]), round_no)
+                record.parent.mkdir(parents=True, exist_ok=True)
+                record.write_bytes(raw_bytes)
         return self.result
 
 
@@ -94,7 +105,7 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     spec, submit = d.launch_spec(_req(wf_root, node))
     pol = spec.permission_policy
     assert "bash" not in pol.allowed_tools and pol.deny_shell
-    assert "mcp__submit__submit" in pol.allowed_tools
+    assert "mcp__harness_work__submit" in pol.allowed_tools
     assert "mcp__control_openlca__import_lci" in pol.allowed_tools
     assert not any("cleanup_output" in t for t in pol.allowed_tools)
     assert spec.mcp_bindings["control_openlca"]["command"] == sys.executable
@@ -137,8 +148,8 @@ def test_resume_restores_tools_from_new_launch_spec(wf_root):
     method, params = rt.calls[0]
     assert method == "session.resume"
     tools = params["launch_spec"]["permission_policy"]["allowed_tools"]
-    assert "mcp__submit__submit" in tools and "mcp__control_openlca__import_lci" in tools
-    assert set(params["launch_spec"]["mcp_bindings"]) == {"submit", "control_openlca"}
+    assert "mcp__harness_work__submit" in tools and "mcp__control_openlca__import_lci" in tools
+    assert set(params["launch_spec"]["mcp_bindings"]) == {"harness_work", "control_openlca"}
 
 
 def test_auth_error_is_fatal_and_aborted_is_reported(wf_root):

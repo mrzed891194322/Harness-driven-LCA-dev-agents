@@ -58,7 +58,9 @@ class Rt:
         self.calls.append((method, params or {}))
         if method == "session.run_turn":
             spec = next(p["launch_spec"] for m, p in reversed(self.calls) if "launch_spec" in p)
-            rej = Path(spec["mcp_bindings"]["submit"]["env"]["WORKFLOW_REJECTIONS_FILE"])
+            bindings = spec["mcp_bindings"]
+            binding = bindings.get("harness_work") or bindings["submit"]
+            rej = Path(binding["env"]["WORKFLOW_REJECTIONS_FILE"])
             rej.parent.mkdir(parents=True, exist_ok=True)
             with rej.open("a", encoding="utf-8") as fh:
                 for r in self.rejections:
@@ -66,7 +68,12 @@ class Rt:
         return self.result
 
 
-def test_driver_passes_settle_policy_and_logs(wf_root):
+@pytest.mark.parametrize("mode", ["harness_work", "legacy_submit"])
+def test_driver_passes_settle_policy_and_logs(wf_root, monkeypatch, mode):
+    if mode == "harness_work":
+        monkeypatch.delenv("HARNESS_WORK_SERVER", raising=False)
+    else:
+        monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
     make_node(wf_root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "a/p.md"}])
     node = load_node(wf_root, node_ref("a"))
     settle = {"submitted": False, "nudges": 2, "turns": 80, "abort_reason": "max_turns",
@@ -82,8 +89,15 @@ def test_driver_passes_settle_policy_and_logs(wf_root):
     pol = spec["turn_context"]["settle"]
     assert pol["max_nudges"] == 2 and pol["max_turns"] == 100 and pol["timeout_min"] == 120
     assert pol["submit_file"].endswith("runs/a/executor/submit.json")
-    ctx = json.loads(Path(spec["mcp_bindings"]["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]).read_text())
-    assert ctx["kind"] == "artifact" and ctx["produces"][0]["path"].endswith("artifacts/a/p.md")
+    if mode == "harness_work":
+        path = spec["mcp_bindings"]["harness_work"]["env"]["WORKFLOW_WORK_CONTEXT"]
+        ctx = json.loads(Path(path).read_text(encoding="utf-8"))
+        assert ctx["protocol"] == 3 and ctx["is_writer"] is True
+    else:
+        path = spec["mcp_bindings"]["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]
+        ctx = json.loads(Path(path).read_text(encoding="utf-8"))
+        assert ctx["kind"] == "artifact"
+    assert ctx["produces"][0]["path"].endswith("artifacts/a/p.md")
     kinds = [e["kind"] for e in _events(wf_root)]
     assert kinds.count("nudge") == 2 and "turn_aborted" in kinds and "submit_rejected" in kinds
 
@@ -195,7 +209,7 @@ def test_mcp_env_has_no_pi_template_syntax(wf_root):
     for name, binding in spec.mcp_bindings.items():
         for key, value in binding["env"].items():
             assert "$" not in value and not value.startswith("!"), (name, key)
-    ctx = json.loads(Path(spec.mcp_bindings["submit"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]).read_text())
+    ctx = json.loads(Path(spec.mcp_bindings["harness_work"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]).read_text())
     assert ctx["produces"][0]["schema"]["$schema"].startswith("https://")
     with pytest.raises(McpEnvError):
         check_mcp_env({"x": {"env": {"A": "a$b"}}})
