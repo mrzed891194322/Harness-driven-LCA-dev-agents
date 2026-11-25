@@ -276,7 +276,11 @@ def load_spec_package(root: Path, pkg_dir: Path) -> Spec:
     prompt_template = _read_text(_rel_pkg(pkg_dir, prompt_rel))
     usage_template = ""
     if usage_rel:
-        usage_template = _read_text(_rel_pkg(pkg_dir, usage_rel))
+        from backend.workflow.config import parse_usage_rules
+
+        usage_path = _rel_pkg(pkg_dir, usage_rel)
+        usage_template = _read_text(usage_path)
+        parse_usage_rules(usage_template, spec_id=data["id"], source=usage_path)
 
     upstream_raw = data.get("upstream") or {}
     upstream = Upstream.model_validate(upstream_raw) if isinstance(upstream_raw, dict) else Upstream()

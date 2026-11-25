@@ -6,7 +6,6 @@ delivery:
   form: receipt
 prompt: prompt.md
 usage: usage.yaml
-prompt_status: deferred
 submit:
   template: template/submit.schema.json
   route_field: status

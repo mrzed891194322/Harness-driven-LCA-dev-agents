@@ -1,0 +1,13 @@
+title: 交卷
+description: 任何绑定交卷工具的 agent 必须调用 submit；参数类型勿串线；未用参数省略勿传 null
+enabled: true
+order: 30
+prompt_items:
+  - id: submit_required
+    text: 本回合完成工作后**必须**调用 `{{submit_tool}}`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
+  - id: structured_params_native
+    text: "`{{submit_tool}}` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。"
+  - id: write_content_string
+    text: "对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——与交卷参数类型不要串线。"
+  - id: omit_unused_no_null
+    text: "按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"

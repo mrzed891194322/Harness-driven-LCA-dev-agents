@@ -49,3 +49,17 @@
 离线默认通道为 `harness_work`，设置 `HARNESS_WORK_SERVER=legacy_submit` 可运行原通道。回退模式沿用上面的 P5 白名单。比较新鲜 user 提示词与冻结基线时，只将当前仓库的 `.local/spec-v21-impl/snapshot-ws/` 完整绝对路径前缀替换为冻结时的同一工作区前缀。同树两种模式之间直接比较原始字节。
 
 默认模式的 50 份 system 提示词仅允许将 `mcp__submit__submit` 改为 `mcp__harness_work__submit`。50 份 user 中，只有 `bom-extract-01__bom-extract-01__executor__attempt1__user.txt` 的交付说明允许同一替换，其余 49 份无工具名且逐字节相等。默认提示词禁止残留旧名、未展开的占位符及否定交卷句。两种模式的文件集合、schema 和绑定一致，绑定沿用原路由指纹并排除已退役的内容哈希。默认模式重复生成的顶层文件和绑定逐字节一致。
+
+### P8 角色包迁入与 30-submit 泛化精确白名单
+
+对照冻结 system 快照，回退通道只允许以下五种变换。规则、角色段和工具段的其余字节继续逐份比较。
+
+| 快照集合 | 份数 | 允许的变换 |
+| --- | ---: | --- |
+| 全部 reviewer | 20 | 原审核交卷块替换为完整通用交卷块，紧接 review-verdict 规格正文和使用规则。 |
+| 两角色及 solo 的非薄档写者 | 15 | 原完整写作者交卷块替换为完整通用交卷块。 |
+| 三角色写者 | 6 | 保留已登记的 P5 角色行和工具行变换，在已登记的位置插入完整通用交卷块。 |
+| 全部 orchestrator | 6 | 原主 agent 交卷块替换为完整通用交卷块，紧接 orchestrate 规格正文和使用规则。 |
+| 三个 benchmark 01 薄档写者 | 3 | 原薄档交卷块替换为通用块中的 structured_params_native 与 omit_unused_no_null 两项。 |
+
+P7c 的双模式工具名可逆比较、50 份 user 的窄路径规则及单文件工具名白名单继续生效。绑定、路由指纹和两个 submit schema 沿用此前基线。注入审计记录实际绑定的规格 ID 和生效的使用规则 ID。

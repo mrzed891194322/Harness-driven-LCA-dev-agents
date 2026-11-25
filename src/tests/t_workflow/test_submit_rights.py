@@ -30,7 +30,7 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
         assert thin.is_writer(agent) and thin.is_primary(agent)
         assert "write" in effective_file_tools(thin, agent)
         sys = inj.system(thin, agent)
-        assert "交卷（写作者）" in sys or "写完 claims" in sys
+        assert "# 交卷\n" in sys
         report = inj.build_session_injection_report(thin, agent, attempt=1, user_prompt="u", run_id="m")
         ft = report["sections"]["tools"]["file_tools"]
         assert "mcp__harness_work__submit" in ft
@@ -44,11 +44,13 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
 
     ex_sys = inj.system(node, "executor", specs={p.spec: load_spec(REPO, p.spec) for p in node.produces})
     assert "完成时调用 mcp__harness_work__submit" in ex_sys
-    assert "交卷（写作者）" in ex_sys
+    assert "# 交卷\n" in ex_sys
 
     specs_map = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
     orch_sys = inj.system(node, "orchestrator", specs=specs_map)
-    assert "交卷（主 agent）" in orch_sys
+    assert "# 交卷\n" in orch_sys
+    assert "<spec id=orchestrate version=1.0.0 form=receipt>" in orch_sys
+    assert "<spec id=review-verdict version=1.0.0 form=receipt>" in inj.system(node, "reviewer")
     assert "assign_executor" in orch_sys
 
     ex_report = inj.build_session_injection_report(node, "executor", attempt=1, user_prompt="u", run_id="m")

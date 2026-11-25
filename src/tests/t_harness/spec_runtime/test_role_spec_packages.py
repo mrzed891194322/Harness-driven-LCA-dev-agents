@@ -15,5 +15,6 @@ def test_role_package_loads(pkg_id: str):
     spec = load_spec(REPO, f"harness/specs/{pkg_id}")
     assert spec.format == "package"
     assert spec.form == "receipt"
-    assert spec.prompt_status == "deferred"
+    assert spec.prompt_status is None
+    assert spec.prompt_template.strip() and spec.usage_template.strip()
     assert spec.checks
