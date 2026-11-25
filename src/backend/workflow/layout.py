@@ -60,7 +60,7 @@ BOM_EXTRACT_WRITE_BOUNDARY_ITEM = (
 )
 
 # Pi / MCP tool id exposed to the model for harness submit.
-WORK_SERVER = "legacy_submit"
+WORK_SERVER = "harness_work"
 SUBMIT_TOOL = "mcp__submit__submit"
 
 def work_server() -> str:

@@ -80,7 +80,9 @@ def test_reviewer_injection_mounts_search_and_blocks_deliverable_write(tmp_path:
             assert tool in inj.system(node, "reviewer")
         assert "edit" not in allowed
         assert "read" in allowed and "ls" in allowed and "grep" in allowed
-        assert review.mcp_bindings["submit"]["env"]["WORKFLOW_SUBMIT_KIND"] == "verdict"
+        assert "harness_work" in review.mcp_bindings and "submit" not in review.mcp_bindings
+        assert node.kind("reviewer") == "verdict"
+        assert "mcp__harness_work__submit" in execute.permission_policy.allowed_tools
         assert "mcp__submit__submit" not in execute.permission_policy.allowed_tools
         assert "edit" in execute.permission_policy.allowed_tools
         assert "mcp__pcfbench_ecoinvent__*" in execute.permission_policy.allowed_tools
@@ -95,7 +97,7 @@ def test_reviewer_injection_mounts_search_and_blocks_deliverable_write(tmp_path:
         assert report["sections"]["tools"]["mcp_tools"] == list(READONLY)
         file_tools = report["sections"]["tools"]["file_tools"]
         assert "edit" not in file_tools
-        assert "mcp__submit__submit" in file_tools
+        assert "mcp__harness_work__submit" in file_tools
         md = render_session_injection_md(report)
         for tool in READONLY:
             assert tool in md
@@ -165,7 +167,7 @@ def test_rereview_keeps_t1_wording(tmp_path: Path) -> None:
         second = inj(node, "reviewer", 2, "ISSUE-MARKER", specs)
         assert "<re_review>" not in first
         assert marker in second and "ISSUE-MARKER" in second
-        assert "必须再次调用 mcp__submit__submit" in second
+        assert "必须再次调用 mcp__harness_work__submit" in second
         if workflow.startswith("lci-"):
             assert "请重读当前交付文件" not in second
         else:

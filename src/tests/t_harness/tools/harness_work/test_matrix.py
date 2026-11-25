@@ -86,15 +86,19 @@ def test_contract_rejections(tmp_path, key):
         Tools(mcp_allow={"harness_work": ["submit"]})
 
 
-def test_switch_and_narrowing(project, monkeypatch):
-    node = load_node(project, PRODUCT)
+@pytest.mark.parametrize("ref", [PRODUCT, *BENCH])
+def test_switch_and_narrowing(project, monkeypatch, ref):
     injector = Injector(project, project / "workspace")
+    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
+    legacy = load_node(project, ref)
+    prompts = {agent: injector.system(legacy, agent) for agent in legacy.agents}
+    monkeypatch.delenv("HARNESS_WORK_SERVER")
+    assert layout.work_server() == "harness_work"
+    node = load_node(project, ref)
     for agent in node.agents:
-        monkeypatch.delenv("HARNESS_WORK_SERVER")
-        assert layout.work_server() == "legacy_submit"
-        before = injector.system(node, agent)
-        monkeypatch.setenv("HARNESS_WORK_SERVER", "harness_work")
-        assert injector.system(node, agent) == before.replace("mcp__submit__submit", "mcp__harness_work__submit")
+        prompt = injector.system(node, agent)
+        assert "mcp__harness_work__submit" in prompt and "mcp__submit__submit" not in prompt
+        assert prompt.replace("mcp__harness_work__submit", "mcp__submit__submit") == prompts[agent]
         node.agents[agent].tools.mcp_allow["harness_work"] = ["spec_inspect"]
         spec, _ = launch(project, node, agent)
         names = {s.rsplit("__", 1)[-1] for s in spec.permission_policy.allowed_tools if s.startswith("mcp__harness_work__")}

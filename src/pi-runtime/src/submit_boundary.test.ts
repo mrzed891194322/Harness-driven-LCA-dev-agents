@@ -15,6 +15,7 @@ async function harness(
   batches: AssistantMessage[],
   requireSubmit = true,
   settleExtra: Record<string, unknown> = {},
+  submitTool = "mcp__submit__submit",
 ) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "submit-boundary-"));
   const file = path.join(dir, "submit.json");
@@ -45,9 +46,9 @@ async function harness(
   const { session } = await createAgentSession({ cwd: dir, agentDir: dir, modelRuntime,
     model: fauxProvider().getModel(), resourceLoader: loader,
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
-    sessionManager: SessionManager.inMemory(dir), tools: ["mcp__submit__submit", "work"],
+    sessionManager: SessionManager.inMemory(dir), tools: [submitTool, "work"],
     customTools: [
-      { name: "mcp__submit__submit", label: "submit", description: "offline commit",
+      { name: submitTool, label: "submit", description: "offline commit",
         parameters: Type.Object({ status: Type.String(), summary: Type.Optional(Type.String()) }),
         async execute(_id, input) {
           const args = input as { status: string; summary?: string };
@@ -78,16 +79,19 @@ async function harness(
 const call = (status: string, summary = "dispatch") => fauxToolCall("mcp__submit__submit", { status, summary });
 const batch = (...calls: ReturnType<typeof fauxToolCall>[]) => fauxAssistantMessage(calls, { stopReason: "toolUse" });
 
-test("SDK: first accepted dispatch ends segment; alternating/changed-summary siblings never execute", { timeout: 5000 }, async t => {
-  const h = await harness(t, [batch(fauxToolCall("work", {}), call("assign_executor"),
-    call("assign_reviewer", "changed"), call("assign_executor", "different"), fauxToolCall("work", {}))]);
-  await h.run();
-  assert.deepEqual(h.calls, ["work", "assign_executor"]);
-  assert.equal(h.requests(), 1);
-  assert.equal(JSON.parse(fs.readFileSync(h.file, "utf8")).status, "assign_executor");
-  assert.equal(h.guard.summary().log.filter(e => e.kind === "handoff").length, 1);
-  assert.equal(h.guard.summary().abort_reason, "");
-});
+for (const submitTool of ["mcp__submit__submit", "mcp__harness_work__submit"]) {
+  test(`SDK: first accepted dispatch via ${submitTool} ends the segment before siblings execute`, { timeout: 5000 }, async t => {
+    const dispatch = (status: string, summary = "dispatch") => fauxToolCall(submitTool, { status, summary });
+    const h = await harness(t, [batch(fauxToolCall("work", {}), dispatch("assign_executor"),
+      dispatch("assign_reviewer", "changed"), dispatch("assign_executor", "different"), fauxToolCall("work", {}))], true, {}, submitTool);
+    await h.run();
+    assert.deepEqual(h.calls, ["work", "assign_executor"]);
+    assert.equal(h.requests(), 1);
+    assert.equal(JSON.parse(fs.readFileSync(h.file, "utf8")).status, "assign_executor");
+    assert.equal(h.guard.summary().log.filter(e => e.kind === "handoff").length, 1);
+    assert.equal(h.guard.summary().abort_reason, "");
+  });
+}
 
 test("SDK: rejected/failed submit can be corrected; next host turn can dispatch again", { timeout: 5000 }, async t => {
   const h = await harness(t, [batch(call("invalid"), call("throw"), call("assign_executor"), call("assign_reviewer")),

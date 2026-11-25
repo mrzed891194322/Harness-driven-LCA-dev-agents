@@ -59,7 +59,7 @@ def ext_workspace(tmp_path: Path):
 @pytest.fixture
 def ext_repo(tmp_path):
     root = tmp_path / "repo"
-    for folder in ("harness/specs", "harness/workflows/agents", "harness/rules",
+    for folder in ("harness/tools/mcp/harness_work", "harness/specs", "harness/workflows/agents", "harness/rules",
                    "src/tests/fixtures/workflows/ext", "src/tests/fixtures/spec_roots/ext"):
         shutil.copytree(REPO / folder, root / folder)
     return root
@@ -181,6 +181,7 @@ def test_real_submit_archive_is_rechecked_by_graph(ext_workspace, ext_repo, monk
 
     node = load_node(REPO, EXT_NODE)
     monkeypatch.setattr(layout, "_EXTRA_SPEC_SCAN_DIRS", [Path("src/tests/fixtures/spec_roots/ext")])
+    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
     monkeypatch.setenv("OPENLCA_DATABASE_NAME", "fixture")
     launcher = PiDriver(ext_repo, ModelProfile("p", "x", "m"), runtime=object())
 

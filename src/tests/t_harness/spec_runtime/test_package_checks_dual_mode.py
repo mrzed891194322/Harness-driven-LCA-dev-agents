@@ -212,7 +212,7 @@ def test_bound_mcp_stdio_round_trip(prepared, package, route, good, bad, forbidd
     ("reviewer", {"verdict": "approve"}, "issues", "orchestrator"),
 ])
 @pytest.mark.parametrize("archive_case", ["fresh", "replay", "undeclared"])
-def test_graph_consumes_bound_stdio_archive(tmp_path, agent, fields, empty_key, next_agent, archive_case):
+def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields, empty_key, next_agent, archive_case):
     from backend.core.contracts.session_launch_spec import ModelProfile
     from backend.workflow.events import EventLog
     from backend.workflow.node_graph import NodeContext, NodeGraph
@@ -221,6 +221,8 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, agent, fields, empty_key, 
     from harness.tools.shared.spec_runtime.digest import outputs_digest
 
     root = tmp_path / "repo"
+    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
+    shutil.copytree(ROOT / "harness/tools/mcp/harness_work", root / "harness/tools/mcp/harness_work")
     shutil.copytree(ROOT / "harness/specs", root / "harness/specs")
     node = load_node(ROOT, "src/tests/fixtures/workflows/trio/harness/workflows/nodes/fixture-trio.yaml")
     specs = {p.spec: load_spec(root, p.spec) for p in node.produces}
