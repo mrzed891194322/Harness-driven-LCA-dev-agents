@@ -1,5 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import { arr, nullable, obj, str } from "@earendil-works/pi-schema";
 import {
   coerceStringifiedArrayArgs,
   installArgCoerceOnSession,
@@ -131,4 +137,54 @@ test("installArgCoerceOnSession wires prepareArguments before validation shape",
   assert.deepEqual(prepared.artifacts, ["/tmp/claims.json"]);
   const preparedLive = live.prepareArguments!(structuredClone(raw)) as typeof raw;
   assert.deepEqual(preparedLive.artifacts, ["/tmp/claims.json"]);
+});
+
+test("SDK: submit receives parsed artifacts and write preserves JSON-looking text", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "arg-coerce-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const provider = fauxProvider();
+  const submit = "mcp__harness_work__submit";
+  provider.setResponses([
+    fauxAssistantMessage([
+      fauxToolCall(submit, { artifacts: '["/tmp/claims.json"]' }),
+      fauxToolCall("write", { path: "note.txt", content: '["x"]' }),
+    ], { stopReason: "toolUse" }),
+    fauxAssistantMessage("done"),
+  ]);
+
+  const modelRuntime = await ModelRuntime.create({
+    authPath: path.join(dir, "unused-auth.json"), modelsPath: null,
+    modelsStorePath: path.join(dir, "catalog"), allowModelNetwork: false, refreshOnCreate: false,
+  });
+  modelRuntime.registerNativeProvider(provider.provider);
+  const loader = new DefaultResourceLoader({
+    cwd: dir, agentDir: dir, noSkills: true, noExtensions: true,
+    noContextFiles: true, noPromptTemplates: true, noThemes: true,
+  });
+  await loader.reload();
+  const received: unknown[] = [];
+  const { session } = await createAgentSession({
+    cwd: dir, agentDir: dir, modelRuntime, model: provider.getModel(), resourceLoader: loader,
+    sessionManager: SessionManager.inMemory(dir), settingsManager: SettingsManager.inMemory(),
+    tools: [submit, "write"],
+    customTools: [{
+      name: submit, label: "submit", description: "Record the validated arguments",
+      parameters: obj({ artifacts: nullable(arr(str())) }),
+      async execute(_id, args) {
+        received.push(args);
+        return { content: [{ type: "text", text: "ok" }], details: {} };
+      },
+    }],
+  });
+  try {
+    await session.bindExtensions({});
+    installArgCoerceOnSession(session);
+    await session.prompt("Submit the artifacts and write the note.");
+    assert.deepEqual(received, [{ artifacts: ["/tmp/claims.json"] }]);
+    assert.equal(await readFile(path.join(dir, "note.txt"), "utf8"), '["x"]');
+  } finally {
+    await session.abort();
+    session.dispose();
+  }
 });

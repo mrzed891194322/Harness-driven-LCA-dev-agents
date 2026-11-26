@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Type, fauxProvider, fauxAssistantMessage, fauxToolCall, createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { obj, opt, str } from "@earendil-works/pi-schema";
+import { fauxProvider, fauxAssistantMessage, fauxToolCall, createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import { SettleGuard } from "./settle_guard.js";
 import { installSubmitBoundary } from "./submit_boundary.js";
 
@@ -49,7 +50,7 @@ async function harness(
     sessionManager: SessionManager.inMemory(dir), tools: [submitTool, "work"],
     customTools: [
       { name: submitTool, label: "submit", description: "offline commit",
-        parameters: Type.Object({ status: Type.String(), summary: Type.Optional(Type.String()) }),
+        parameters: obj({ status: str(), summary: opt(str()) }),
         async execute(_id, input) {
           const args = input as { status: string; summary?: string };
           calls.push(args.status);
@@ -58,7 +59,7 @@ async function harness(
           if (args.status !== "invalid") fs.writeFileSync(file, JSON.stringify(args), { flag: "wx" });
           return { content: [{ type: "text", text: JSON.stringify({ accepted: args.status !== "invalid" }) }], details: {} };
         } },
-      { name: "work", label: "work", description: "offline work", parameters: Type.Object({}),
+      { name: "work", label: "work", description: "offline work", parameters: obj({}),
         async execute() { calls.push("work"); return { content: [{ type: "text", text: "ok" }], details: {} }; } },
     ] });
   installSubmitBoundary(session.agent, guard);
