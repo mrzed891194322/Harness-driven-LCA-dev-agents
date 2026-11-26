@@ -13,7 +13,7 @@ from backend.workflow.inject import Injector
 from backend.workflow.pi_driver import PiDriver, preflight_mcp_requires
 from backend.workflow.turn import TurnRequest
 from harness.tools.mcp.config import load_v5_contract
-from harness.tools.mcp.harness_work.main import create_server
+from harness.tools.mcp.lca_harness.main import create_server
 
 ROOT = Path(__file__).resolve().parents[5]
 EXT = "src/tests/fixtures/workflows/ext/nodes/ext-node.yaml"
@@ -34,7 +34,7 @@ def project(tmp_path, monkeypatch):
     (root / "src/backend").symlink_to(ROOT / "src/backend", target_is_directory=True)
     monkeypatch.setattr(config, "ENV_FILE", ROOT / "src/tests/fixtures/snapshot_workspace/harness-test.env")
     monkeypatch.setattr(layout, "_EXTRA_SPEC_SCAN_DIRS", [Path(EXT_SPECS)])
-    monkeypatch.setenv("HARNESS_WORK_SERVER", "harness_work")
+    monkeypatch.setenv(layout.WORK_SERVER_ENV, "lca_harness")
     monkeypatch.setenv("OPENLCA_IPC_PORT", "1")
     return root
 
@@ -49,13 +49,13 @@ def test_visible_matrix(project, ref, monkeypatch):
     node = load_node(project, ref)
     for agent in node.agents:
         spec, _ = launch(project, node, agent)
-        env = spec.mcp_bindings["harness_work"]["env"]
+        env = spec.mcp_bindings["lca_harness"]["env"]
         for k, v in env.items():
             assert "$" not in v and not v.startswith("!")
             monkeypatch.setenv(k, v)
         bound = node.spec_binding(project, agent)
         expected = BASE | ({"spec_scaffold"} if bound.form == "results" else set())
-        visible = {s.split("__")[-1] for s in spec.permission_policy.allowed_tools if s.startswith("mcp__harness_work__")}
+        visible = {s.split("__")[-1] for s in spec.permission_policy.allowed_tools if s.startswith("mcp__lca_harness__")}
         assert visible == expected and "submit" not in spec.mcp_bindings
         assert spec.turn_context["settle"]["require_submit"]
         handler = create_server()._request_handlers["tools/list"].handler
@@ -63,14 +63,14 @@ def test_visible_matrix(project, ref, monkeypatch):
         assert {t.name for t in listed} == expected
         assert {"package_hash", "rules_hash"}.isdisjoint(bound.model_dump())
         audit = []
-        assert preflight_mcp_requires(project, ["mcp__harness_work__submit"], spec.mcp_bindings, audit) is None
+        assert preflight_mcp_requires(project, ["mcp__lca_harness__submit"], spec.mcp_bindings, audit) is None
         assert {r["env"] for r in audit if r["ok"]} == {"WORKFLOW_SPEC_BINDING_FILE", "WORKFLOW_WORK_CONTEXT"}
 
 
 @pytest.mark.parametrize("key", ["readonly_tools", "write_tools", "deny_tools", "env", "binding"])
 def test_contract_rejections(tmp_path, key):
-    data = yaml.safe_load((ROOT / "harness/tools/mcp/harness_work/v5.yaml").read_text())
-    folder = tmp_path / ("other" if key == "binding" else "harness_work")
+    data = yaml.safe_load((ROOT / "harness/tools/mcp/lca_harness/v5.yaml").read_text())
+    folder = tmp_path / ("other" if key == "binding" else "lca_harness")
     folder.mkdir()
     if key == "binding":
         data["id"] = "other"
@@ -83,7 +83,7 @@ def test_contract_rejections(tmp_path, key):
     with pytest.raises(ValueError):
         load_v5_contract(path)
     with pytest.raises(ValueError):
-        Tools(mcp_allow={"harness_work": ["submit"]})
+        Tools(mcp_allow={"lca_harness": ["submit"]})
 
 
 @pytest.mark.parametrize("ref", [PRODUCT, *BENCH])
@@ -91,15 +91,15 @@ def test_switch_and_narrowing(project, monkeypatch, ref):
     from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_TOOL_ID
 
     injector = Injector(project, project / "workspace")
-    assert layout.work_server() == "harness_work"
+    assert layout.work_server() == "lca_harness"
     node = load_node(project, ref)
     for agent in node.agents:
         prompt = injector.system(node, agent)
-        assert "mcp__harness_work__submit" in prompt and LEGACY_SUBMIT_TOOL_ID not in prompt
+        assert "mcp__lca_harness__submit" in prompt and LEGACY_SUBMIT_TOOL_ID not in prompt
         assert "{{submit_tool}}" not in prompt
-        node.agents[agent].tools.mcp_allow["harness_work"] = ["spec_inspect"]
+        node.agents[agent].tools.mcp_allow["lca_harness"] = ["spec_inspect"]
         spec, _ = launch(project, node, agent)
-        names = {s.rsplit("__", 1)[-1] for s in spec.permission_policy.allowed_tools if s.startswith("mcp__harness_work__")}
+        names = {s.rsplit("__", 1)[-1] for s in spec.permission_policy.allowed_tools if s.startswith("mcp__lca_harness__")}
         assert names == {"submit", "spec_inspect"}
 
 
@@ -113,23 +113,23 @@ def test_session_ready_and_required_files(project):
     driver = PiDriver(project, ModelProfile("fixture", "test", "m"), runtime=FakeRuntime())
     driver.run_turn(req)
     ready, = [r for r in EventLog(ws).read() if r["kind"] == "session_ready"]
-    assert ready["tools"] and ready["requires"] and ready["mcp_v5_sha256"]["harness_work"]
+    assert ready["tools"] and ready["requires"] and ready["mcp_v5_sha256"]["lca_harness"]
     assert ready["spec_id"] == "review-verdict" and ready["form"] == "receipt" and ready["binding_hash"]
     assert not {"package_hash", "rules_hash"}.intersection(ready)
     spec, _ = driver.launch_spec(req)
-    env = spec.mcp_bindings["harness_work"]["env"]
+    env = spec.mcp_bindings["lca_harness"]["env"]
     Path(env["WORKFLOW_WORK_CONTEXT"]).unlink()
     assert preflight_mcp_requires(project, spec.permission_policy.allowed_tools,
                                   spec.mcp_bindings) == "missing_host_file: WORKFLOW_WORK_CONTEXT"
 
 
 def test_validate_node_outputs(project, monkeypatch):
-    from harness.tools.mcp.harness_work.main import Work
-    from harness.tools.mcp.harness_work.tools.validate import validate
+    from harness.tools.mcp.lca_harness.main import Work
+    from harness.tools.mcp.lca_harness.tools.validate import validate
 
     node = load_node(project, TRIO)
     spec, live = launch(project, node, "reviewer")
-    for key, value in spec.mcp_bindings["harness_work"]["env"].items():
+    for key, value in spec.mcp_bindings["lca_harness"]["env"].items():
         monkeypatch.setenv(key, value)
     work = Work()
     assert validate(work, subject="node_produces")["node_gate"]["block_count"] > 0
@@ -146,9 +146,9 @@ def test_render_to_graph_and_record(project, monkeypatch):
     from backend.workflow.node_graph import NodeContext, NodeGraph
     from backend.workflow.turn import TurnResult
     from backend.workflow.work_record import build_work_record
-    from harness.tools.mcp.harness_work.main import Work, submit
-    from harness.tools.mcp.harness_work.tools.render import render
-    from harness.tools.mcp.harness_work.tools.scaffold import scaffold
+    from harness.tools.mcp.lca_harness.main import Work, submit
+    from harness.tools.mcp.lca_harness.tools.render import render
+    from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
 
     pkg = project / "harness/specs/render-fixture"
     shutil.copytree(project / "harness/specs/exec-handoff", pkg)
@@ -173,7 +173,7 @@ def test_render_to_graph_and_record(project, monkeypatch):
     class Driver:
         def run_turn(self, req):
             spec, live = driver.launch_spec(req)
-            for k, v in spec.mcp_bindings["harness_work"]["env"].items():
+            for k, v in spec.mcp_bindings["lca_harness"]["env"].items():
                 monkeypatch.setenv(k, v)
             work = Work()
             assert set(work.visible) == BASE | {"spec_scaffold", "spec_render"}

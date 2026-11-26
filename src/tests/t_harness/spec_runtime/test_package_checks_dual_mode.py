@@ -12,7 +12,7 @@ import yaml
 from backend.workflow import layout
 from backend.workflow.config import load_node, load_spec
 from backend.workflow.submit_archive import archive_submit
-from harness.tools.mcp.harness_work.main import submit
+from harness.tools.mcp.lca_harness.main import submit
 from harness.tools.shared.spec_runtime.binding import binding_document
 from harness.tools.shared.spec_runtime.submit_tool import document_to_binding
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
@@ -143,7 +143,7 @@ def _submit_via_stdio(root, live, doc, env, attempts):
     env.update(PYTHONPATH=os.pathsep.join(map(str, (ROOT, ROOT / "src"))), OPENLCA_IPC_PORT="1")
     async def call():
         process = await asyncio.create_subprocess_exec(
-            sys.executable, str(ROOT / "harness/tools/mcp/harness_work/main.py"),
+            sys.executable, str(ROOT / "harness/tools/mcp/lca_harness/main.py"),
             cwd=root, env=env, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
         )
 
@@ -227,7 +227,7 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
     from harness.tools.shared.spec_runtime.digest import outputs_digest
 
     root = tmp_path / "repo"
-    shutil.copytree(ROOT / "harness/tools/mcp/harness_work", root / "harness/tools/mcp/harness_work")
+    shutil.copytree(ROOT / "harness/tools/mcp/lca_harness", root / "harness/tools/mcp/lca_harness")
     shutil.copytree(ROOT / "harness/specs", root / "harness/specs")
     node = load_node(ROOT, "src/tests/fixtures/workflows/trio/harness/workflows/nodes/fixture-trio.yaml")
     specs = {p.spec: load_spec(root, p.spec) for p in node.produces}
@@ -240,7 +240,7 @@ def test_graph_consumes_bound_stdio_archive(tmp_path, monkeypatch, agent, fields
     class Driver:
         def run_turn(self, req):
             launch, live = launcher.launch_spec(req)
-            env = launch.mcp_bindings["harness_work"]["env"]
+            env = launch.mcp_bindings["lca_harness"]["env"]
             doc = json.loads(Path(env["WORKFLOW_SPEC_BINDING_FILE"]).read_text())
             payload = {**fields, empty_key: None}
             _submit_via_stdio(root, live, doc, env, [(payload, True)])

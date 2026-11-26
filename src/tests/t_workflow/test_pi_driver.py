@@ -46,13 +46,13 @@ class FakeRuntime:
             spec = next(p["launch_spec"] for m, p in reversed(self.calls)
                         if p.get("launch_spec", {}).get("session_key") == params["session_key"])
             bindings = spec["mcp_bindings"]
-            binding = bindings["harness_work"]
+            binding = bindings["lca_harness"]
             env = binding["env"]
             raw_bytes = json.dumps(self.submit, ensure_ascii=False).encode("utf-8")
             f = Path(env["WORKFLOW_SUBMIT_FILE"])
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(raw_bytes)
-            if "harness_work" in bindings:
+            if "lca_harness" in bindings:
                 from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
                 round_no = json.loads(Path(env["WORKFLOW_WORK_CONTEXT"]).read_text(encoding="utf-8"))["round"]
@@ -105,7 +105,7 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     spec, submit = d.launch_spec(_req(wf_root, node))
     pol = spec.permission_policy
     assert "bash" not in pol.allowed_tools and pol.deny_shell
-    assert "mcp__harness_work__submit" in pol.allowed_tools
+    assert "mcp__lca_harness__submit" in pol.allowed_tools
     assert "mcp__control_openlca__import_lci" in pol.allowed_tools
     assert not any("cleanup_output" in t for t in pol.allowed_tools)
     assert spec.mcp_bindings["control_openlca"]["command"] == sys.executable
@@ -148,8 +148,8 @@ def test_resume_restores_tools_from_new_launch_spec(wf_root):
     method, params = rt.calls[0]
     assert method == "session.resume"
     tools = params["launch_spec"]["permission_policy"]["allowed_tools"]
-    assert "mcp__harness_work__submit" in tools and "mcp__control_openlca__import_lci" in tools
-    assert set(params["launch_spec"]["mcp_bindings"]) == {"harness_work", "control_openlca"}
+    assert "mcp__lca_harness__submit" in tools and "mcp__control_openlca__import_lci" in tools
+    assert set(params["launch_spec"]["mcp_bindings"]) == {"lca_harness", "control_openlca"}
 
 
 def test_auth_error_is_fatal_and_aborted_is_reported(wf_root):
@@ -203,14 +203,14 @@ def test_preflight_retries_transient_errors_only(wf_root):
 
 
 def test_submit_mcp_lists_role_specific_tool(wf_root, monkeypatch):
-    from harness.tools.mcp.harness_work.main import create_server, submit
+    from harness.tools.mcp.lca_harness.main import create_server, submit
 
     node = _setup(wf_root)
     driver = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
     reason = "本节点依赖的数据库连接不可用，已重试三次仍失败。"
     for role, key, value in [("executor", "status", "blocked"), ("reviewer", "verdict", "terminate")]:
         spec, live = driver.launch_spec(_req(wf_root, node, agent=role))
-        for k, v in spec.mcp_bindings["harness_work"]["env"].items():
+        for k, v in spec.mcp_bindings["lca_harness"]["env"].items():
             monkeypatch.setenv(k, v)
         handler = create_server()._request_handlers["tools/list"].handler
         tool, = [tool for tool in asyncio.run(handler(None, None)).tools if tool.name == "submit"]

@@ -11,6 +11,6 @@
 | `harness/tools/` | mcp 下的服务声明工具和权限，shared 提供共用实现，skills 放产品技能。 |
 | `harness/workflows/` | 编排引用节点，节点引用角色模板、规则、工具和技能。 |
 
-`src/backend/workflow/config.py` 加载 YAML，宿主按节点输入、角色绑定及出边确定本轮契约。`inject.py` 生成提示词，`access.py` 计算允许访问的路径，`pi_driver.py` 将它们交给同一轮 Pi 会话。所有角色用 `mcp__harness_work__submit` 交卷；`node_graph.py` 复检并沿出边推进。需要定位单轮输入时，查看 `workspace/audit/runs/<run_id>/sessions/<leaf>/injection.md`。
+`src/backend/workflow/config.py` 加载 YAML，宿主按节点输入、角色绑定及出边确定本轮契约。`inject.py` 生成提示词，`access.py` 计算允许访问的路径，`pi_driver.py` 将它们交给同一轮 Pi 会话。所有角色用 `mcp__lca_harness__submit` 交卷；`node_graph.py` 复检并沿出边推进。需要定位单轮输入时，查看 `workspace/audit/runs/<run_id>/sessions/<leaf>/injection.md`。
 
 现有全量和修订节点均为 executor + reviewer。为复杂任务新建节点时推荐增加 orchestrator；简单任务可选单 executor。评测专用技能通过仓根相对路径挂在各自的 .benchmark 工作流。见 [工作流设计](../../architecture/WORKFLOW_DESIGN.md)。

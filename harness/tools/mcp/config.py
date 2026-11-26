@@ -47,8 +47,8 @@ def load_v5_contract(path: Path) -> McpV5Contract:
     binding = str(raw.get("binding") or "")
     lifecycle = tuple(raw.get("lifecycle_tools") or ())
     host_env = tuple(raw.get("host_env") or ())
-    if binding == "host" and (server != "harness_work" or path.parent.name != server):
-        raise ValueError(f"{path}: binding: host is reserved for harness_work")
+    if binding == "host" and (server != "lca_harness" or path.parent.name != server):
+        raise ValueError(f"{path}: binding: host is reserved for lca_harness")
     for field in ("readonly_tools", "write_tools", "deny_tools"):
         if (set(lifecycle) | {"submit"}).intersection(raw.get(field) or ()):
             raise ValueError(f"{path}: lifecycle tool in {field}")

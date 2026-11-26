@@ -17,10 +17,10 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import rev_path
 from backend.workflow.runner import Runner
 from backend.workflow.work_record import build_work_record
-from harness.tools.mcp.harness_work.main import Work, submit
-from harness.tools.mcp.harness_work.tools.render import render
-from harness.tools.mcp.harness_work.tools.scaffold import scaffold
-from harness.tools.mcp.harness_work.tools.validate import validate
+from harness.tools.mcp.lca_harness.main import Work, submit
+from harness.tools.mcp.lca_harness.tools.render import render
+from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
+from harness.tools.mcp.lca_harness.tools.validate import validate
 from tests.t_workflow.conftest import REPO
 from tests.t_workflow.test_acceptance import PLAN, proj  # noqa: F401 - fixture
 from tests.t_workflow.test_pi_driver import FakeRuntime, MODEL
@@ -95,7 +95,7 @@ class WorkflowRuntime(FakeRuntime):
                       if p.get("launch_spec", {}).get("session_key") == key)
         if launch["node"] == "preflight":
             return reply
-        with patch.dict(os.environ, launch["mcp_bindings"]["harness_work"]["env"]):
+        with patch.dict(os.environ, launch["mcp_bindings"]["lca_harness"]["env"]):
             work = Work()
             kind = launch["node"].removeprefix("lca-").removesuffix("-revise")
             slots = {p["output"]: p["path"] for p in work.context["node_produces"]}

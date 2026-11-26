@@ -15,7 +15,7 @@ Web 控制面板是用户发起和查看 LCA 的唯一入口。在「设置」�
 
 FastAPI 把启动请求交给 `src/backend/workflow/` 的工作流服务。宿主加载节点和角色所绑定的规格，由 `src/backend/workflow/access.py` 计算本轮文件访问范围，将提示词、模型、工具与权限写入会话启动规格。
 
-Worker 由 Python 客户端 `src/backend/pi_client/` 和 Pi SDK 宿主 `src/pi-runtime/` 组成，两者通过 Unix socket 通信。每个角色使用 `mcp__harness_work__submit` 交卷。宿主复检已接受的回执，按该角色的出口决定审核、返工或完成。有关规格和工具的装配位置，见[配置一次 LCA 工作流](harness.md)。
+Worker 由 Python 客户端 `src/backend/pi_client/` 和 Pi SDK 宿主 `src/pi-runtime/` 组成，两者通过 Unix socket 通信。每个角色使用 `mcp__lca_harness__submit` 交卷。宿主复检已接受的回执，按该角色的出口决定审核、返工或完成。有关规格和工具的装配位置，见[配置一次 LCA 工作流](harness.md)。
 
 ## 在仓库根目录管理面板
 

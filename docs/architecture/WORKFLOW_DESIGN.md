@@ -8,7 +8,7 @@
 
 ## 节点、角色与路由
 
-`harness/workflows/orchestrations/` 选节点，`nodes/` 声明输入、产物、角色和出边，`agents/` 提供角色模板。每个角色显式绑定 `spec:`；写者可用 `{from: produces}`。加载器将绑定规格的出口与该角色的 `flow.edges` 求交，生成本轮交卷 schema。每个角色都用 `{{submit_tool}}`（现网 `mcp__harness_work__submit`）交卷。`node_graph.py` 按已接受回执的出口推进 LangGraph。
+`harness/workflows/orchestrations/` 选节点，`nodes/` 声明输入、产物、角色和出边，`agents/` 提供角色模板。每个角色显式绑定 `spec:`；写者可用 `{from: produces}`。加载器将绑定规格的出口与该角色的 `flow.edges` 求交，生成本轮交卷 schema。每个角色都用 `{{submit_tool}}`（现网 `mcp__lca_harness__submit`）交卷。`node_graph.py` 按已接受回执的出口推进 LangGraph。
 
 | 默认流 | 派工与返回 |
 | --- | --- |

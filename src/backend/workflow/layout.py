@@ -11,6 +11,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from .historical_submit_audit import LEGACY_WORK_SERVER_ENV
+
 HARNESS_DIRS = ("rules", "specs", "knowledge", "tools", "workflows")
 RULES_GLOBAL = Path("harness/rules/global")
 SPECS = Path("harness/specs")
@@ -60,17 +62,21 @@ BOM_EXTRACT_WRITE_BOUNDARY_ITEM = (
 )
 
 # Pi / MCP tool id exposed to the model for harness submit.
-WORK_SERVER = "harness_work"
+WORK_SERVER = "lca_harness"
+WORK_SERVER_ENV = f"LCA_{LEGACY_WORK_SERVER_ENV}"
+
 
 def work_server() -> str:
-    name = (os.environ.get("HARNESS_WORK_SERVER") or "").strip() or WORK_SERVER
+    name = ((os.environ.get(WORK_SERVER_ENV) or "").strip()
+            or (os.environ.get(LEGACY_WORK_SERVER_ENV) or "").strip()
+            or WORK_SERVER)
     if name != WORK_SERVER:
         raise ValueError(f"unknown work server: {name!r}")
     return name
 
 
 def submit_tool() -> str:
-    return "mcp__harness_work__submit"
+    return "mcp__lca_harness__submit"
 
 
 

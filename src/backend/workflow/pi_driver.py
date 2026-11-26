@@ -127,7 +127,7 @@ def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     spec = node.agents[agent]
     allowed: list[str] = []
     for name in spec.tools.mcp:
-        if name == "harness_work":
+        if name == layout.WORK_SERVER:
             continue
         cfg_path = root / layout.TOOLS_MCP / name / "v5.yaml"
         cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
@@ -215,7 +215,7 @@ class PiDriver:
         from harness.tools.shared.spec_runtime.binding import binding_document
         from harness.tools.shared.spec_runtime.work_context import build_work_context
 
-        folder = self.root / layout.TOOLS_MCP / "harness_work"
+        folder = self.root / layout.TOOLS_MCP / server
         contract = load_v5_contract(folder / "v5.yaml")
         visible = work_tools(self.root, req.node, req.agent, contract)
         storage = req.workspace / "tmp/pi-workflow" / req.run_id / req.session_key
@@ -240,11 +240,11 @@ class PiDriver:
                           WORKFLOW_RENDER_EVENTS_FILE=str(storage / "render_events.jsonl"))
         bindings[server] = {"command": sys.executable, "args": [str(folder / "main.py")],
                                     "env": submit_env, "timeout_ms": 60_000, "exposure": "direct"}
-        req.extra["harness_work_bound"] = True
-        allowed.extend(f"mcp__harness_work__{tool}" for tool in visible)
+        req.extra["lca_harness_bound"] = True
+        allowed.extend(f"mcp__{server}__{tool}" for tool in visible)
         agent = req.node.agents[req.agent]
         for name in agent.tools.mcp:
-            if name == "harness_work":
+            if name == layout.WORK_SERVER:
                 continue
             cfg_path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
             cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
@@ -408,7 +408,7 @@ class PiDriver:
             recovered = (was_live or force_recovered) and submit_file.is_file()
             if not recovered:
                 submit_file.unlink(missing_ok=True)
-                work_env = spec.mcp_bindings.get("harness_work", {}).get("env", {})
+                work_env = spec.mcp_bindings.get(layout.WORK_SERVER, {}).get("env", {})
                 if bind_file := work_env.get("WORKFLOW_SPEC_BINDING_FILE"):
                     from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
@@ -430,7 +430,7 @@ class PiDriver:
                     path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
                     if path.is_file():
                         hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-                work = spec.mcp_bindings.get("harness_work") or {}
+                work = spec.mcp_bindings.get(layout.WORK_SERVER) or {}
                 path = work.get("env", {}).get("WORKFLOW_SPEC_BINDING_FILE")
                 if path:
                     doc = json.loads(Path(path).read_text(encoding="utf-8"))

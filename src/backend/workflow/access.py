@@ -210,7 +210,7 @@ def work_tools(root: Path, node: Node, agent: str, contract) -> list[str]:
             visible.add("spec_render")
     if spec.form == "results" and (spec.result or {}).get("skeleton"):
         visible.add("spec_scaffold")
-    whitelist = node.agents[agent].tools.mcp_allow.get("harness_work")
+    whitelist = node.agents[agent].tools.mcp_allow.get(layout.WORK_SERVER)
     if whitelist is not None:
         visible.intersection_update(whitelist)
     return sorted((visible - set(contract.deny_tools)) | set(contract.lifecycle_tools))

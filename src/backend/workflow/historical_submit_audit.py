@@ -5,6 +5,10 @@ import re
 from typing import Any
 
 LEGACY_SUBMIT_TOOL_ID = "mcp__submit__submit"
+PRIOR_WORK_SERVER = "harness_work"
+PRIOR_WORK_SUBMIT_TOOL_ID = "mcp__harness_work__submit"
+LEGACY_WORK_SERVER_ENV = "HARNESS_WORK_SERVER"
+HISTORICAL_SUBMIT_TOOL_IDS: frozenset[str] = frozenset({LEGACY_SUBMIT_TOOL_ID, PRIOR_WORK_SUBMIT_TOOL_ID})
 LEGACY_SUBMIT_KIND_ENV = "WORKFLOW_SUBMIT_KIND"
 
 _STR = {"type": "string"}

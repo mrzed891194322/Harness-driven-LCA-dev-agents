@@ -5,15 +5,15 @@ from pathlib import Path
 
 from backend.workflow.config import load_node
 from backend.workflow.submit_archive import archive_submit
-from harness.tools.mcp.harness_work.main import submit
+from harness.tools.mcp.lca_harness.main import submit
 from harness.tools.shared.spec_runtime.submit_evaluate import _norm
 from harness.tools.shared.spec_runtime.submit_tool import accepted_record
-from tests.t_harness.tools.harness_work.test_matrix import TRIO, launch, project
+from tests.t_harness.tools.lca_harness.test_matrix import TRIO, launch, project
 
 
 def bind_round(project, agent, monkeypatch):
     launch_spec, live = launch(project, load_node(project, TRIO), agent)
-    env = launch_spec.mcp_bindings["harness_work"]["env"]
+    env = launch_spec.mcp_bindings["lca_harness"]["env"]
     for key, value in env.items():
         monkeypatch.setenv(key, value)
     return live, Path(env["WORKFLOW_WORK_CONTEXT"]), Path(env["WORKFLOW_SPEC_BINDING_FILE"])

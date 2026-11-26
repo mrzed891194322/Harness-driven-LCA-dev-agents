@@ -1,7 +1,7 @@
 """Write a skeleton to exactly one host-declared result or output slot."""
 from pathlib import Path
 
-from harness.tools.mcp.harness_work.tools.inspect import produce_specs
+from harness.tools.mcp.lca_harness.tools.inspect import produce_specs
 from harness.tools.shared.spec_runtime.package import _rel_pkg
 
 

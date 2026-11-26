@@ -217,7 +217,7 @@ def test_terminal_turn_budget_is_t2_t3_only(
         assert bool(settle.get("max_turns_allow_terminal_turn")) is expect_terminal
         assert "deliverable_files" not in settle
     assert files[0] == files[1]
-    assert "harness_work" in spec.mcp_bindings
+    assert "lca_harness" in spec.mcp_bindings
     assert settle["require_submit"] is True
 
 
