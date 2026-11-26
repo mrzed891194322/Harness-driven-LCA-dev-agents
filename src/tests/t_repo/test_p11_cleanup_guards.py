@@ -7,7 +7,10 @@ import pytest
 from backend.workflow import layout, node_graph
 from backend.workflow.config import Node, Rule, load_node, load_spec
 from backend.workflow.events import EventLog
-from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_KIND_ENV, LEGACY_SUBMIT_TOOL_ID
+from backend.workflow.historical_submit_audit import (
+    HISTORICAL_SUBMIT_TOOL_IDS, LEGACY_SUBMIT_KIND_ENV, LEGACY_SUBMIT_TOOL_ID,
+    LEGACY_WORK_SERVER_ENV, PRIOR_WORK_SERVER, PRIOR_WORK_SUBMIT_TOOL_ID,
+)
 from backend.workflow.inject import Injector
 from backend.workflow.node_graph import NodeContext, NodeGraph, NodeState
 from tests.t_workflow.conftest import make_node, node_ref, spec_ref, wf_root
@@ -38,7 +41,16 @@ def test_p11_no_legacy_symbols_on_core_types(monkeypatch):
     assert "feedback" not in NodeState.__annotations__
     assert not hasattr(layout, "SUBMIT_TOOL")
     assert not hasattr(node_graph, "review_claims_gate_errors")
-    monkeypatch.setenv("HARNESS_WORK_SERVER", "legacy_submit")
+    assert HISTORICAL_SUBMIT_TOOL_IDS == {LEGACY_SUBMIT_TOOL_ID, PRIOR_WORK_SUBMIT_TOOL_ID}
+    assert PRIOR_WORK_SUBMIT_TOOL_ID == f"mcp__{PRIOR_WORK_SERVER}__submit"
+    monkeypatch.delenv(layout.WORK_SERVER_ENV, raising=False)
+    for old_value in ("legacy_submit", PRIOR_WORK_SERVER):
+        monkeypatch.setenv(LEGACY_WORK_SERVER_ENV, old_value)
+        with pytest.raises(ValueError):
+            layout.work_server()
+    monkeypatch.setenv(layout.WORK_SERVER_ENV, layout.WORK_SERVER)
+    assert layout.work_server() == layout.WORK_SERVER
+    monkeypatch.setenv(layout.WORK_SERVER_ENV, "legacy_submit")
     with pytest.raises(ValueError):
         layout.work_server()
 
@@ -46,9 +58,10 @@ def test_p11_no_legacy_symbols_on_core_types(monkeypatch):
 def test_p11_active_repo_grep_clean():
     roots = ["harness", ".benchmark", "src/backend", "src/pi-runtime/src", "src/frontend/web", "src/scripts",
              *(str(p.relative_to(ROOT)) for p in (ROOT / "src/tests").glob("t_*") if p.is_dir()),
-             "docs/architecture"]
+             "docs/architecture", ".agents/skills", "docs/guide", "docs/specs"]
     result = subprocess.run(["rg", "--hidden", "-lF", "--glob", "!src/backend/workflow/historical_submit_audit.py",
                              "-e", LEGACY_SUBMIT_TOOL_ID, "-e", LEGACY_SUBMIT_KIND_ENV, "-e", RETIRED_SERVER,
+                             "-e", PRIOR_WORK_SERVER, "-e", PRIOR_WORK_SUBMIT_TOOL_ID,
                              "--", *roots], cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 1, result.stdout + result.stderr
 

@@ -33,7 +33,7 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
         assert "# 交卷\n" in sys
         report = inj.build_session_injection_report(thin, agent, attempt=1, user_prompt="u", run_id="m")
         ft = report["sections"]["tools"]["file_tools"]
-        assert "mcp__harness_work__submit" in ft
+        assert "mcp__lca_harness__submit" in ft
 
     assert not node.is_writer("orchestrator") and node.spec_binding(REPO, "orchestrator").id == "orchestrate"
     assert node.is_writer("executor") and node.spec_binding(REPO, "executor").form == "workspace"
@@ -43,7 +43,7 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
     assert "write" in effective_file_tools(node, "reviewer", root=REPO)
 
     ex_sys = inj.system(node, "executor", specs={p.spec: load_spec(REPO, p.spec) for p in node.produces})
-    assert "完成时调用 mcp__harness_work__submit" in ex_sys
+    assert "完成时调用 mcp__lca_harness__submit" in ex_sys
     assert "# 交卷\n" in ex_sys
 
     specs_map = {p.spec: load_spec(REPO, p.spec) for p in node.produces}
@@ -54,11 +54,11 @@ def test_bom_tier_tools_and_submit_prompt_matrix(tier):
     assert "assign_executor" in orch_sys
 
     ex_report = inj.build_session_injection_report(node, "executor", attempt=1, user_prompt="u", run_id="m")
-    assert "mcp__harness_work__submit" in ex_report["sections"]["tools"]["file_tools"]
+    assert "mcp__lca_harness__submit" in ex_report["sections"]["tools"]["file_tools"]
     orch_report = inj.build_session_injection_report(node, "orchestrator", attempt=1, user_prompt="u", run_id="m")
-    assert "mcp__harness_work__submit" in orch_report["sections"]["tools"]["file_tools"]
+    assert "mcp__lca_harness__submit" in orch_report["sections"]["tools"]["file_tools"]
     assert "write" not in orch_report["sections"]["tools"]["file_tools"]
 
     # 01 snapshot unchanged shape
     r01 = inj.build_session_injection_report(n01[0], "executor", attempt=1, user_prompt="u", run_id="m")
-    assert "mcp__harness_work__submit" in r01["sections"]["tools"]["file_tools"]
+    assert "mcp__lca_harness__submit" in r01["sections"]["tools"]["file_tools"]

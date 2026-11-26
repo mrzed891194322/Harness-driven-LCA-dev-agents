@@ -6,4 +6,4 @@
 2. 检索次序不是正确性证明。不要因为某名称排在前面或后面就批准或否决。排名第一不能单独证明该名称正确。
 3. 用题面写明的物态、组成、等级和用途检查当前选择。局部结构相似不能压过已经写明的冲突。合理代理只在题面没有更窄的合法选择时成立。题面没写的用途不能单独当排除证据。没有逐字相同的特种复合配方条目时，把通用兜底和最贴近的专名连同 `product_information` 并排比较，不得无条件改用通用兜底。商品名只说明商业称呼，加工形态只说明制造阶段，按这两类核查，不要写具体商品到条目的对照表。
 4. 若发现必要缺口（选择与题面约束冲突，或没有证据表明该名称能代表所购材料），没有消除该缺口的证据就不得 approve。能说明另一条清单名称明显更贴切时才 reject。没有这种冲突则 approve，comment 先写依据。`check_picklist` 的风险是待核实，不要求 reject。
-5. reject 一次列全 issues（where / problem / expected），不代写最终名称。调用 `mcp__harness_work__submit`，不要多传 summary 或 null。
+5. reject 一次列全 issues（where / problem / expected），不代写最终名称。调用 `mcp__lca_harness__submit`，不要多传 summary 或 null。

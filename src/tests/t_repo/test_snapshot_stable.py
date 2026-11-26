@@ -13,7 +13,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_TOOL_ID
+from backend.workflow import layout
+from backend.workflow.historical_submit_audit import LEGACY_SUBMIT_TOOL_ID, LEGACY_WORK_SERVER_ENV
 from harness.tools.shared.spec_runtime.binding import _binding_hash
 
 REPO = Path(__file__).resolve().parents[3]
@@ -42,34 +43,34 @@ _WRITING_HANDOFF_OUTCOMES = {
 }
 
 _OLD_WRITER = """# 交卷（写作者）
-- 产物交付与结案**必须**调用 `mcp__harness_work__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__harness_work__submit`；不要只落盘不交卷。
-- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
+- 产物交付与结案**必须**调用 `mcp__lca_harness__submit`（MCP 交卷）。写完 claims 等交付物后立刻 `mcp__lca_harness__submit`；不要只落盘不交卷。
+- `mcp__lca_harness__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
 - 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——两条不要写反。
 - 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
 
 _OLD_THIN = """# 交卷（写作者）
-- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
+- `mcp__lca_harness__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入（否则 schema 报 `artifacts: must be array`）。
 - 执行者：`status=done|blocked|redo_upstream` + 对应字段（`done` 时含 `summary` 与 `artifacts`）。未用到的参数省略，不要传 null。"""
 
 _OLD_PRIMARY = """# 交卷（主 agent）
-- 你是本节点**主 agent**：产物交卷**必须**调用 `mcp__harness_work__submit`（MCP）。核对路径已齐后 `mcp__harness_work__submit` `done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+- 你是本节点**主 agent**：产物交卷**必须**调用 `mcp__lca_harness__submit`（MCP）。核对路径已齐后 `mcp__lca_harness__submit` `done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
 - 编排中枢：`assign_executor` / `assign_reviewer` 派工（非终态）；`reject` 回到你后再 `assign_executor` 返工。
 - **不要**用 write/edit 改交付物；写产物由 flow 中的写作者完成。
-- `mcp__harness_work__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入。
+- `mcp__lca_harness__submit` 的 `artifacts`：**必须是 JSON 数组**（真 array），**禁止**先序列化成字符串再传入。
 - `status=done|blocked|redo_upstream`；未用到的参数省略，不要传 null。"""
 
 _OLD_REVIEW = """# 交卷（审核）
-- 核对完毕**必须**调用 `mcp__harness_work__submit`（MCP）提交 `verdict`；不要只读不交卷。
+- 核对完毕**必须**调用 `mcp__lca_harness__submit`（MCP）提交 `verdict`；不要只读不交卷。
 - 审核者：`verdict=…` 及对应字段。未用到的参数省略，不要传 null。"""
 
 _GENERIC_SUBMIT = """# 交卷
-- 本回合完成工作后**必须**调用 `mcp__harness_work__submit`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
-- `mcp__harness_work__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- 本回合完成工作后**必须**调用 `mcp__lca_harness__submit`（MCP 交卷）；不要只落盘或只回复不交卷。可用取值以工具描述中的出边枚举为准。
+- `mcp__lca_harness__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
 - 对比：`write` / `edit` 的 `content` 仍须是 **string**（对象先序列化成文本）——与交卷参数类型不要串线。
 - 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
 
 _THIN_SUBMIT = """# 交卷
-- `mcp__harness_work__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
+- `mcp__lca_harness__submit` 的数组与对象参数（如 `artifacts`、`issues`、`task`）：**必须按 JSON 原生类型传入**（真 array / object），**禁止**先序列化成字符串再传入。
 - 按所选路由取值填写对应字段；未用到的可选参数省略，不要传 null。"""
 
 _REVIEW_BLOCK = """<spec id=review-verdict version=1.0.0 form=receipt>
@@ -80,7 +81,7 @@ _REVIEW_BLOCK = """<spec id=review-verdict version=1.0.0 form=receipt>
 - `terminate`：问题无法通过本节点返工解决时终止，必填 `reason`（≥20 字，可选 `comment`）。
 
 # 审核裁决交卷
-- 核对完毕**必须**调用 `mcp__harness_work__submit` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
+- 核对完毕**必须**调用 `mcp__lca_harness__submit` 提交 `verdict` 及对应字段；只读审核被审交付物，不要只读不交卷。
 - `reject` 时一次列全可定位的 `issues`（`where` / `problem` / `expected`），不提交 `artifacts`。
 </spec>"""
 
@@ -93,39 +94,39 @@ _PRIMARY_BLOCK = """<spec id=orchestrate version=1.0.0 form=receipt>
 
 # 编排调度与主交卷
 - 你是本节点**主 agent**：只负责调度流转与汇总交卷，**不要**用 `write` / `edit` 修改交付物；写产物由 flow 中的写作者完成。
-- 通过 `mcp__harness_work__submit` 选择 `assign_*` 派工；收到审核 `reject` 后必须再次派写作者返工并重新送审，不得跳过复审直接 `done`。
-- 经最新审核 `approve` 且核对目标路径齐全后，调用 `mcp__harness_work__submit` 提交 `status=done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
+- 通过 `mcp__lca_harness__submit` 选择 `assign_*` 派工；收到审核 `reject` 后必须再次派写作者返工并重新送审，不得跳过复审直接 `done`。
+- 经最新审核 `approve` 且核对目标路径齐全后，调用 `mcp__lca_harness__submit` 提交 `status=done`（含 `summary` 与 `artifacts`）；不要只调度不交卷。
 </spec>"""
 
 _F1_ROLE_LINE = (
-    "- 写完后调用 `mcp__harness_work__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
+    "- 写完后调用 `mcp__lca_harness__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
     "受阻用 `blocked`（`reason` ≥20 字）。"
 )
 _F1_ROLE_OLD = (
-    "- **不要调用 `mcp__harness_work__submit`**（本角色无交卷）；"
+    "- **不要调用 `mcp__lca_harness__submit`**（本角色无交卷）；"
     "写完文件后结束本回合，由审核者 / 编排者继续。"
 )
-_F1_ROLE_OLD_SHORT = "本角色无交卷，不调用 mcp__harness_work__submit；写完结束回合。"
+_F1_ROLE_OLD_SHORT = "本角色无交卷，不调用 mcp__lca_harness__submit；写完结束回合。"
 _F1_ROLE_LINE_INLINE = (
-    "写完后调用 `mcp__harness_work__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
+    "写完后调用 `mcp__lca_harness__submit`，以 `done`（`summary` + `artifacts`）交回编排者；"
     "受阻用 `blocked`（`reason` ≥20 字）。"
 )
 _FIXTURE_ROLE_OLD = "- 本角色无交卷；写完结束本回合即可。"
-_FIXTURE_ROLE_NEW = "- 写完后调用 `mcp__harness_work__submit` 以 `done` 交回编排者。"
+_FIXTURE_ROLE_NEW = "- 写完后调用 `mcp__lca_harness__submit` 以 `done` 交回编排者。"
 _TOOLS_OLD = (
     "- 文件工具：read、ls、grep、find、write、edit；"
-    "本角色无交卷；写完产物后结束本回合即可（不要调用 mcp__harness_work__submit）。"
+    "本角色无交卷；写完产物后结束本回合即可（不要调用 mcp__lca_harness__submit）。"
 )
-_TOOLS_NEW = "- 文件工具：read、ls、grep、find、write、edit；完成时调用 mcp__harness_work__submit。"
+_TOOLS_NEW = "- 文件工具：read、ls、grep、find、write、edit；完成时调用 mcp__lca_harness__submit。"
 
 _NO_SUBMIT_PHRASES = (
     "无交卷",
-    "不调用 mcp__harness_work__submit",
-    "不要调用 `mcp__harness_work__submit`",
+    "不调用 mcp__lca_harness__submit",
+    "不要调用 `mcp__lca_harness__submit`",
 )
 
 _RETIRED_SCHEMAS = {"submit_schema_artifact.json", "submit_schema_verdict.json"}
-_WORK_SUBMIT = "mcp__harness_work__submit"
+_WORK_SUBMIT = "mcp__lca_harness__submit"
 _USER_SUBMIT_TOOL_FILES = frozenset({"bom-extract-01__bom-extract-01__executor__attempt1__user.txt"})
 
 _ORCHESTRATOR = "__orchestrator__"
@@ -168,7 +169,8 @@ def _is_two_role_binding(name: str) -> bool:
 
 def _run_snapshot(out: Path) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.pop("HARNESS_WORK_SERVER", None)
+    env.pop(layout.WORK_SERVER_ENV, None)
+    env.pop(LEGACY_WORK_SERVER_ENV, None)
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--out", str(out)],
         cwd=REPO,

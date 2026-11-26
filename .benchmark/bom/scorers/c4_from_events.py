@@ -25,7 +25,7 @@ def classify(event: dict[str, Any]) -> str | None:
     kind = str(event.get("kind") or "")
     if kind == "redo" or kind.startswith("redo_"):
         return "redo"
-    if "reject" in kind:
+    if kind == "submit_rejected":
         return "reject"
     if kind == "route" and event.get("when") in _REJECT_WHEN:
         return "reject"
@@ -35,6 +35,7 @@ def classify(event: dict[str, Any]) -> str | None:
 
 
 def score_events(path: Path) -> dict[str, Any]:
+    rejected_submits = set()
     reject_count = 0
     redo_count = 0
     n_events = 0
@@ -55,6 +56,12 @@ def score_events(path: Path) -> dict[str, Any]:
         n_events += 1
         bucket = classify(event)
         if bucket == "reject":
+            if event.get("step") is not None:
+                step = (event.get("node"), event.get("rev", 0), event["step"])
+                if event["kind"] == "submit":
+                    rejected_submits.add(step)
+                elif event["kind"] == "route" and event.get("when") == "reject" and step in rejected_submits:
+                    continue
             reject_count += 1
         elif bucket == "redo":
             redo_count += 1

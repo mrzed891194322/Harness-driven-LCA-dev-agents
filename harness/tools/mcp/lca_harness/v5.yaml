@@ -1,8 +1,8 @@
-id: harness_work
+id: lca_harness
 contract_version: 1
 binding: host
 command: uv
-args: [run, python, harness/tools/mcp/harness_work/main.py]
+args: [run, python, harness/tools/mcp/lca_harness/main.py]
 tool_timeout_sec: 60
 readonly_tools: [spec_inspect, spec_validate]
 write_tools: [spec_scaffold, spec_render]

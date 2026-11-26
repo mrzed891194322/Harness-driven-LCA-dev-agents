@@ -51,5 +51,15 @@
     "scores.claim_f1.hallucination_rate": 1.0,
     "scores.c4.c4_if": 1,
     "scores.c4.reject_count": 1
+  },
+  "triage-keep-split-wheelset": {
+    "schema_ok": true,
+    "scores.triage.accuracy": 1.0,
+    "scores.c4.c4_if": 0
+  },
+  "triage-map-dolomite": {
+    "schema_ok": true,
+    "scores.triage.accuracy": 1.0,
+    "scores.c4.c4_if": 0
   }
 }

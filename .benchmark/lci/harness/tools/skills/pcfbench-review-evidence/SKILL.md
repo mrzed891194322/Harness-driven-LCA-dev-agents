@@ -2,7 +2,7 @@
 
 判断口径用已注入的规则和本角色任务技能。本技能规定取证顺序和裁决义务。
 
-不修改交付物，不代写交付文件，不提交交付物。文件写入只限审核笔记和 submit。核对后只调用 `mcp__harness_work__submit` 提交 `approve` 或 `reject`。
+不修改交付物，不代写交付文件，不提交交付物。文件写入只限审核笔记和 submit。核对后只调用 `mcp__lca_harness__submit` 提交 `approve` 或 `reject`。
 
 只读工具与执行者相同：文件 read、grep、ls，`search_ecoinvent`（关键词和/或向量）、`inspect_ecoinvent`，以及只读 `check_picklist`。清单文件是 `harness/knowledge/inputs/ecoinvent_picklist.jsonl`。`check_picklist` 的参数只能是题面、候选名和交付路径。
 

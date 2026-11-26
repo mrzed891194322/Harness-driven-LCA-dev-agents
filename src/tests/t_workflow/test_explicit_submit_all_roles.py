@@ -26,7 +26,7 @@ def test_inject_finish_mentions_submit_for_assistant(wf_root):
     node = _trio_node(wf_root)
     specs = {spec_ref("paragraph"): load_spec(wf_root, spec_ref("paragraph"))}
     sys = Injector(wf_root).system(node, "executor", specs=specs)
-    assert "mcp__harness_work__submit" in sys
+    assert "mcp__lca_harness__submit" in sys
     assert "无交卷" not in sys
 
 

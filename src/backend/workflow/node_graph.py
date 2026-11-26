@@ -265,7 +265,7 @@ class NodeGraph:
         data_path = paths[0]
         raw_bytes = data_path.read_bytes()
         sha = hashlib.sha256(raw_bytes).hexdigest()
-        if req.extra.get("harness_work_bound"):
+        if req.extra.get("lca_harness_bound"):
             from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
             record = accepted_record(Path(req.extra["spec_binding_path"]), attempt)

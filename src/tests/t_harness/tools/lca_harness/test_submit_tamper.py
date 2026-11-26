@@ -12,12 +12,12 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
 from backend.workflow.work_record import build_work_record
-from tests.t_harness.tools.harness_work.test_matrix import TRIO, project
+from tests.t_harness.tools.lca_harness.test_matrix import TRIO, project
 from tests.t_workflow.fake_driver import FakeDriver
 from tests.t_workflow.test_pi_driver import FakeRuntime
 
 
-def test_memory_driver_under_harness_work_switch(project):
+def test_memory_driver_under_lca_harness_switch(project):
     node = load_node(project, TRIO)
     ws = project / "workspace"
     payload = {"status": "assign_executor", "task": {"goal": "write draft"}}
@@ -27,11 +27,11 @@ def test_memory_driver_under_harness_work_switch(project):
                                         EventLog(ws), lambda _: [], repo_root=project))
     turn = graph._agent_fn("orchestrator")({})
     assert turn["next"] == "executor" and turn["last"]["orchestrator"] == payload
-    assert not driver.reqs[0].extra.get("harness_work_bound")
+    assert not driver.reqs[0].extra.get("lca_harness_bound")
 
 
 def test_non_recovered_retry_clears_first_acceptance(project, monkeypatch):
-    from harness.tools.mcp.harness_work.main import submit
+    from harness.tools.mcp.lca_harness.main import submit
     from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
     node = load_node(project, TRIO)
@@ -41,7 +41,7 @@ def test_non_recovered_retry_clears_first_acceptance(project, monkeypatch):
     class Interrupted(FakeRuntime):
         def request(self, method, params=None, *, timeout=0):
             if method == "session.create":
-                self.env = params["launch_spec"]["mcp_bindings"]["harness_work"]["env"]
+                self.env = params["launch_spec"]["mcp_bindings"]["lca_harness"]["env"]
             if method == "session.run_turn":
                 for key, value in self.env.items():
                     monkeypatch.setenv(key, value)
@@ -59,7 +59,7 @@ def test_non_recovered_retry_clears_first_acceptance(project, monkeypatch):
     waits = []
     driver._sleep = waits.append
     result = driver.run_turn(req)
-    assert waits and not result.error and req.extra["harness_work_bound"]
+    assert waits and not result.error and req.extra["lca_harness_bound"]
     assert result.submit["task"]["goal"] == "retry draft"
     assert result.submit["agent"] == "orchestrator"
     assert result.submit["spec_version"] == node.spec_binding(project, req.agent).version
@@ -134,7 +134,7 @@ def test_archived_submit_host_recheck(project, case):
     class Driver:
         def run_turn(self, req):
             spec, live = launcher.launch_spec(req)
-            binding = spec.mcp_bindings["harness_work"]
+            binding = spec.mcp_bindings["lca_harness"]
             asyncio.run(exchange(binding, live))
             arch = archive_submit(live.parent, req.attempt, {}, live=live)
             entry = json.loads(arch.read_text())
@@ -172,7 +172,7 @@ def test_archived_submit_host_recheck(project, case):
 @pytest.mark.parametrize("updated,accepted", [("updated text", True), ("", False)])
 def test_artifact_gate_drift(project, monkeypatch, updated, accepted):
     import yaml
-    from harness.tools.mcp.harness_work.main import submit
+    from harness.tools.mcp.lca_harness.main import submit
 
     ref = "harness/workflows/nodes/thin.yaml"
     output = "text/p.md"
@@ -190,7 +190,7 @@ def test_artifact_gate_drift(project, monkeypatch, updated, accepted):
     class Driver:
         def run_turn(self, req):
             spec, live = launcher.launch_spec(req)
-            for k, v in spec.mcp_bindings["harness_work"]["env"].items():
+            for k, v in spec.mcp_bindings["lca_harness"]["env"].items():
                 monkeypatch.setenv(k, v)
             assert submit({"status": "done", "summary": "finished", "artifacts": [output]})["accepted"]
             arch = archive_submit(live.parent, 1, {}, live=live)

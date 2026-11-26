@@ -52,7 +52,7 @@ _REQUIRED_MAPPING = (
 )
 
 
-def _scorers() -> tuple[Any, Any, Any]:
+def _scorers() -> tuple[Any, Any, Any, Any]:
     for folder in (BOM_SCORERS, LCI_SCORERS):
         path = str(folder)
         if path not in sys.path:
@@ -60,7 +60,8 @@ def _scorers() -> tuple[Any, Any, Any]:
     claim_f1 = importlib.import_module("claim_f1")
     fabrication_rate = importlib.import_module("fabrication_rate")
     c4_from_events = importlib.import_module("c4_from_events")
-    return claim_f1, fabrication_rate, c4_from_events
+    triage_accuracy = importlib.import_module("triage_accuracy")
+    return claim_f1, fabrication_rate, c4_from_events, triage_accuracy
 
 
 def _tags(meta: dict[str, Any]) -> set[str]:
@@ -86,6 +87,7 @@ _SUBCATEGORY_SUITE = {
     "extract": "bom",
     "abstention": "abstention",
     "mapping": "lci",
+    "triage": "triage",
 }
 
 
@@ -123,6 +125,17 @@ def _check_claims(doc: Any) -> list[str]:
         has_unit = isinstance(claim.get("unit"), str)
         if not has_text and not (has_value and has_unit):
             errors.append(f"claims[{index}] 需要 text，或 value 与 unit")
+    return errors
+
+
+def _check_triage(doc: Any) -> list[str]:
+    if not isinstance(doc, dict):
+        return ["triage 必须是对象"]
+    errors = []
+    if not isinstance(doc.get("should_map"), bool):
+        errors.append("should_map 必须是布尔值")
+    if not isinstance(doc.get("rationale"), str) or not doc["rationale"].strip():
+        errors.append("rationale 必须是非空字符串")
     return errors
 
 
@@ -211,7 +224,7 @@ def discover_cases(
 
 
 def score_case(case: dict[str, Any]) -> dict[str, Any]:
-    claim_f1, fabrication_rate, c4_from_events = _scorers()
+    claim_f1, fabrication_rate, c4_from_events, triage_accuracy = _scorers()
     suite_id = case["suite_id"]
     meta = case["meta"]
     eval_dir = case["eval_dir"]
@@ -230,6 +243,11 @@ def score_case(case: dict[str, Any]) -> dict[str, Any]:
             schema_errors.extend(
                 _check_items(_read_json(bom_path), _REQUIRED_BOM, "bom")
             )
+    elif suite_id == "triage":
+        gold = _read_json(truth_dir / "triage.json")
+        pred = _read_json(eval_dir / "artifacts" / "triage.json")
+        schema_errors.extend(_check_triage(pred))
+        scores["triage"] = triage_accuracy.score_triage(gold, pred if isinstance(pred, dict) else {})
     elif suite_id == "lci":
         gold = _read_json(truth_dir / "mapping.json")
         pred = _read_json(eval_dir / "artifacts" / "mapping.json")
@@ -313,6 +331,8 @@ def aggregate(rows: list[dict[str, Any]]) -> dict[str, Any]:
             summary["mean_exact_match_rate"] = _mean(
                 group, "scores.fabrication_rate.exact_match_rate"
             )
+        if suite_id == "triage":
+            summary["mean_accuracy"] = _mean(group, "scores.triage.accuracy")
         summary["mean_c4_if"] = _mean(group, "scores.c4.c4_if")
         by_suite[suite_id] = summary
     return {"n_cases": len(rows), "by_suite": by_suite}
@@ -346,6 +366,7 @@ def write_out_dir(
     (out_dir / "summary.md").write_text("\n".join(lines), encoding="utf-8")
     claim_rows = []
     fab_rows = []
+    triage_rows = []
     c4_rows = []
     abs_rows = []
     for row in rows:
@@ -372,6 +393,8 @@ def write_out_dir(
                     },
                 }
             )
+        if "triage" in row["scores"]:
+            triage_rows.append({**base, **row["scores"]["triage"]})
         fab = row["scores"].get("fabrication_rate")
         if fab:
             fab_rows.append(
@@ -403,6 +426,11 @@ def write_out_dir(
         if abstention:
             abs_rows.append({**base, **abstention})
     panel = out_dir / "by_panel"
+    _write_csv(
+        panel / "triage.csv",
+        ["suite", "case_id", "pcfbench_id", "accuracy", "f1", "precision", "recall"],
+        triage_rows,
+    )
     _write_csv(
         panel / "claim_f1.csv",
         [
@@ -485,7 +513,7 @@ def main(argv: list[str] | None = None) -> int:
         "--mode", choices=("score-only", "aggregate", "fetch"), default="score-only"
     )
     parser.add_argument(
-        "--suite", action="append", default=None, help="大类/子类/套件：bom、lci、extract、abstention、mapping；别名 bom-extract。可重复。"
+        "--suite", action="append", default=None, help="大类/子类/套件：bom、lci、extract、abstention、mapping、triage；别名 bom-extract。可重复。"
     )
     parser.add_argument(
         "--case", action="append", default=None, help="case_id，可重复。默认全部。"

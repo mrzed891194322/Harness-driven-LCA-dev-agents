@@ -14,11 +14,11 @@ import jsonschema
 from mcp.server.lowlevel import Server
 from mcp.server.stdio import stdio_server
 
-from harness.tools.mcp.harness_work.pathguard import PathGuard
-from harness.tools.mcp.harness_work.tools.inspect import inspect
-from harness.tools.mcp.harness_work.tools.render import render
-from harness.tools.mcp.harness_work.tools.scaffold import scaffold
-from harness.tools.mcp.harness_work.tools.validate import decision, validate
+from harness.tools.mcp.lca_harness.pathguard import PathGuard
+from harness.tools.mcp.lca_harness.tools.inspect import inspect
+from harness.tools.mcp.lca_harness.tools.render import render
+from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
+from harness.tools.mcp.lca_harness.tools.validate import decision, validate
 from harness.tools.shared.spec_runtime.submit_evaluate import normalize_submit_payload
 from harness.tools.shared.spec_runtime.submit_tool import (
     accepted_record, document_to_binding, load_binding_document, register_submit, repo_root_from_env,
@@ -118,7 +118,7 @@ def _call(name, schema, args):
 
 def create_server():
     work = Work()
-    server = Server("harness_work")
+    server = Server("lca_harness")
     helpers = []
     for name, (_, desc, properties, required) in _HELPERS.items():
         if name in work.visible:

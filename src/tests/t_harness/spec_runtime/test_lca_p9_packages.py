@@ -16,10 +16,10 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import at_rev
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
-from harness.tools.mcp.harness_work.main import submit
+from harness.tools.mcp.lca_harness.main import submit
 from harness.tools.shared.spec_runtime import receipt_checks
 from harness.tools.shared.spec_runtime.submit_tool import document_to_binding, trusted_spec
-from tests.t_harness.tools.harness_work.test_matrix import project
+from tests.t_harness.tools.lca_harness.test_matrix import project
 
 WARNINGS = {
     "bom": {"bom_extracted_incomplete", "bom_ledger_count_mismatch", "bom_gap_or_disposal_unnoted"},
@@ -52,7 +52,7 @@ def _prepare(project, kind, case="valid", rev=0):
 def _launch(project, req, monkeypatch):
     driver = PiDriver(project, ModelProfile("offline", "test", "m"), runtime=object())
     spec, live = driver.launch_spec(req)
-    for key, value in spec.mcp_bindings["harness_work"]["env"].items():
+    for key, value in spec.mcp_bindings["lca_harness"]["env"].items():
         monkeypatch.setenv(key, value)
     return live
 

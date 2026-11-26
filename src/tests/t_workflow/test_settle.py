@@ -56,7 +56,7 @@ class Rt:
         if method == "session.run_turn":
             spec = next(p["launch_spec"] for m, p in reversed(self.calls) if "launch_spec" in p)
             bindings = spec["mcp_bindings"]
-            binding = bindings["harness_work"]
+            binding = bindings["lca_harness"]
             rej = Path(binding["env"]["WORKFLOW_REJECTIONS_FILE"])
             rej.parent.mkdir(parents=True, exist_ok=True)
             with rej.open("a", encoding="utf-8") as fh:
@@ -81,7 +81,7 @@ def test_driver_passes_settle_policy_and_logs(wf_root):
     pol = spec["turn_context"]["settle"]
     assert pol["max_nudges"] == 2 and pol["max_turns"] == 100 and pol["timeout_min"] == 120
     assert pol["submit_file"].endswith("runs/a/executor/submit.json")
-    path = spec["mcp_bindings"]["harness_work"]["env"]["WORKFLOW_WORK_CONTEXT"]
+    path = spec["mcp_bindings"]["lca_harness"]["env"]["WORKFLOW_WORK_CONTEXT"]
     ctx = json.loads(Path(path).read_text(encoding="utf-8"))
     assert ctx["protocol"] == 3 and ctx["is_writer"] is True
     assert ctx["produces"][0]["path"].endswith("artifacts/a/p.md")
@@ -92,7 +92,7 @@ def test_driver_passes_settle_policy_and_logs(wf_root):
 @pytest.fixture
 def bound_submit(wf_root, monkeypatch):
     from backend.workflow.config import load_spec
-    from harness.tools.mcp.harness_work.main import submit
+    from harness.tools.mcp.lca_harness.main import submit
     from harness.tools.shared.spec_runtime.work_context import build_work_context
 
     round_no = 0
@@ -110,7 +110,7 @@ def bound_submit(wf_root, monkeypatch):
         req = TurnRequest(node, agent, round_no, "fixture", wf_root / "workspace", "settle",
                           f"settle.{agent}", resume=False)
         launch, out = PiDriver(wf_root, MODEL, runtime=object()).launch_spec(req)
-        env = launch.mcp_bindings["harness_work"]["env"]
+        env = launch.mcp_bindings["lca_harness"]["env"]
         for key, value in env.items():
             monkeypatch.setenv(key, value)
         out.unlink(missing_ok=True)
@@ -219,7 +219,7 @@ def test_mcp_env_has_no_pi_template_syntax(wf_root):
     for name, binding in spec.mcp_bindings.items():
         for key, value in binding["env"].items():
             assert "$" not in value and not value.startswith("!"), (name, key)
-    ctx = json.loads(Path(spec.mcp_bindings["harness_work"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]).read_text())
+    ctx = json.loads(Path(spec.mcp_bindings["lca_harness"]["env"]["WORKFLOW_SUBMIT_CONTEXT"]).read_text())
     assert ctx["produces"][0]["schema"]["$schema"].startswith("https://")
     with pytest.raises(McpEnvError):
         check_mcp_env({"x": {"env": {"A": "a$b"}}})

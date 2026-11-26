@@ -4,7 +4,7 @@
 
 节点通过 `harness/tools/mcp/control_openlca/v5.yaml` 绑定 openLCA IPC 工具。`readonly_tools` 声明查询、导入预检与读回工具，`write_tools` 声明导入和计算工具。宿主按角色绑定和节点授权下发可见工具。`cleanup_output` 仅供宿主使用。
 
-## harness_work
+## lca_harness
 
 每个工作回合的 `submit` 按宿主绑定的出口校验并记录交卷。`spec_inspect` 查看规格，`spec_validate` 只读自检。写者可按槽位声明获得 `spec_scaffold` 创建骨架及 `spec_render` 渲染派生产物的权限。
 

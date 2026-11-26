@@ -392,7 +392,7 @@ test("handoff abort is requested once, independent of tool name/summary; next se
   assert.equal(g.summary().abort_reason, "");
   exists = false;
   g.begin(() => {});
-  assert.equal(g.onToolCall("mcp__harness_work__submit", { summary: "new segment" }), undefined);
+  assert.equal(g.onToolCall("mcp__lca_harness__submit", { summary: "new segment" }), undefined);
   exists = true;
   g.onToolResult(() => aborts++);
   assert.equal(aborts, 2);

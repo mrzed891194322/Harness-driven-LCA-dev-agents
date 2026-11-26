@@ -21,15 +21,15 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import at_rev
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
-from harness.tools.mcp.harness_work.main import Work, submit
-from harness.tools.mcp.harness_work.tools.render import render
-from harness.tools.mcp.harness_work.tools.scaffold import scaffold
-from harness.tools.mcp.harness_work.tools.validate import validate
+from harness.tools.mcp.lca_harness.main import Work, submit
+from harness.tools.mcp.lca_harness.tools.render import render
+from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
+from harness.tools.mcp.lca_harness.tools.validate import validate
 from harness.tools.shared.spec_runtime.digest import outputs_digest
 from harness.tools.shared.spec_runtime.package import load_spec_package
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate
 from harness.tools.shared.spec_runtime.submit_tool import trusted_spec
-from tests.t_harness.tools.harness_work.test_matrix import project
+from tests.t_harness.tools.lca_harness.test_matrix import project
 
 PACKAGE = Path("harness/specs/lca-report")
 SLOTS = dict(
@@ -81,7 +81,7 @@ class ReportTurn:
     def use(self, role="executor", req=None):
         req = req or TurnRequest(self.node, role, 1, "offline", self.ws, "report", role, False)
         launch, live = self.pi.launch_spec(req)
-        for k, v in launch.mcp_bindings["harness_work"]["env"].items():
+        for k, v in launch.mcp_bindings["lca_harness"]["env"].items():
             self.monkeypatch.setenv(k, v)
         self.work = Work()
         return live

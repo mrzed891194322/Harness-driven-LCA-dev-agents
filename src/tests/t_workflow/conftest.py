@@ -49,7 +49,7 @@ def make_node(root: Path, node_id: str, *, requires=(), produces=(), flow=None, 
 def wf_root(tmp_path: Path) -> Path:
     """A throwaway project root with the real workflow rules and simple specs."""
     root = tmp_path / "proj"
-    shutil.copytree(REPO / "harness/tools/mcp/harness_work", root / "harness/tools/mcp/harness_work")
+    shutil.copytree(REPO / "harness/tools/mcp/lca_harness", root / "harness/tools/mcp/lca_harness")
     shutil.copytree(REPO / "harness/rules", root / "harness/rules")
     shutil.copytree(REPO / "harness/workflows/agents", root / "harness/workflows/agents")
     (root / "harness/knowledge").mkdir(parents=True)

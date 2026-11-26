@@ -1,6 +1,6 @@
 # 交卷角色与门禁
 
-所有 agent 都要通过 `spec:` 绑定规格并显式调用 `{{submit_tool}}`（现网 `mcp__harness_work__submit`）。本轮工具公布的路由枚举来自规格出口与节点出边的交集。
+所有 agent 都要通过 `spec:` 绑定规格并显式调用 `{{submit_tool}}`（现网 `mcp__lca_harness__submit`）。本轮工具公布的路由枚举来自规格出口与节点出边的交集。
 
 | 三件套角色 | 绑定与责任 |
 | --- | --- |

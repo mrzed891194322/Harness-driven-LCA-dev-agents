@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 
 from backend.workflow.config import ConfigError
-from harness.tools.mcp.harness_work.tools.scaffold import slot_target
+from harness.tools.mcp.lca_harness.tools.scaffold import slot_target
 from harness.tools.shared.spec_runtime.render_check import load_renderer
 
 
