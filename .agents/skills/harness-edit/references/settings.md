@@ -1,7 +1,5 @@
-# 偏好
+# 找到配置的写入位置
 
-`harness/settings.yaml` 只提供生成式提示词的变量。当前是 `language.output` 与 `language.documents`，默认都是中文。模板在 `harness/rules/generated/language.md.tmpl`，变量缺失会在建会话时直接报错。
+仓根 `config.toml` 管理 [gui] 面板端口、[openlca] 连接与目标数据库、[harness] 和 [pi] 运行配置。按本次授权修改具体配置，不在技能中粘贴凭据。
 
-面板保存写 `harness/.user/settings.yaml`。读取时用户版优先，删除用户版即恢复仓库默认。不要把 `.user` 提交进 git。接口是 `GET/PUT/DELETE /api/prompts/generated`；预览用 `GET /api/prompts/generated/preview?stage=&role=`，且只支持 `src/backend/workflows/LCA-main.yaml` 的阶段。
-
-改模板措辞或变量名时，默认文件和用户版一起核对，并跑 `npm run doctor`。
+系统输出语言由 `harness/rules/global/10-language.yaml` 的 `{{language}}` 注入。每角色模型通过 `/api/workflow/agent-models` 读写，保存在 `.local/workflow-agent-models.json`；到下一次建会话时核对模型与思考档位。

@@ -186,6 +186,7 @@ def test_three_way_merge_changes_disjoint_node_keys(project, tmp_path):
             base.write_text(text)
             theirs.write_text(text.replace("agents:\n", "agents:\n  orchestrator: orchestrator\n"))
             old, new = yaml.safe_load(text), yaml.safe_load(ours.read_text())
-            assert {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)} == {"produces", "inject"}
+            expected = {"produces", "inject", "requires"} if revise else {"produces", "inject"}
+            assert {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)} == expected
             merged = subprocess.run(["git", "merge-file", "-p", ours, base, theirs], capture_output=True, text=True, check=True)
             assert yaml.safe_load(merged.stdout) == {**new, "agents": yaml.safe_load(theirs.read_text())["agents"]}

@@ -16,7 +16,7 @@ agents:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-executor-04.yaml
     max_turns: 100
     tools:
-      skills: [pcfbench-executor-note, lci-triage-flow-04]
+      skills: [.benchmark/lci/harness/tools/skills/pcfbench-executor-note, .benchmark/lci/harness/tools/skills/lci-triage-flow-04]
       mcp: [pcfbench_ecoinvent, pcfbench_picklist_check]
       mcp_allow:
         pcfbench_picklist_check: [check_picklist]
@@ -26,7 +26,7 @@ agents:
   reviewer:
     agent: .benchmark/lci/harness/workflows/agents/lci-triage-reviewer-04.yaml
     tools:
-      skills: [pcfbench-review-evidence, lci-triage-review]
+      skills: [.benchmark/lci/harness/tools/skills/pcfbench-review-evidence, .benchmark/lci/harness/tools/skills/lci-triage-review]
       mcp: [pcfbench_ecoinvent, pcfbench_picklist_check]
       mcp_allow:
         pcfbench_ecoinvent: [search_ecoinvent, inspect_ecoinvent]

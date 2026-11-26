@@ -117,7 +117,7 @@ def test_bom_extract_tier_switches():
     split_rule = "rules/lca/bom-extraction-02-03.yaml"
     for role, skill in (("executor", "bom-claims-flow-02"), ("reviewer", "bom-claims-review-02")):
         assert n02[0].agents[role].rules == ["rules/delivery/read-skills-first.yaml", split_rule]
-        assert n02[0].agents[role].tools.skills == [skill]
+        assert n02[0].agents[role].tools.skills == [f".benchmark/bom/harness/tools/skills/{skill}"]
         assert n03[0].agents[role].rules == [split_rule]
         assert n03[0].agents[role].tools.skills == []
     assert n01[0].agents["executor"].tools.skills == []
@@ -143,7 +143,7 @@ def test_bom_extract_tier_switches():
     assert n04[0].agents["orchestrator"].agent.endswith("bom-extract-orchestrator-04.yaml")
     assert n04[0].agents["executor"].agent.endswith("bom-extract-executor-04.yaml")
     assert n04[0].agents["reviewer"].agent.endswith("bom-extract-reviewer-04.yaml")
-    assert n04[0].agents["executor"].tools.skills == ["bom-claims-flow-04"]
+    assert n04[0].agents["executor"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-flow-04"]
     assert n04[0].agents["executor"].tools.mcp == []
     extraction_04_rule = "rules/lca/bom-extraction-04.yaml"
     assert n04[0].agents["executor"].rules == [
@@ -154,7 +154,7 @@ def test_bom_extract_tier_switches():
         "rules/delivery/read-skills-first.yaml",
         extraction_04_rule,
     ]
-    assert n04[0].agents["reviewer"].tools.skills == ["bom-claims-review"]
+    assert n04[0].agents["reviewer"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-review"]
     assert n04[0].agents["reviewer"].tools.mcp == ["bom_claims_check"]
     assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
     assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
@@ -324,12 +324,12 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].agents["executor"].max_turns == 100
     assert n04[0].flow.same_tool_limit == 12
     assert n04[0].agents["executor"].tools.skills == [
-        "pcfbench-executor-note",
-        "lci-triage-flow-04",
+        ".benchmark/lci/harness/tools/skills/pcfbench-executor-note",
+        ".benchmark/lci/harness/tools/skills/lci-triage-flow-04",
     ]
     assert n04[0].agents["reviewer"].tools.skills == [
-        "pcfbench-review-evidence",
-        "lci-triage-review",
+        ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence",
+        ".benchmark/lci/harness/tools/skills/lci-triage-review",
     ]
     rsf = "rules/delivery/read-skills-first.yaml"
     for role in ("executor", "reviewer"):
@@ -377,12 +377,12 @@ def test_lci_mapping_04_mirror_bom_extract_04():
     assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
     assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
     assert n04[0].agents["executor"].tools.skills == [
-        "pcfbench-executor-note",
-        "lci-mapping-flow-04",
+        ".benchmark/lci/harness/tools/skills/pcfbench-executor-note",
+        ".benchmark/lci/harness/tools/skills/lci-mapping-flow-04",
     ]
     assert n04[0].agents["reviewer"].tools.skills == [
-        "pcfbench-review-evidence",
-        "lci-mapping-review",
+        ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence",
+        ".benchmark/lci/harness/tools/skills/lci-mapping-review",
     ]
     # fourfix-business-20261117: 映射 04 与分流 04 使用同一只读校验。
     assert n04[0].agents["executor"].tools.mcp == [

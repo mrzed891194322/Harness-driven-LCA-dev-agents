@@ -16,12 +16,12 @@ from backend.workflow.node_graph import NodeContext, NodeGraph
 from backend.workflow.turn import TurnResult
 from tests.t_workflow.conftest import REPO
 
-FLOW = REPO / "harness/tools/skills/lci-triage-flow-04/SKILL.md"
-REVIEW = REPO / "harness/tools/skills/lci-triage-review/SKILL.md"
-MAP_FLOW = REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md"
-MAP_REVIEW = REPO / "harness/tools/skills/lci-mapping-review/SKILL.md"
-EXEC_NOTE = REPO / "harness/tools/skills/pcfbench-executor-note/SKILL.md"
-REVIEW_EVIDENCE = REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md"
+FLOW = REPO / ".benchmark/lci/harness/tools/skills/lci-triage-flow-04/SKILL.md"
+REVIEW = REPO / ".benchmark/lci/harness/tools/skills/lci-triage-review/SKILL.md"
+MAP_FLOW = REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-flow-04/SKILL.md"
+MAP_REVIEW = REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-review/SKILL.md"
+EXEC_NOTE = REPO / ".benchmark/lci/harness/tools/skills/pcfbench-executor-note/SKILL.md"
+REVIEW_EVIDENCE = REPO / ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence/SKILL.md"
 
 # Diagnostic materials and case ids must not become skill rules.
 _BANNED = (

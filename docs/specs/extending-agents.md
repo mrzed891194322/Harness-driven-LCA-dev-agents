@@ -5,7 +5,7 @@
 ## 步骤
 
 1. 在宿主授权的 spec 扫描目录内新建 spec 包，`spec.yaml` 声明 `delivery.form`（`workspace` / `receipt` / **`results`**）。
-2. 新建 agent 模板 YAML：`spec: <包路径>`、`deliver.submit: artifact`。
+2. 新建 agent 模板 YAML：`spec: <包路径>`。
 3. 在节点 `flow.edges` 增加出边：`orchestrator` 使用 `when: assign_<角色>`（匹配 orchestrate 的 `^assign_.+$` pattern）；results 助手使用 `report` / `blocked` 回边并写 `max`。
 
 ## `results` 形态

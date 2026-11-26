@@ -701,7 +701,7 @@ _workflow_service: Any = None
 
 @app.post("/api/workflow/start")
 def start_workflow(body: WorkflowStart) -> dict[str, Any]:
-    """one whole workflow; the plan (form or imported text) becomes artifacts/plan/main_plan.md."""
+    """one whole workflow; the plan (form or imported text) becomes artifacts/plan/main_plan.yaml."""
     from backend.services.plan_form import parse_items, render_plan
     from backend.workflow.config import ConfigError
     from backend.workflow.config import load_workflow as load_workflow_def
@@ -712,13 +712,13 @@ def start_workflow(body: WorkflowStart) -> dict[str, Any]:
         wf_def = load_workflow_def(_workflow().root, workflow)[0]
     except (ValueError, ConfigError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not plan.strip() and wf_def.plan_file == "revise_plan.md":
+    if not plan.strip() and wf_def.plan_file in ("revise_plan.yaml", "revise_plan.md"):
         try:
             plan = str(read_plan_document(PROJECT_ROOT, workflow="revise-lca").get("content") or "")
         except PlanFormError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if not plan.strip():
-            raise HTTPException(status_code=400, detail="修订计划为空：请先在计划页「修订」模式填写或导入 revise_plan.md")
+            raise HTTPException(status_code=400, detail="修订计划为空：请先在计划页「修订」模式填写或导入 revise_plan.yaml")
     elif not plan.strip() and body.items:
         # Only schema-legal items enter the orchestrator payload.
         legal = parse_items(body.items, require_valid=False)
@@ -798,7 +798,7 @@ def _saved_plan_text(workflow: str) -> str:
 
     try:
         wf_def = load_workflow_def(_workflow().root, workflow)[0]
-        if wf_def.plan_file == "revise_plan.md":
+        if wf_def.plan_file in ("revise_plan.yaml", "revise_plan.md"):
             return str(read_plan_document(PROJECT_ROOT, workflow="revise-lca").get("content") or "")
         doc = read_plan_document(PROJECT_ROOT, workflow="full-lca")
         content = str(doc.get("content") or "") if isinstance(doc, dict) else ""

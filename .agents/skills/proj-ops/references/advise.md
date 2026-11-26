@@ -1,47 +1,14 @@
-# 怎么诊断使用中的问题
+# 按失败轮次排查
 
-工作目录是仓库根。只诊断，不改代码，不打开或关闭项目，不替用户执行 LCA。先读日志，再查 openLCA。两边都做完再写建议。不要粘贴密钥，不要粘贴整份 JSON，不要改 `.env`。
+先查面板和 `/api/workflow/status`，记录 run、节点、revision 和 attempt。按顺序读 `workspace/runs/_run/work-record.md`、同目录 events.jsonl、该轮 sessions/<leaf>/injection.md，再看 `.local/logs/{backend,pi-runtime,web}.log` 尾部，最后从 diagnostics/environment 提取各组件状态。摘录前脱敏。
 
-面板打不开、要启动或关闭时，改读同目录的 [process.md](process.md)。
-
-## 工作记录（优先）
-
-工作流跑挂或结果不对时，**先**看 `workspace/runs/_run/work-record.md`（及同目录 `events.jsonl`）：步数、各 agent 注入 planned vs actual、逐步事件。GUI 在「结果浏览 → 工作记录」。详见 `docs/ops/WORK_LOG_AND_ALT_PORTS.md`。
-
-## 后端日志
-
-读 `.local/logs/backend.log` 的末尾约 80 行。用户指出了某句报错或某个时间时，在这份日志里搜那一句，往上看到该错误的开头。
-
-日志不存在或末尾没有新的报错时，照实写明。不要改去读 `.local/logs/web.log` 或 `pi-runtime.log`，除非后端日志里点名了那一项。
-
-从日志里只摘错误原因：异常类型、失败的操作、openLCA 或 IPC 相关的那一句。路径、数据库名可以写。密钥、令牌、请求头不要写。
-
-## openLCA
-
-后端能连上时，请求诊断接口，只看 `openlca`：
-
-```bash
-curl -sS "http://127.0.0.1:${GUI_API_PORT:-8800}/api/diagnostics/environment"
-```
-
-`GUI_API_PORT` 以仓库根 `.env` 为准，没有就用 `8800`。接口失败时写明后端没有响应，不要为此去启动项目。
-
-`openlca.status` 只有三种：
-
-| 状态 | 含义 | 建议 |
-| --- | --- | --- |
-| `ok` | IPC 已连上。`database` 有值时写出当前数据库名 | 问题不在「openLCA 没开」。按后端日志里的报错说明下一步 |
-| `busy` | 本仓库的 IPC 互斥锁或不确定标记占用中（清理 / 导入 / 计算，或残留的 `.uncertain`），**不是**「TCP 端口有人在听」 | 有进行中的写入时等它结束；确认没有操作却仍 busy 时，可重启控制面板后再查；不要再开一次写入或清理 |
-| `down` | 连不上 `host:port`（默认 `127.0.0.1:8080`，以返回的 `host`、`port` 为准） | 打开 openLCA，在偏好设置里启用 IPC Server，并确认端口与诊断结果一致 |
-
-`down` 不表示控制面板没有启动。
-
-## 建议怎么写
-
-用中文，短，只依据上面拿到的日志和 `openlca` 状态：
-
-- 发生了什么：日志里的那一句错误，加上 openLCA 状态
-- 这说明什么
-- 用户可以做什么：一到三条，每条是用户自己能做的动作
-
-日志和 openLCA 对不上时，两件事都写上，不要只选一边。看不出原因时写明还缺哪一段日志，不要编原因。
+| 现象 | 核实与处理 |
+| --- | --- |
+| Pi 握手或 MCP 服务未就绪 | 检查协议 v2、Unix socket 路径长度、服务 cwd、声明的命令与依赖。核对 MCP env 中含 `$`、`!` 的值是否被 shell 展开，避免打印值。协议不匹配时在授权窗口重建并重启面板。 |
+| 建会话前被拦截 | 对照 `openlca.database_name` 和实际打开的库；`env_database_mismatch` 先核实目标库。requires 报缺时核实本轮 main_plan.yaml / revise_plan.yaml 和前序产物。模型预检 401 查凭据是否配置，429 查限额，503 查提供商可用性。 |
+| 回合没有交卷或反复同参 | `no_submit` 查实际可见工具和最后一次拒收。第 3 次同参 `phase=soft_block` 要改变参数或做法，第 4 次 `phase=hard_abort` 会以 `same_tool_limit` 中止。 |
+| 绑定、审核或完成失败 | `binding_drift` 对照本轮绑定；`gate_drift` 对照接受时和复检时产物；`terminal_guard_failed` / `stale` 查当前输出摘要、批准摘要与失败检查。修正后重审。 |
+| 上游重做失败 | `redo_payload_missing` 查请求与批准先后，`redo_limit` 查本次回溯预算。 |
+| 中间结果越界 | `result_targets_produces`、`result_outside_area` 核实 results 专属目录、run、角色与授权目标。 |
+| 报告派生不一致 | `render_mismatch`、`render_stale` 对照权威 JSON、渲染输入和 revision，按绑定重新执行 spec_render。 |
+| OpenLCA IPC | ok 表示可用；busy 查互斥占用或 .uncertain 记录；down 查 IPC 是否启用及端口。保留锁与现场，不做探测性导入或计算。 |

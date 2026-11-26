@@ -17,8 +17,8 @@ from tests.t_workflow.conftest import REPO
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
 
-FLOW_SKILL = REPO / "harness/tools/skills/lci-triage-flow-04/SKILL.md"
-REVIEW_SKILL = REPO / "harness/tools/skills/lci-triage-review/SKILL.md"
+FLOW_SKILL = REPO / ".benchmark/lci/harness/tools/skills/lci-triage-flow-04/SKILL.md"
+REVIEW_SKILL = REPO / ".benchmark/lci/harness/tools/skills/lci-triage-review/SKILL.md"
 AGENTIC_RULE = "rules/lca/pcfbench-triage-agentic.yaml"
 MAPPING_RULE = "rules/lca/pcfbench-mapping-agentic.yaml"
 
@@ -227,9 +227,9 @@ def test_attribute_comparison_stays_in_t2_skills_and_out_of_t1_t3() -> None:
     review = _skill_text(REVIEW_SKILL)
     rule = load_rule(REPO, AGENTIC_RULE).prompt
     mapping_rule = load_rule(REPO, MAPPING_RULE).prompt
-    mapping_flow = _skill_text(REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md")
-    mapping_review = _skill_text(REPO / "harness/tools/skills/lci-mapping-review/SKILL.md")
-    evidence = _skill_text(REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md")
+    mapping_flow = _skill_text(REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-flow-04/SKILL.md")
+    mapping_review = _skill_text(REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-review/SKILL.md")
+    evidence = _skill_text(REPO / ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence/SKILL.md")
     for phrase in ("not_mentioned", "explicit_conflict", "封闭", "功能部件"):
         assert phrase in flow
     # The prescribed review paragraph names this check as 一部分材料或工序, not 功能部件.

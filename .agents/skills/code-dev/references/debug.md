@@ -1,10 +1,5 @@
-# 调试一次运行
+# 追查某一轮
 
-每个 Pi 会话在 `.local/runs/<run_id>/sessions/<stage>.<role>.<attempt>/` 下留完整记录，字段见 `docs/architecture/ARTIFACTS.md`。按这个顺序查，查到能解释现象就停：
-
-1. `npm run inspect -- <run> --only-anomalies`：哪些会话的注入有 warn / mismatch（模型、spec_mcp 工具、路径守卫钩子是关键项）。`events.jsonl` 里对应 `kind: injection_check`；运行结束的 `injection-summary.json` 列出全部 mismatch。
-2. `npm run inspect -- <run> <stage.role.attempt>`：计划注入（`injection/intended.json`）与实际生效（`injection/effective.json`）的逐项比对；第一次模型请求的实际 payload 在 `injection/first_request.json`。
-3. `npm run session -- <run> <stage.role.attempt> -o /tmp/s.md`：导出可读的完整对话，交给接手的 agent。
-4. `npm run doctor`：不调模型的空会话自检，确认 runtime 当前的注入链路正常。
-
-默认只记录、不中断。`HARNESS_INJECTION_STRICT=1` 才让关键项不一致的会话启动失败，以及暂停期间配置变化时拒绝恢复，只在测试或自检时开。这些文件已脱敏，不要把它们贴进提交。
+1. 从 `workspace/runs/_run/work-record.md` 找节点和轮次，在 `events.jsonl` 对齐 `injection`、`session_ready`、`submit`、`submit_rejected`、`host_checks`。摘要漂移看 `gate_drift`，派生输出看 `render`，同参熔断看 `phase`。
+2. 打开 `workspace/audit/runs/<run_id>/sessions/<node[@revN]>.<agent>.<attempt>/injection.md` 或同目录 JSON，核对规则、工具与技能、任务上下文三段。仓侧 `.local/runs/<run_id>/sessions/<leaf>/` 下的 injection、transcript.jsonl 及可用的 first_request.json 可与实际调用对照。按 [会话注入说明](../../../../docs/ops/SESSION_INJECTION.md) 区分宿主记录与首次请求。只摘与故障相关的脱敏字段。
+3. 核对 `harness_work` 当轮工具，尤其 `mcp__harness_work__submit`、`spec_inspect`、`spec_validate`、`spec_scaffold`、`spec_render`；用 PathGuard 的实际授权区分读取、浏览和写入。用 `npm run doctor` 免模型检查整套编排加载和系统提示渲染。

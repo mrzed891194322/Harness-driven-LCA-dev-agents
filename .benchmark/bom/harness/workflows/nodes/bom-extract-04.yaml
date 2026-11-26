@@ -13,14 +13,14 @@ agents:
   executor:
     agent: .benchmark/bom/harness/workflows/agents/bom-extract-executor-04.yaml
     tools:
-      skills: [bom-claims-flow-04]
+      skills: [.benchmark/bom/harness/tools/skills/bom-claims-flow-04]
     rules:
       - rules/delivery/read-skills-first.yaml
       - rules/lca/bom-extraction-04.yaml
   reviewer:
     agent: .benchmark/bom/harness/workflows/agents/bom-extract-reviewer-04.yaml
     tools:
-      skills: [bom-claims-review]
+      skills: [.benchmark/bom/harness/tools/skills/bom-claims-review]
       mcp: [bom_claims_check]
     rules:
       - rules/delivery/read-skills-first.yaml

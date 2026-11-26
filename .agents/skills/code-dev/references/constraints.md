@@ -1,17 +1,5 @@
-# 约束与验证
+# 离线验证
 
-## 约束
+保持宿主复验、路径隔离、revision、审核摘要和接受信封检查。对运行记录用临时 workspace。测试设置 `OPENLCA_IPC_PORT=1`，`src/tests/conftest.py` 有端口和 Unix socket 拦截。不要借用现网服务、数据库或历史运行。
 
-- 清理预设 `whole-lca` 会清 knowledge 暂存、`workspace` 生成物和 openLCA。改启动流程时先复制用户资料再清理，失败也要写回。没有用户明确要求时，不要替用户点「执行LCA任务」。
-- 界面文案用中文。运行详情保持与计划页相同的整页卡片（`status-fit`、`plan-board`、`settings-card`），终端按阶段、工具行和正文渲染，不要退回整段 JSON。
-- 进度文本继续用 `progress.py` 的标签格式。改解析或渲染时，用现有 `progress.txt` 对照。
-- 密钥只在设置流里写入 `.local/credentials/`。不要把密钥抄进进度日志、handoff 或提交。
-- 结果页只渲染 `workspace/artifacts/`、`workspace/runs/` 与 `workspace/runs/_run/`。运行中必须写在 `.local/runs/` 的内容，在运行结束时复制一份到 workspace。不要让结果页直接读 `.local`，也不要列出历史运行。目录和要改的文件见 `.cursor/rules/workspace-files.mdc`。
-
-## 验证
-
-- Python：`uv run pytest src/tests/t_backend/test_workflow_launch.py src/tests/t_backend/test_workflow_progress.py`
-- 前端类型：`npx tsc --noEmit -p src/frontend/web/tsconfig.json`
-- 改了页面或启动按钮时，在已运行的控制面板里走一遍：计划预览 → 执行（仅当用户要求真的开跑）→ 运行详情能看到新增文本。只改渲染时，用已有 `progress.txt` 即可，不必再开一轮会清工作区的运行。
-
-改了 harness 的规则绑定后，另跑 `uv run pytest src/tests/t_core -q`。
+在仓根运行三个独立检查：`uv run python src/scripts/dev/lint_spec_checks.py`、`uv run python src/scripts/dev/lint_spec_completeness.py`、`uv run python src/scripts/dev/lint_spec_neutrality.py`。改注入时运行 `uv run pytest src/tests/t_repo/test_snapshot_stable.py`，修改接口或图时加跑对应工作流测试及全量 pytest。前端和 runtime 运行 `npm run typecheck`、`npm run test:runtime`，再用 `npm run doctor` 检查装配。保留 `test_plan_isolation.py` 与 `test_service.py` 的既有文件扩展名失败断言，记录真实结果。

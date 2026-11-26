@@ -4,5 +4,5 @@ title: 修订 LCA
 # existing rev (writes <name>.rev<k>.<ext>, runs/<node>@rev<k>/) and reads the latest version of every input.
 start_rev: next
 max_redos: 1
-plan_file: revise_plan.md
+plan_file: revise_plan.yaml
 nodes: [harness/workflows/nodes/lca-bom-revise.yaml, harness/workflows/nodes/lca-mapping-revise.yaml, harness/workflows/nodes/lca-report-revise.yaml]

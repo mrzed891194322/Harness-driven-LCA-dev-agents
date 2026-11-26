@@ -27,12 +27,12 @@ READONLY = (
 )
 
 PROMPT_FILES = [
-    REPO / "harness/tools/skills/pcfbench-executor-note/SKILL.md",
-    REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md",
-    REPO / "harness/tools/skills/lci-triage-flow-04/SKILL.md",
-    REPO / "harness/tools/skills/lci-triage-review/SKILL.md",
-    REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md",
-    REPO / "harness/tools/skills/lci-mapping-review/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/pcfbench-executor-note/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/lci-triage-flow-04/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/lci-triage-review/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-flow-04/SKILL.md",
+    REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-review/SKILL.md",
     REPO / "harness/rules/lca/pcfbench-triage-agentic.yaml",
     REPO / "harness/rules/lca/pcfbench-mapping-agentic.yaml",
     REPO / "harness/rules/lca/pcfbench-triage-official.yaml",
@@ -138,8 +138,8 @@ def test_skills_and_rules_have_no_case_or_gold() -> None:
 
 
 def test_shared_evidence_skill_requires_independent_ruling_then_compare() -> None:
-    evidence = _text(REPO / "harness/tools/skills/pcfbench-review-evidence/SKILL.md")
-    note = _text(REPO / "harness/tools/skills/pcfbench-executor-note/SKILL.md")
+    evidence = _text(REPO / ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence/SKILL.md")
+    note = _text(REPO / ".benchmark/lci/harness/tools/skills/pcfbench-executor-note/SKILL.md")
     assert "先写入审核笔记" in evidence or "在读交付物之前" in evidence
     assert "should_map" in evidence and "reference_product_name" in evidence
     assert "必须 reject" in evidence and "必须 approve" in evidence
@@ -148,8 +148,8 @@ def test_shared_evidence_skill_requires_independent_ruling_then_compare() -> Non
     assert "不得因为已经 reject 过" in evidence
     assert "executor/notes.md" in note and "不是交付物" in note
     assert "checklist.json" not in note
-    assert "组成类型" in _text(REPO / "harness/tools/skills/lci-triage-flow-04/SKILL.md")
-    assert "reference_product_name" in _text(REPO / "harness/tools/skills/lci-mapping-flow-04/SKILL.md")
+    assert "组成类型" in _text(REPO / ".benchmark/lci/harness/tools/skills/lci-triage-flow-04/SKILL.md")
+    assert "reference_product_name" in _text(REPO / ".benchmark/lci/harness/tools/skills/lci-mapping-flow-04/SKILL.md")
 
 
 def test_rereview_keeps_t1_wording(tmp_path: Path) -> None:
@@ -181,7 +181,7 @@ def test_t1_reviewer_does_not_gain_search_line() -> None:
     system = Injector(REPO).system(node, "reviewer")
     assert "MCP 工具：" not in system
     assert "search_ecoinvent" not in system
-    assert node.agents["reviewer"].tools.skills == ["bom-claims-review"]
+    assert node.agents["reviewer"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-review"]
     assert node.agents["reviewer"].tools.mcp == ["bom_claims_check"]
     assert node.agents["reviewer"].tools.mcp_allow == {}
     raw = yaml.safe_load(

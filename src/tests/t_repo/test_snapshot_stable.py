@@ -306,6 +306,13 @@ def _legacy_description(package: str) -> str:
 
 
 def _workspace_user_expected(name: str, baseline: str) -> str:
+    if name.startswith("bom-extract-04__"):
+        for skill in ("bom-claims-flow-04", "bom-claims-review"):
+            path = f"harness/tools/skills/{skill}/SKILL.md"
+            baseline = baseline.replace(f"`{path}`", f"`.benchmark/bom/{path}`")
+    if name.startswith("revise-lca__"):
+        for stem in ("main_plan", "revise_plan"):
+            baseline = baseline.replace(f"/artifacts/plan/{stem}.md`", f"/artifacts/plan/{stem}.yaml`")
     package = _WORKSPACE_PACKAGES.get(_workflow_prefix(name))
     if package is None:
         return baseline
@@ -369,6 +376,26 @@ def _compare_system_prompt(name: str, committed: str, fresh: str) -> None:
     if name.startswith("revise-lca__lca-report-revise__"):
         committed = committed.replace("（格式见 `harness/tools/shared/lca_artifacts/templates/revision-report-sections.md`）",
                                       "（格式见 `harness/specs/lca-report`）")
+    if name.startswith(("full-lca__", "revise-lca__")):
+        committed = committed.replace("revise_plan.md", "revise_plan.yaml")
+        if name.startswith("revise-lca__"):
+            committed = committed.replace("`main_plan.md`", "`main_plan.yaml`")
+    skill_sets = {
+        "bom-extract-02": ("bom", ("bom-claims-flow-02", "bom-claims-review-02")),
+        "bom-extract-04": ("bom", ("bom-claims-flow-04", "bom-claims-review")),
+        "lci-mapping-04": ("lci", ("pcfbench-executor-note", "pcfbench-review-evidence",
+                                   "lci-mapping-flow-04", "lci-mapping-review")),
+        "lci-triage-04": ("lci", ("pcfbench-executor-note", "pcfbench-review-evidence",
+                                  "lci-triage-flow-04", "lci-triage-review")),
+    }
+    workflow = name.split("__", 1)[0]
+    if workflow in skill_sets:
+        area, skills = skill_sets[workflow]
+        committed = committed.replace("打开对应 `harness/tools/skills/<name>/SKILL.md`",
+                                      "打开系统提示「# 工具与技能」列出的对应 SKILL.md 路径")
+        for skill in skills:
+            path = f"harness/tools/skills/{skill}/SKILL.md"
+            committed = committed.replace(f"`{path}`", f"`.benchmark/{area}/{path}`")
     group = _system_group(name)
     if group == "trio_writer":
         expected = _baseline_executor_system_expected(committed, name)

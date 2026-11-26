@@ -39,7 +39,7 @@ from token_aggregate import aggregate_token_rows  # noqa: E402
 DEFAULT_API = "http://127.0.0.1:8800"
 DEFAULT_WORKFLOW = "bom-extract-03"
 # workflow stem → (大类, 子类, 默认案例根相对仓根)
-# 档位：01 真薄 / 02 +bom-claims-flow / 03 专用agent无技能 / 04 厚注入+reviewer
+# 档位：01 真薄 / 02 技能与工具工作流(bom-claims-flow-02) / 03 专用agent无技能 / 04 厚注入+reviewer
 WORKFLOW_CASE_ROOTS: dict[str, tuple[str, str, str]] = {
     "bom-extract-01": ("bom", "extract", ".benchmark/bom/extract"),
     "bom-extract-02": ("bom", "extract", ".benchmark/bom/extract"),

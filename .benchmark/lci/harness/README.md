@@ -16,11 +16,11 @@ LCI / mapping / triage 测评用的 orch / node / spec（与产品 `harness/` �
 | `lci-mapping-01` / `lci-triage-01` | 真·薄（extract-01 同级：官方英文 rule + 薄 executor + rules_skip/trim；import 全量 picklist 题面） | 已有 |
 | `lci-mapping-02` / `lci-triage-02` | 薄编排无 reviewer；注入同 best | 预留未建 |
 | `lci-mapping-03` | 封闭候选集映射（薄注入 + reviewer）；产物 `artifacts/mapping/mapping.json` | 已有 |
-| `lci-mapping-04` | 最好：短指针 spec + `lci-mapping-best` | 已有 |
+| `lci-mapping-04` | 最好：`lci-mapping-04.yaml` + `lci-mapping-flow-04` / `lci-mapping-review` | 已有 |
 | `lci-triage-03` | PCFBench task2 映射分流（薄注入 + reviewer）；产物 `artifacts/triage/triage.json` | 已有 |
 | `lci-triage-04` | 映射分流（agentic rule + picklist knowledge + MCP + orch/exec/rev；`lci-triage-flow-04` / `lci-triage-review`）；产物 `artifacts/triage/triage.json` | 已有 |
 
-**02 / mapping-04 / triage-03** 仍按上表旧语义；**triage-04** 已对齐 bom-extract-04 三角色槽位。`lci-triage-best` 技能仍保留于磁盘，不再挂接 04。
+**02 / mapping-04 / triage-03** 仍按上表旧语义；**triage-04** 已对齐 bom-extract-04 三角色槽位。旧 `lci-triage-best` 技能已移除。
 
 YAML 里的 `nodes:` / `produces.spec` 一律写**相对仓库根**的路径。API 开跑用 orch stem；`list_workflows` 会扫描本目录的 `workflows/orchestrations/`。
 

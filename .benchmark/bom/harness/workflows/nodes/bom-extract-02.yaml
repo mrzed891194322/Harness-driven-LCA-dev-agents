@@ -23,7 +23,7 @@ agents:
     - rules/lca/bom-extraction-02-03.yaml
     tools:
       skills:
-      - bom-claims-flow-02
+      - .benchmark/bom/harness/tools/skills/bom-claims-flow-02
   reviewer:
     agent: .benchmark/bom/harness/workflows/agents/bom-extract-reviewer-02.yaml
     rules:
@@ -31,6 +31,6 @@ agents:
     - rules/lca/bom-extraction-02-03.yaml
     tools:
       skills:
-      - bom-claims-review-02
+      - .benchmark/bom/harness/tools/skills/bom-claims-review-02
       mcp:
       - bom_claims_check

@@ -13,7 +13,7 @@ from tests.t_workflow.test_acceptance import proj  # noqa: F401 - fixture
 from harness.tools.shared.spec_runtime.render_check import load_renderer
 from tests.t_workflow.conftest import REPO, node_ref
 
-REVISE = {"revise_plan.md": "# 修订\n- 运输距离改为 300 km\n"}
+REVISE = {"revise_plan.yaml": "# 修订\n- 运输距离改为 300 km\n"}
 
 
 def _runner(root, driver):
@@ -81,7 +81,7 @@ def _previous_full_run(root):
 
 
 ORIGINALS = {"bom/bom.json": '{"items": []}', "mapping/mapping.json": '{"rows": []}',
-             "mapping/LCI/processes/p.json": '{"@id": "p"}', **_report_files(REPO, 0), "plan/main_plan.md": "# 计划\n"}
+             "mapping/LCI/processes/p.json": '{"@id": "p"}', **_report_files(REPO, 0), "plan/main_plan.yaml": "# 计划\n"}
 
 
 def _assert_originals(art):
@@ -108,7 +108,7 @@ def test_rev_names_and_latest(tmp_path):
 
 def test_revise_loads_with_stage_titles(proj):  # noqa: F811
     wf, nodes = load_workflow(proj, "revise-lca")
-    assert wf.plan_file == "revise_plan.md" and wf.start_rev == "next" and wf.max_redos == 1
+    assert wf.plan_file == "revise_plan.yaml" and wf.start_rev == "next" and wf.max_redos == 1
     assert [(n.id, n.title) for n in nodes] == [("lca-bom-revise", "清单修订"), ("lca-mapping-revise", "映射修订"),
                                                 ("lca-report-revise", "报告修订")]
     assert not any("previous" in r for n in nodes for r in n.requires)
@@ -124,7 +124,7 @@ def test_revise_writes_rev_files_and_allocates_n(proj):  # noqa: F811
     assert (art / "bom/bom.rev1.json").is_file() and (art / "mapping/mapping.rev1.json").is_file()
     assert (art / "mapping/LCI.rev1/processes/p.json").is_file() and (art / "report/lca_report.rev1.md").is_file()
     assert _revs(proj) == {"lca-bom-revise": 1, "lca-mapping-revise": 1, "lca-report-revise": 1}
-    assert (art / "plan/revise_plan.md").is_file()
+    assert (art / "plan/revise_plan.yaml").is_file()
     # second revise: N = 1 + max existing -> rev2; rev1 and originals untouched
     rev1 = (art / "bom/bom.rev1.json").read_text(encoding="utf-8")
     d2 = _agent()
@@ -189,7 +189,7 @@ def test_revise_without_previous_run_fails_preflight(proj):  # noqa: F811
     assert _runner(proj, d).run(plans=REVISE) == "failed"
     assert d.calls == []
     st = json.loads((proj / "workspace/runs/lca-bom-revise@rev1/status.json").read_text(encoding="utf-8"))
-    assert st["status"] == "error" and "bom/bom.json" in st["error"] and "main_plan.md" in st["error"]
+    assert st["status"] == "error" and "bom/bom.json" in st["error"] and "main_plan.yaml" in st["error"]
 
 
 def test_yaml_cannot_set_rev(proj):  # noqa: F811

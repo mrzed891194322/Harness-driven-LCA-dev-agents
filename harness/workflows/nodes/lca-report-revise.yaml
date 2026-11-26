@@ -1,6 +1,6 @@
 id: lca-report-revise
 title: 报告修订
-requires: [plan/revise_plan.md, bom/bom.json, mapping/mapping.json, mapping/LCI, report/lca_report.json, report/results.json, report/lca_report.md, report/raw]
+requires: [plan/revise_plan.yaml, bom/bom.json, mapping/mapping.json, mapping/LCI, report/lca_report.json, report/results.json, report/lca_report.md, report/raw]
 produces:
   - {spec: harness/specs/lca-report, path: report/lca_report.json, output: report_json}
   - {spec: harness/specs/lca-report, path: report/lca_report.md, output: report_md}

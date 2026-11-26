@@ -7,7 +7,7 @@
  * and symlink escapes are caught. bash is not blocked: every command is logged and
  * paths outside the read scope are flagged (a real sandbox is future work).
  *
- * Scopes come only from the launch spec (core parses harness/specs/<stage>/permissions.yaml).
+ * Scopes come only from the launch spec (core computes Scope in src/backend/workflow/access.py).
  * deniedWriteGlobs (host-protected paths) beat writeGlobs.
  * Empty scopes deny everything (fail closed).
  */

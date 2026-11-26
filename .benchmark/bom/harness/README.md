@@ -35,6 +35,6 @@ API 开跑仍可用 orch 文件 stem（`workflow: bom-extract-01`）；`list_wor
 - **内容口径**：02/03 共用从 04 提炼的短规则，覆盖题面对象与统计粒度、过报邻档、单位符号照抄、范围端点、总量与独立分项、同对象同指标同值合并及连续证据。避免同时挂载官方中点规则造成冲突。MCP 告警仅作回原文核查线索，不决定语义裁决。
 - **路径**：产物仍为 `workspace/runs/_run/artifacts/bom/claims.json`；中间笔记放 `workspace/runs/_run/notes/bom-extract-02/<role>/` 或 `bom-extract-03/<role>/`。02 checklist 为其 `executor/checklist.json`；03 无强制清单文件；04 路径不变。
 
-旧 02 的单 executor 与旧 03 的通用角色绑定由新档就地替换；旧 `bom-claims-flow` 和通用 agent 文件不再由这两档引用，保留以免影响其他调用。04 的 rule、技能、agent、spec 均不修改。
+旧 02 的单 executor 与旧 03 的通用角色绑定由新档就地替换；旧通用技能已移除。02 和 04 的执行者分别使用 .benchmark/bom/harness/tools/skills/ 下的 `bom-claims-flow-02` 和 `bom-claims-flow-04`。
 
 abstention 复用任一 extract stem（`--cases-root .benchmark/bom/abstention`），无单独 abstention orch。
