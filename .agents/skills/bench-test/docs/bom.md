@@ -19,7 +19,7 @@ python3 .benchmark/bom/scorers/score_case.py --mode score-only --self-check
 - 题面：`bom/extract/<case_id>/input/query.md`（拒答同路径，子类换 `abstention`）
 - 真值：`bom/extract/<case_id>/truth/claims.json`（及可选 `bom.json`）
 - 假产物：`bom/extract/<case_id>/eval/artifacts/claims.json`、`bom.json`、`events.jsonl`
-- 冒烟 orch：`.benchmark/bom/harness/workflows/orchestrations/bom-extract.yaml`
+- 冒烟 orch：`.benchmark/bom/harness/workflows/orchestrations/bom-extract-01.yaml` 至 `bom-extract-04.yaml`
 
 声明形状见 `.benchmark/schemas/claim_set.schema.json`。BOM 形状见 `bom_deliverable.schema.json`。
 

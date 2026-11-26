@@ -303,7 +303,7 @@
   "wf.unconditional": "无条件",
   "wf.topoFail": "拓扑图渲染失败：{err}",
   "wf.agentTopo": "{title} · 代理拓扑",
-  "wf.topoHelp": "静态 YAML flow；主 agent = deliver.submit: artifact。点代理名打开侧栏配置。",
+  "wf.topoHelp": "节点 YAML 定义流程，角色按绑定规格和出边交卷。点代理名打开侧栏配置。",
   "wf.agents": "代理",
   "wf.mainAgent": "主 agent",
   "wf.planFile": "{id} · 计划文件 {plan}",

@@ -21,7 +21,7 @@ description: >-
 | `score-only` | 用案例 `eval/` 假产物（或 `run` 交出的真实产物）对 `truth/` 打分，stdout JSON | 不要 serve |
 | `aggregate` | 同上，stdout 按套件均值；或读已有 `scores.jsonl` | 不要 |
 | `fetch` | 只下载 manifest 到缓存（默认 `.cache/benchmark`） | 要缓存；允许 `.cache/` 或仓外 |
-| `run` | 经 API 上传参考资料、开 `bom-extract-03`、轮询到结束，交付 `workspace/artifacts/bom/claims.json` | 要 serve（当前 tip） |
+| `run` | 经 API 上传参考资料、开 `bom-extract-03`、轮询到结束，交付 `workspace/runs/_run/artifacts/bom/claims.json` | 要 serve（当前 tip） |
 
 许可：PCFBench 是 CC BY-NC-SA 4.0（非商业）。数据集正文不能提交。说明见 [`.benchmark/README.md`](../../../.benchmark/README.md)。
 
@@ -33,8 +33,8 @@ description: >-
 
 - serve 已起，且 checkout 是当前 tip（与评测要对齐的 commit）。
 - 模型已在面板或 `.local/workflow-agent-models.json` 配好（对**下一趟**开跑生效）。
-- API 基址默认 `http://127.0.0.1:7860`（`GUI_PORT`，见 `src/backend/settings.py`）。下文用 `$API`。
-- 冒烟默认工作流：任选 `bom-extract-01`…`04`（orch 在 `.benchmark/bom/harness/`，API 用 stem；01/02 薄短 spec `bom-claims.yaml`，03/04 短指针 `bom-claims-best.yaml` → 皆交付 `bom/claims.json`）。档位开关见该目录 README。
+- API 基址默认 `http://127.0.0.1:8800`（`config.toml` 的 `[gui].api_port`）。下文用 `$API`。
+- 冒烟默认工作流：任选 `bom-extract-01`…`04`（orch 在 `.benchmark/bom/harness/`，API 用 stem；01 至 04 分别绑定 `bom-claims-01.yaml` 至 `bom-claims-04.yaml` → 皆交付 `bom/claims.json`）。档位开关见该目录 README。
 
 ### 1. 上传参考资料
 
@@ -95,14 +95,14 @@ curl -sS "$API/api/workflow/progress"
 
 成功时交付（相对仓库根）：
 
-`workspace/artifacts/bom/claims.json`
+`workspace/runs/_run/artifacts/bom/claims.json`
 
-对应 spec：薄档 `bom-claims.yaml` / 厚档 `bom-claims-best.yaml`（`claim_set`；节点 `bom/claims.json`）。把该路径交给调用方；由调用方再开 `score-only` 或：
+对应 spec：按档位选择 `bom-claims-01.yaml` 至 `bom-claims-04.yaml`（`claim_set`；节点 `bom/claims.json`）。把该路径交给调用方；由调用方再开 `score-only` 或：
 
 ```bash
 python3 .benchmark/bom/scorers/claim_f1.py \
   .benchmark/bom/extract/<case_id>/truth/claims.json \
-  workspace/artifacts/bom/claims.json
+  workspace/runs/_run/artifacts/bom/claims.json
 ```
 
 （上式属于 **score-only**，不是 run 的步骤。）

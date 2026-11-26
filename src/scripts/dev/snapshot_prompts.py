@@ -38,6 +38,9 @@ def _clone_snapshot_workspace(wf_id: str) -> Path:
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
     shutil.copytree(SNAPSHOT_WS / "artifacts", ws / "artifacts", dirs_exist_ok=True)
+    # Keep the frozen plan content; give its runtime copy the orchestration filename.
+    plan = ws / "artifacts/plan/main_plan.md"
+    plan.rename(plan.with_suffix(".yaml"))
     shutil.copy2(SNAPSHOT_WS / "harness-test.env", ws / "harness-test.env")
     return ws
 FIXTURE_TRIO_ORCH = (
@@ -69,13 +72,13 @@ def _load_all_nodes(root: Path, workflow_id: str) -> tuple[str, list[Node]]:
 
 def _prepare_workspace(ws: Path, node: Node) -> None:
     (ws / "artifacts/plan").mkdir(parents=True, exist_ok=True)
-    plan = ws / "artifacts/plan/main_plan.md"
+    plan = ws / "artifacts/plan/main_plan.yaml"
     if not plan.is_file():
         plan.write_text("# 快照夹具计划\n\n固定内容，用于离线提示词快照生成。\n\nfixture\n", encoding="utf-8")
     art = ws / "artifacts"
     for req in node.requires:
-        # plan/*.md besides main_plan are inputs-only; materializing them duplicates <plan> content.
-        if req.startswith("plan/") and req != "plan/main_plan.md":
+        # Plan files besides main_plan are inputs-only; materializing them duplicates <plan> content.
+        if req.startswith("plan/") and req not in ("plan/main_plan.md", "plan/main_plan.yaml"):
             continue
         target = art / req
         if req.endswith("/"):

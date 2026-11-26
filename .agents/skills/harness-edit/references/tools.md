@@ -1,14 +1,5 @@
-# 工具
+# 注册工具与技能
 
-`registry.tools` 只有 `mcp` 和 `host_action`。core 不 import `harness.tools`。
+在 `harness/tools/mcp/<id>/v5.yaml` 声明 id、contract_version、command 与 args。按实际能力列 readonly_tools、write_tools、deny_tools、lifecycle_tools；binding、host_env 与 requires 分别描述绑定来源、宿主传入环境与启动前置条件。参考现网 harness_work、control_openlca，复用 `harness/tools/shared/`。评测另有 bom_claims_check、pcfbench_ecoinvent、pcfbench_picklist_check。
 
-MCP 登记在 `registry.tools.mcp.<id>`：`transport: stdio`、`command`、`args`、可选 `env`、`tool_timeout_sec`、`rules`（规则 ID 列表）、`runtime`。`runtime` 只使用 `run_context_env`、`context_file`、`context_file_flag`、`env_prefix`、`use_host_python`。现有服务：
-
-- `lca_artifacts`：`harness/tools/mcp/lca_artifacts/main.py`
-- `control_openlca`：`harness/tools/mcp/control_openlca/workflow_mcp.py`
-
-调用纪律写在 `harness/rules/tools/`，用该 MCP 的 `rules` 字段绑上。签名以运行时发现的工具为准，不要在规则里抄实现。
-
-Host Action 登记在 `registry.tools.host_action.<id>`：`command`、`args`、可选 `env`、`timeout_sec`。现有检查是 `inventory_check`、`mapping_check`、`report_check`、`record_acceptance`，入口都是 `harness/tools/host_action/lca_artifacts/main.py`。验收要跑哪个检查，写在对应阶段的 `acceptance.yaml` 里，不要在 YAML 里另造 checker。
-
-实现分三层：`harness/tools/mcp/`、`harness/tools/host_action/`、`harness/tools/shared/`。共享逻辑放 `shared/`，两个入口只做适配。
+harness_work 的 spec_inspect / spec_validate 是只读工具，spec_scaffold / spec_render 按权限写入，submit 是交卷工具。审核与中间结果角色只获本轮允许的工具和目录。产品技能短名解析到 `harness/tools/skills/<name>/SKILL.md`；评测节点用 `.benchmark/{bom,lci}/harness/tools/skills/<name>`。挂载具体技能目录后，用注入文档核对实际路径与只读范围。

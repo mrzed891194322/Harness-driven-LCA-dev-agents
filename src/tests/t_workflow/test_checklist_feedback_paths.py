@@ -133,6 +133,6 @@ def test_02_skill_paths_match_runtime_notes_scope():
     ws = REPO / "workspace"
     checklist = layout.run_agent_work_dir(ws, node.run_key, "executor") / "checklist.json"
     for skill in ("bom-claims-flow-02", "bom-claims-review-02"):
-        text = (REPO / "harness/tools/skills" / skill / "SKILL.md").read_text()
+        text = (REPO / ".benchmark/bom/harness/tools/skills" / skill / "SKILL.md").read_text()
         assert checklist.relative_to(REPO).as_posix() in text
         assert "bom-extract-04" not in text

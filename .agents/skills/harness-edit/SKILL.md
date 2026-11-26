@@ -1,26 +1,10 @@
 ---
 name: harness-edit
-description: >-
-  编辑 harness 装配图和注入内容：工作流 YAML、规则、规格、工具、知识与偏好。
-  用户要改阶段、角色、提示词、验收、权限、MCP、Host Action 或计划资料的存放方式时使用。
+description: 按用户提供的资料新增或修改规格、工具、规则、工作流和角色，明确契约后编写并运行门禁。
 ---
 
-# 编辑 harness 元素
+# 装配 harness
 
-`harness/` 是工作流装配图和注入内容，不是 Python 编排实现。编排引擎在 `src/backend/core/`。要改加载、派工或界面时，改读 `.agents/skills/code-dev/SKILL.md`。
-
-编排在 `harness/workflows/`（`orchestrations/` / `nodes/` / `agents/`）。YAML 只写 ID 和路径，不写任务长文。自然语言放 `rules/`，机器契约放 `specs/`，冲突以 spec 为准。
-**默认最佳实践**：有编排节点用三件套（不改文件的 orchestrator 作主 agent + executor 写产物 + reviewer）；薄档可单 executor。详见 [references/workflow.md](references/workflow.md)。
-
-先确定要动的元素，只读那一份参考：
-
-| 元素 | 再读 |
-| --- | --- |
-| 工作流 YAML：阶段、角色、默认绑定 | [references/workflow.md](references/workflow.md) |
-| 给模型看的提示词 | [references/rules.md](references/rules.md) |
-| 交付物、验收、权限 | [references/specs.md](references/specs.md) |
-| MCP 或 Host Action | [references/tools.md](references/tools.md) |
-| 计划与参考资料的存放 | [references/knowledge.md](references/knowledge.md) |
-| 输出语言等偏好 | [references/settings.md](references/settings.md) |
-
-改完绑定后跑 `uv run pytest src/tests/t_core -q`。目录约定的长说明在 `docs/guide/lang_CN/harness.md`，只在参考文件不够时再打开。
+1. 先从指令和资料提炼契约。有缺项时一次问清：规格需要交付形态、槽位路径、派生渲染和 block/warn；工作流需要 requires、produces、角色拓扑和规则/工具/技能；工具需要 MCP 或 SKILL.md、读写边界和前置条件；规则需要作用范围、注入条件及与 machine schema 的分工。已有完整资料就复述关键约定并开始。
+2. 只打开对应参考：[规格](references/specs.md)、[工具](references/tools.md)、[工作流](references/workflow.md)、[规则](references/rules.md)、[计划与资料](references/knowledge.md)、[设置](references/settings.md)。复杂编排推荐三件套，稳定的两角色正式节点按既有 flow 运行。
+3. 从仓根运行 `npm run doctor` 和 `uv run python src/scripts/dev/lint_spec_checks.py`、`uv run python src/scripts/dev/lint_spec_completeness.py`、`uv run python src/scripts/dev/lint_spec_neutrality.py`；用临时工作区跑对应的 pytest，注入变更另验精确快照。

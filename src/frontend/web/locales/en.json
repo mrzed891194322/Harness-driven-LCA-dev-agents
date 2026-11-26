@@ -303,7 +303,7 @@
   "wf.unconditional": "Unconditional",
   "wf.topoFail": "Topology render failed: {err}",
   "wf.agentTopo": "{title} · agent topology",
-  "wf.topoHelp": "Static YAML flow; main agent = deliver.submit: artifact. Click an agent to configure in the sidebar.",
+  "wf.topoHelp": "The node YAML defines the flow. Each agent submits according to its bound spec and outgoing edges. Click an agent to configure in the sidebar.",
   "wf.agents": "Agents",
   "wf.mainAgent": "Main agent",
   "wf.planFile": "{id} · plan file {plan}",

@@ -127,7 +127,8 @@ def _run(root, workflow):
     wf, nodes = load_workflow(root, workflow)
     driver = PiDriver(root, MODEL, runtime=WorkflowRuntime())
     runner = Runner(root, wf, nodes, driver, prompt_builder=Injector(root))
-    return runner.run(plans=PLAN if workflow == "full-lca" else REVISE)
+    plans = {wf.plan_file: PLAN["main_plan.md"]} if workflow == "full-lca" else REVISE
+    return runner.run(plans=plans)
 
 
 def _assert_report_audit(root, node, rev):

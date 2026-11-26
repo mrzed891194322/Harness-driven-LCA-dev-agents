@@ -21,8 +21,7 @@ The plan page (`/plan`) form, plan import and reference upload are unchanged (sa
 `/api/plan/import`, `/api/references`). Its start button still posts `/api/workflow/start` with `workflow: full-lca`,
 which v5 maps to `full-lca`. The form persists `workspace/artifacts/plan/main_plan.yaml` (`template_id` + `items`);
 at run start that YAML is written again under the workflow `plan_file` (default `main_plan.yaml`). Plan injection
-reads all `*.yaml` / `*.md` in `artifacts/plan/`. `revise-lca` uses `revise_plan.md` as its orchestration
-`plan_file` while the GUI revise form saves `revise_plan.yaml`.
+reads all `*.yaml` / `*.md` in `artifacts/plan/`. `revise-lca` uses the same `revise_plan.yaml` for the orchestration and the GUI revise form.
 
 ## Node cards
 
