@@ -29,7 +29,7 @@ def test_start_status_and_plan(wf_root):
     st = svc.status()
     assert st["status"] == "completed", st
     assert st["nodes"][0]["status"] == "passed"
-    assert (wf_root / "workspace/artifacts/plan/main_plan.md").read_text(encoding="utf-8") == "# 计划\n"
+    assert (wf_root / "workspace/artifacts/plan/main_plan.yaml").read_text(encoding="utf-8") == "# 计划\n"
 
 
 def test_empty_plan_and_unknown_workflow_rejected(wf_root):
