@@ -15,11 +15,6 @@ EXT_NODE = "src/tests/fixtures/workflows/ext/nodes/ext-node.yaml"
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
 
 
-@pytest.fixture(autouse=True)
-def _openlca_database_for_pi_driver(monkeypatch):
-    monkeypatch.setenv("OPENLCA_DATABASE_NAME", "ecoinvent-fixture-db")
-
-
 class _NoRuntime:
     def request(self, *_a, **_k):
         raise AssertionError("no runtime")

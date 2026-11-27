@@ -106,7 +106,7 @@ mcp = MCPServer(
         "Independent access to the openLCA IPC Server configured "
         "with OPENLCA_IPC_HOST and OPENLCA_IPC_PORT. import_lci and cleanup_output "
         "are destructive; import_lci requires matching preflight scope (run, endpoint, "
-        "database, category, lci_dir). Same-run LCI rework may change file content and "
+        "category, lci_dir). Same-run LCI rework may change file content and "
         "overwrites this run's entities by UUID; import_lci(resume_operation_id=...) skips unchanged entities. "
         "Long-running tools accept optional timeout_sec (300-7200) for IPC session "
         "budget and per-request HTTP reads; do not wrap tools in shell timeout."
@@ -140,42 +140,6 @@ def _endpoint_config() -> tuple[str, int]:
 
 def _target_category(target_category: str) -> str:
     return locked_category(target_category)
-
-
-def _env_database_mismatch(database_name: str | None) -> dict[str, Any] | None:
-    """Reject explicit database_name that disagrees with host-injected identity (§3.11 P1c)."""
-    from harness.tools.shared.control_openlca import category, importer
-
-    host, port = _endpoint_config()
-    injected_label, _source = importer._active_database_label(
-        f"http://{host}:{port}", None
-    )
-    param = (database_name or "").strip()
-    if param and injected_label and param != injected_label:
-        return {
-            "status": "env_config_error",
-            "detail": {
-                "code": "env_database_mismatch",
-                "expected": injected_label,
-                "got": param,
-                "source": _source,
-            },
-        }
-    # When param empty, importer resolves; mismatch only when both sides are explicit.
-    if param and not injected_label:
-        configured = category.configured_database_name()
-        env_label = os.getenv("OPENLCA_DATABASE_NAME", "").strip()
-        expected = env_label or (configured or "")
-        if expected and param != expected:
-            return {
-                "status": "env_config_error",
-                "detail": {
-                    "code": "env_database_mismatch",
-                    "expected": expected,
-                    "got": param,
-                },
-            }
-    return None
 
 
 @mcp.tool(
@@ -301,9 +265,7 @@ def get_flow_providers(
         "lci_dir must be readable by the caller and operation_dir must be inside the "
         "caller's own workspace/runs/<node>/ directory; the returned preflight_id is "
         "required by import_lci. "
-        "Optional timeout_sec (300-7200) sets the IPC session budget for slow databases. "
-        "database_name: active DB label when known; else OPENLCA_DATABASE_NAME (env, "
-        "including from config.toml via MCP startup) or openlca.database_name in config.toml."
+        "Optional timeout_sec (300-7200) sets the IPC session budget for slow databases."
     ),
     annotations=READ_ONLY_ANNOTATIONS,
     structured_output=True,
@@ -314,20 +276,15 @@ def preflight_import_lci(
     target_category: str,
     operation_dir: str,
     scope_id: str,
-    database_name: str | None = None,
     timeout_sec: int | None = None,
 ) -> dict[str, Any]:
     """Inspect an LCI directory and save a preflight in the supplied journal."""
-    mismatch = _env_database_mismatch(database_name)
-    if mismatch:
-        return mismatch
     host, port = _endpoint_config()
     return operations.preflight(
         host=host,
         port=port,
         lci_dir=Path(lci_dir),
         target_category=_target_category(target_category),
-        database_name=database_name,
         operation_dir=Path(operation_dir),
         run_id=scope_id,
     )
@@ -339,11 +296,11 @@ def preflight_import_lci(
         "lci_dir, operation_dir and scope_id as preflight_import_lci, its preflight_id, "
         "and a stable request_id. A timeout is not a cancellation: read "
         "get_import_operation before any retry, never blindly re-import. Preflight scope "
-        "(run, endpoint, database, category, lci_dir) must match; LCI file content may "
+        "(run, endpoint, category, lci_dir) must match; LCI file content may "
         "change within the same run and updates entities by UUID in the target category. "
         "Use resume_operation_id after partial_failure; resume skips unchanged entities. "
         "Optional timeout_sec (300-7200) extends the IPC session budget; do not wrap "
-        "this tool in shell timeout. database_name identity resolution matches preflight_import_lci."
+        "this tool in shell timeout."
     ),
     annotations=DESTRUCTIVE_ANNOTATIONS,
     structured_output=True,
@@ -356,21 +313,16 @@ def import_lci(
     target_category: str,
     operation_dir: str,
     scope_id: str,
-    database_name: str | None = None,
     resume_operation_id: str | None = None,
     timeout_sec: int | None = None,
 ) -> dict[str, Any]:
     """Import only after a matching fresh preflight; persist request identity."""
-    mismatch = _env_database_mismatch(database_name)
-    if mismatch:
-        return mismatch
     host, port = _endpoint_config()
     return operations.import_request(
         host=host,
         port=port,
         lci_dir=Path(lci_dir),
         target_category=_target_category(target_category),
-        database_name=database_name,
         operation_dir=Path(operation_dir),
         run_id=scope_id,
         request_id=request_id,

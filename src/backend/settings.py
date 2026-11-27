@@ -28,7 +28,6 @@ FLAT_TO_TOML: dict[str, tuple[str, str]] = {
     "OPENLCA_IPC_HOST": ("openlca", "ipc_host"),
     "OPENLCA_IPC_PORT": ("openlca", "ipc_port"),
     "OPENLCA_PROJECT_CATEGORY": ("openlca", "project_category"),
-    "OPENLCA_DATABASE_NAME": ("openlca", "database_name"),
     "HARNESS_LANGUAGE": ("harness", "language"),
     "HARNESS_AGENT": ("harness", "agent"),
     "PI_MODEL_RETRY_DELAYS_S": ("pi", "model_retry_delays_s"),

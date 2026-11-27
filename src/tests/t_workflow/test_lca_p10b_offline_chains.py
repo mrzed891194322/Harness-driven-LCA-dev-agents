@@ -117,7 +117,6 @@ class WorkflowRuntime(FakeRuntime):
 
 @pytest.fixture
 def project(proj, monkeypatch):
-    monkeypatch.setenv("OPENLCA_DATABASE_NAME", "offline_test_db")
     monkeypatch.setenv("OPENLCA_IPC_PORT", "1")
     shutil.copytree(REPO / "harness/tools/mcp", proj / "harness/tools/mcp", dirs_exist_ok=True)
     return proj

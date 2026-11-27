@@ -15,7 +15,6 @@ import uuid
 from pathlib import Path
 
 from .importer import (
-    _active_database_label,
     _execute_import,
     _inspect_import,
     find_uncertain_leftover_entities,
@@ -45,7 +44,6 @@ from .ipc_failure import (
 IDENTITY_SCOPE_KEYS = (
     "run_id",
     "endpoint",
-    "database_name",
     "category",
     "lci_dir",
 )
@@ -172,7 +170,7 @@ def merge_entity_plan_for_content_change(
     return merged, changed_entities
 
 
-def request_identity(host, port, run_id, database_name, category, lci_dir):
+def request_identity(host, port, run_id, category, lci_dir):
     root = Path(lci_dir).resolve()
     files = {}
     for p in sorted(root.rglob("*")):
@@ -195,9 +193,6 @@ def request_identity(host, port, run_id, database_name, category, lci_dir):
     return {
         "run_id": identifier(run_id),
         "endpoint": build_endpoint(host, port),
-        "database_name": _active_database_label(
-            build_endpoint(host, port), database_name
-        )[0],
         "category": category,
         "lci_dir": str(root),
         "lci_content": stable_hash(files),
@@ -209,7 +204,6 @@ def preflight(
     port,
     lci_dir,
     target_category,
-    database_name,
     *,
     run_id,
     operation_dir,
@@ -218,13 +212,12 @@ def preflight(
     identifier(run_id)
     operation_dir = journal_root(operation_dir)
     result, _, _ = _inspect_import(
-        host, port, lci_dir, target_category, database_name, client
+        host, port, lci_dir, target_category, client
     )
     result["preflight_id"] = str(uuid.uuid4())
     result["identity"] = request_identity(
-        host, port, run_id, database_name, target_category, lci_dir
+        host, port, run_id, target_category, lci_dir
     )
-    result["database_identity_verified"] = False
     if result["ok"]:
         _write_json_atomic(
             Path(operation_dir) / "preflights" / f"{result['preflight_id']}.json",
@@ -342,7 +335,6 @@ def resume_import_request(
     port,
     lci_dir,
     target_category,
-    database_name,
     *,
     run_id,
     request_id,
@@ -356,7 +348,7 @@ def resume_import_request(
     identifier(operation_id)
     root = journal_root(operation_dir)
     identity = request_identity(
-        host, port, run_id, database_name, target_category, lci_dir
+        host, port, run_id, target_category, lci_dir
     )
     path = root / "operations" / f"{identifier(operation_id)}.json"
     if not path.exists():
@@ -415,7 +407,7 @@ def resume_import_request(
     started = time.monotonic()
     try:
         current, inventory, targets = _inspect_import(
-            host, port, lci_dir, target_category, database_name, ipc
+            host, port, lci_dir, target_category, ipc
         )
         if not current["ok"] or current["preflight_hash"] != saved["preflight_hash"]:
             return {
@@ -504,7 +496,6 @@ def import_request(
     port,
     lci_dir,
     target_category,
-    database_name,
     *,
     run_id,
     request_id,
@@ -519,7 +510,6 @@ def import_request(
             port,
             lci_dir,
             target_category,
-            database_name,
             run_id=run_id,
             request_id=request_id,
             preflight_id=preflight_id,
@@ -531,7 +521,7 @@ def import_request(
     identifier(preflight_id)
     root = journal_root(operation_dir)
     identity = request_identity(
-        host, port, run_id, database_name, target_category, lci_dir
+        host, port, run_id, target_category, lci_dir
     )
     existing = get_operation(root, run_id=run_id, request_id=request_id)
     if existing["status"] != "not_found":
@@ -599,7 +589,7 @@ def import_request(
     started = time.monotonic()
     try:
         current, inventory, targets = _inspect_import(
-            host, port, lci_dir, target_category, database_name, ipc
+            host, port, lci_dir, target_category, ipc
         )
         if not current["ok"] or current["preflight_hash"] != saved["preflight_hash"]:
             return {
@@ -639,7 +629,7 @@ def import_request(
         # Recheck local bytes after IPC reads, before the first write.
         if (
             request_identity(
-                host, port, run_id, database_name, target_category, lci_dir
+                host, port, run_id, target_category, lci_dir
             )
             != identity
         ):

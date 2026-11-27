@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import olca_schema
 
-from .category import configured_database_name
 from .connection import (
     build_endpoint,
     close_ipc_client,
@@ -666,20 +664,6 @@ def _database_snapshot(
     return all_records, target_descriptors
 
 
-def _active_database_label(endpoint: str, database_name: str | None) -> tuple[str, str]:
-    """Resolve active database label: tool argument, then env, then config.toml [openlca].database_name."""
-    explicit = (database_name or "").strip()
-    if explicit:
-        return explicit, "argument"
-    configured = os.getenv("OPENLCA_DATABASE_NAME", "").strip()
-    if configured:
-        return configured, "OPENLCA_DATABASE_NAME"
-    from_config = (configured_database_name() or "").strip()
-    if from_config:
-        return from_config, "config.toml"
-    return "", "missing"
-
-
 def _existing_outside_project_errors(
     inventory: list[dict[str, Any]],
     database_records: list[dict[str, Any]],
@@ -742,7 +726,6 @@ def _inspect_import(
     port: int,
     lci_dir: str | Path,
     target_category: str,
-    database_name: str | None = None,
     client: OpenLcaClient | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[tuple[str, OlcaDescriptor]]]:
     endpoint = build_endpoint(host, port)
@@ -752,12 +735,6 @@ def _inspect_import(
     root = Path(lci_dir).resolve()
     inventory, errors = load_lci_inventory(root)
     errors.extend(_lci_semantic_errors(inventory))
-    active_database, identity_source = _active_database_label(endpoint, database_name)
-    if not active_database:
-        errors.append(
-            "Active database identity is required: pass database_name on the tool call, "
-            "set OPENLCA_DATABASE_NAME, or configure openlca.database_name in config.toml"
-        )
 
     if errors:
         return (
@@ -767,8 +744,6 @@ def _inspect_import(
                 "ok": False,
                 "status": "invalid_lci",
                 "endpoint": endpoint,
-                "active_database": active_database or "unknown",
-                "database_identity_source": identity_source,
                 "database_fingerprint": None,
                 "lci_fingerprint": None,
                 "target_scope_fingerprint": None,
@@ -860,7 +835,6 @@ def _inspect_import(
     hash_payload = {
         "version": "1.1",
         "endpoint": endpoint,
-        "active_database": active_database,
         "target_category": category,
         "lci_fingerprint": lci_fingerprint,
         "target_scope_fingerprint": target_scope_fingerprint,
@@ -876,11 +850,8 @@ def _inspect_import(
             "ok": ok,
             "status": "ready" if ok else "invalid_references",
             "endpoint": endpoint,
-            "active_database": active_database,
-            "database_identity_source": identity_source,
             "database_fingerprint": stable_hash(
                 {
-                    "active_database": active_database,
                     "target_scope_fingerprint": target_scope_fingerprint,
                     "background_provider_fingerprint": background_provider_fingerprint,
                 }

@@ -1,4 +1,4 @@
-"""Parse harness/tools/mcp/*/v5.yaml tool contracts (§3.11 P1c)."""
+"""Parse harness/tools/mcp/*/v5.yaml tool contracts."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,8 +10,6 @@ import yaml
 @dataclass(frozen=True)
 class McpRequire:
     env: str
-    config: str
-    needed_by: tuple[str, ...]
     kind: str = "env"
 
 
@@ -38,8 +36,6 @@ def load_v5_contract(path: Path) -> McpV5Contract:
             McpRequire(
                 env=str(item.get("env") or "").strip(),
                 kind=str(item.get("kind") or "env"),
-                config=str(item.get("config") or "").strip(),
-                needed_by=tuple(str(t) for t in (item.get("needed_by") or [])),
             )
         )
     cv = raw.get("contract_version")

@@ -18,7 +18,7 @@
 | `get_process_details` | 读 | 一个 Process 的地域、定量参考、`project_scope`（project / background / uncategorized） |
 | `get_flow_providers` | 读 | 一个 Flow 的可用 Provider，可按地域过滤、分页 |
 | `validate_providers_batch` | 读 | 最多 200 对 process_id/flow_id 校验，带 `provider_unit` |
-| `preflight_import_lci` | 读 | 校验 `lci_dir`（一文件一实体 JSON-LD）、库名、分类与 Provider，返回 `preflight_id` |
+| `preflight_import_lci` | 读 | 校验 `lci_dir`（一文件一实体 JSON-LD）、分类与 Provider，返回 `preflight_id` |
 | `import_lci` | 写 | 凭 `preflight_id` + 稳定 `request_id` 导入；内部重新预检，范围不一致即拒绝 |
 | `get_import_operation` | 读 | 读导入日志（不连 IPC）；超时后先查它再决定 |
 | `get_model_graph` | 读 | 读回 Product System 的节点、边、断链与缺失预期节点 |
