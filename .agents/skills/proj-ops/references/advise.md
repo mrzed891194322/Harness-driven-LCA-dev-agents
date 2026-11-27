@@ -5,7 +5,7 @@
 | 现象 | 核实与处理 |
 | --- | --- |
 | Pi 握手或 MCP 服务未就绪 | 检查协议 v2、Unix socket 路径长度、服务 cwd、声明的命令与依赖。核对 MCP env 中含 `$`、`!` 的值是否被 shell 展开，避免打印值。协议不匹配时在授权窗口重建并重启面板。 |
-| 建会话前被拦截 | 对照 `openlca.database_name` 和实际打开的库；`env_database_mismatch` 先核实目标库。requires 报缺时核实本轮 main_plan.yaml / revise_plan.yaml 和前序产物。模型预检 401 查凭据是否配置，429 查限额，503 查提供商可用性。 |
+| 建会话前被拦截 | requires 报缺时核实本轮 main_plan.yaml / revise_plan.yaml 和前序产物。模型预检 401 查凭据是否配置，429 查限额，503 查提供商可用性。 |
 | 回合没有交卷或反复同参 | `no_submit` 查实际可见工具和最后一次拒收。第 3 次同参 `phase=soft_block` 要改变参数或做法，第 4 次 `phase=hard_abort` 会以 `same_tool_limit` 中止。 |
 | 绑定、审核或完成失败 | `binding_drift` 对照本轮绑定；`gate_drift` 对照接受时和复检时产物；`terminal_guard_failed` / `stale` 查当前输出摘要、批准摘要与失败检查。修正后重审。 |
 | 上游重做失败 | `redo_payload_missing` 查请求与批准先后，`redo_limit` 查本次回溯预算。 |

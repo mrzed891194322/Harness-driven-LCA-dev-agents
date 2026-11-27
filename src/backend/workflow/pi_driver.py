@@ -37,8 +37,6 @@ FILE_TOOLS_EXEC = ["read", "ls", "grep", "find", "write", "edit"]
 FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
 
-ENV_DATABASE_NAME_MISSING = "env_database_name_missing"
-
 _EXTRA_PATH_KEYS = {
     "WORKFLOW_SPEC_BINDING_FILE": ("spec_binding_path", "spec_binding_file"),
     "WORKFLOW_WORK_CONTEXT": ("work_context_path", "work_context_file"),
@@ -71,50 +69,26 @@ def _visible_mcp_tool_names(allowed_tools: list[str]) -> dict[str, set[str]]:
     return out
 
 
-def _resolve_mcp_require_value(root: Path, env_key: str, config_key: str) -> str | None:
-    text = os.environ.get(env_key, "").strip()
-    if text:
-        return text
-    if config_key:
-        from backend.settings import load_flat
-
-        flat = load_flat(root)
-        text = str(flat.get(env_key) or "").strip()
-        if text:
-            return text
-    return None
-
-
 def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, audit=None) -> str | None:
-    """§3.11: visible tools intersecting ``needed_by`` require configured env values."""
+    """Check host-injected files declared as kind: file by visible MCP servers."""
     from harness.tools.mcp.config import load_v5_contract
 
     visible = _visible_mcp_tool_names(allowed_tools)
-    for server, tool_names in visible.items():
+    for server in visible:
         cfg_path = root / layout.TOOLS_MCP / server / "v5.yaml"
         if not cfg_path.is_file():
             continue
         contract = load_v5_contract(cfg_path)
         for req in contract.requires:
-            if not req.env:
+            if not req.env or req.kind != "file":
                 continue
-            if req.kind == "file":
-                env = ((bindings or {}).get(server) or {}).get("env") or {}
-                value = env.get(req.env)
-                ok = bool(value and Path(value).is_file())
-                if audit is not None:
-                    audit.append({"server": server, "env": req.env, "kind": req.kind, "ok": ok})
-                if not ok:
-                    return f"missing_host_file: {req.env}"
-                continue
-            needed = set(req.needed_by) & tool_names
-            if not needed:
-                continue
-            ok = bool(_resolve_mcp_require_value(root, req.env, req.config))
+            env = ((bindings or {}).get(server) or {}).get("env") or {}
+            value = env.get(req.env)
+            ok = bool(value and Path(value).is_file())
             if audit is not None:
                 audit.append({"server": server, "env": req.env, "kind": req.kind, "ok": ok})
             if not ok:
-                return ENV_DATABASE_NAME_MISSING
+                return f"missing_host_file: {req.env}"
     return None
 
 
@@ -403,7 +377,6 @@ class PiDriver:
             requires = []
             missing = preflight_mcp_requires(self.root, spec.permission_policy.allowed_tools, spec.mcp_bindings, requires)
             if missing:
-                events.emit("env_config_error", code=missing)
                 return TurnResult(error=missing, fatal=True, abort_reason=missing)
             recovered = (was_live or force_recovered) and submit_file.is_file()
             if not recovered:

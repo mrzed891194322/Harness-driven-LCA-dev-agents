@@ -2,10 +2,6 @@
 # Agents never get cleanup_output (host-only). Writes are locked to the project category (category.py).
 id: control_openlca
 contract_version: 1
-requires:
-  - env: OPENLCA_DATABASE_NAME
-    config: openlca.database_name
-    needed_by: [preflight_import_lci, import_lci]
 command: uv
 args: [run, python, harness/tools/mcp/control_openlca/main.py]
 tool_timeout_sec: 7320

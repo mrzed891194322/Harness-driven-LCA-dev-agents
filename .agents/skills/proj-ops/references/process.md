@@ -1,6 +1,6 @@
 # 从安装到关闭
 
-1. 在用户要运行的仓根核对 Git、Node.js ≥22、npm 与 uv；确认 openLCA 2.x 已打开目标数据库，并启用 IPC Server（默认 8080）。根 `config.toml` 的 `[gui]` 默认 `web_port=3000`、`api_port=8800`；`[openlca]` 配置 `ipc_port` 与 `database_name`。使用 control_openlca 的节点在创建会话前会校验目标库名。
+1. 在用户要运行的仓根核对 Git、Node.js ≥22、npm 与 uv；确认 openLCA 2.x 已打开目标数据库，并启用 IPC Server（默认 8080）。根 `config.toml` 的 `[gui]` 默认 `web_port=3000`、`api_port=8800`；`[openlca]` 配置 `ipc_host`、`ipc_port` 与 `project_category`。
 2. `npm run status` 区分 ready、partial、stopped。首次安装运行 `npm start`，官方脚本执行 uv sync、npm install、构建 pi-runtime 并后台启动三服务；项目缓存位于 `.uv-cache/` 和 `.npm-cache/`。依赖与构建就绪时可用 `npm run dev`。ready 时沿用当前实例；partial 时先定位缺失服务与日志。
 3. 用户要求更新时，先核对 Git 工作区、`npm run status`、`GET /api/workflow/status`。等运行结束再按授权更新（可快进时 `git pull --ff-only`）。回到配置文件默认值时清除前一环境的覆盖：
    ```bash

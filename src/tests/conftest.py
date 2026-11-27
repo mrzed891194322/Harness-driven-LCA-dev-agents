@@ -90,4 +90,3 @@ def _isolate_live_resources(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: p
         "LCA_TEST_FORBIDDEN_OPENLCA_PORTS",
         ",".join(str(p) for p in sorted(_FORBIDDEN_PORTS)),
     )
-    monkeypatch.delenv("OPENLCA_DATABASE_NAME", raising=False)

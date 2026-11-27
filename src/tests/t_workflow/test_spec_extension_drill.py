@@ -180,7 +180,6 @@ def test_real_submit_archive_is_rechecked_by_graph(ext_workspace, ext_repo, monk
 
     node = load_node(REPO, EXT_NODE)
     monkeypatch.setattr(layout, "_EXTRA_SPEC_SCAN_DIRS", [Path("src/tests/fixtures/spec_roots/ext")])
-    monkeypatch.setenv("OPENLCA_DATABASE_NAME", "fixture")
     launcher = PiDriver(ext_repo, ModelProfile("p", "x", "m"), runtime=object())
 
     class Driver:

@@ -7,8 +7,6 @@ import asyncio
 import sys
 from pathlib import Path
 
-import pytest
-
 from backend.core.contracts.session_launch_spec import ModelProfile
 from backend.workflow.config import DEFAULT_MAX_TURNS, load_node
 from backend.workflow.pi_driver import (
@@ -23,12 +21,6 @@ from backend.workflow.runner import TurnRequest
 from tests.t_workflow.conftest import REPO, make_node, write_yaml, node_ref, spec_ref
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
-
-
-@pytest.fixture(autouse=True)
-def _openlca_database_for_pi_driver(monkeypatch):
-    """PiDriver preflight (P1c) needs a fixture DB label when control_openlca is bound."""
-    monkeypatch.setenv("OPENLCA_DATABASE_NAME", "ecoinvent-fixture-db")
 
 
 class FakeRuntime:
@@ -101,7 +93,10 @@ def test_default_thinking_applies_when_agent_has_none(wf_root):
 
 def test_launch_spec_tools_scopes_and_mcp(wf_root):
     node = _setup(wf_root)
-    d = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
+    contract = Path("harness/tools/mcp/control_openlca/v5.yaml")
+    (wf_root / contract).write_bytes((REPO / contract).read_bytes())
+    runtime = FakeRuntime(submit={"status": "done", "summary": "s", "artifacts": ["out/p.md"]})
+    d = PiDriver(wf_root, MODEL, runtime=runtime)
     spec, submit = d.launch_spec(_req(wf_root, node))
     pol = spec.permission_policy
     assert "bash" not in pol.allowed_tools and pol.deny_shell
@@ -115,6 +110,8 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     assert spec.system_sections[0].content == "SYS"
     assert spec.model_profile.parameters["thinking"] == "high"
     assert submit.name == "submit.json"
+    result = d.run_turn(_req(wf_root, node))
+    assert not result.error and result.submit["status"] == "done"
     rspec, _ = d.launch_spec(_req(wf_root, node, agent="reviewer"))
     rt = rspec.permission_policy.allowed_tools
     assert "edit" not in rt and "mcp__control_openlca__health_check" in rt
