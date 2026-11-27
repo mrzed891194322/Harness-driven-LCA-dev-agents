@@ -29,3 +29,4 @@ checks:
   - {entry: checks/content_warns.py:check_emission_direction, severity: warn, "on": [done]}
   - {entry: checks/content_warns.py:check_unassessed_disposal, severity: warn, "on": [done]}
   - {entry: checks/content_warns.py:check_ledger_counts, severity: warn, "on": [done]}
+  - {entry: checks/content_warns.py:check_mapping_lineage, severity: warn, "on": [done]}

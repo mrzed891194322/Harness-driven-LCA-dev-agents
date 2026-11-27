@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "item_id": "B1",
+      "name": "合成夹具材料",
+      "quantity": 1,
+      "unit": "kg",
+      "process": "加工",
+      "transport": null,
+      "geography": null,
+      "source_locations": [
+        "harness/knowledge/inputs/meter.md#L1-L2"
+      ],
+      "extraction_status": "extracted",
+      "source_trace": {
+        "data_nature": "estimated"
+      }
+    }
+  ]
+}

@@ -4,12 +4,12 @@
 
 ## 步骤
 
-1. 核对全部必做情景和分析；缺模型按交卷契约提交阻断或上游返工请求。首次访问 IPC 调 `health_check`。
+1. **R1 核对计划与模型。** 对照 `workspace/artifacts/plan/main_plan.yaml` 及适用修订，核对全部必做情景和分析；缺模型按交卷契约提交阻断或上游返工请求。首次访问 IPC 调 `health_check`。
 2. `preflight_import_lci`：`lci_dir` = `workspace/artifacts/mapping/LCI`，`operation_dir` = 本节点 runs 目录下的 `import-operations`（`workspace/runs/<本节点 id>/import-operations`，如 lca-report、lca-report-revise），`scope_id` 用本次运行固定值。
 3. `import_lci`（稳定 `request_id` + 本次 `preflight_id`）。超时用 `get_import_operation` 查询，不盲目重导；`partial_failure` 时 `import_lci(resume_operation_id=...)`。模型或范围变化必须停止。
-4. 导入后用 `get_model_graph` 核对每个 Product System、新建前景实体及连接；按需回读参考过程与流，核实数量基准。
-5. 写计算计划 `calculation-plan.json`，逐项调用 `calculate_product_system`，把每次调用的完整返回原样保存为 `raw/<product_system_uuid>__<method_uuid>.json`，汇总到 `results.json`。
-6. 用 `spec_scaffold(slot="report_json")` 创建骨架，编辑 lca_report.json，用 `spec_render(slot="report_md")` 生成报告。不要手改 Markdown；运行 spec_validate，通过后提交。
+4. 导入后用 `get_model_graph` 核对每个 Product System、新建前景实体及连接；按需回读参考过程与流，核实数量基准。有实际读回依据时，可在计算计划或计算项的 `source_trace` 记录 `based_on_plan_locator`、`based_on_mapping_items` 和 `model_graph_checked`。
+5. **R2 编制计划并计算。** 换算或引用系数可在计划的 `source_trace` 记录 `data_nature`、`derivation_note` 与有据的 `citation`。写计算计划 `calculation-plan.json`，逐项调用 `calculate_product_system`，把每次调用的完整返回原样保存为 `raw/<product_system_uuid>__<method_uuid>.json`，汇总到 `results.json`。
+6. **R3 解释结果。** 用 `spec_scaffold(slot="report_json")` 创建骨架，编辑 lca_report.json。可在 evidence 中补充可核对的 title、doi、url、dataset 和 data_nature，在热点行标明 data_nature。provenance 的 based_on_plan_calc_id 可引用唯一的 product_system；多次计算同一系统时给计算项填写唯一的可选 id 并引用该 id。**R4 锁定渲染。** 用 `spec_render(slot="report_md")` 生成报告。不要手改 Markdown；运行 spec_validate，通过后提交。
 
 ## 计算计划与报告
 
@@ -20,7 +20,7 @@ product_system 使用导入后正式确认的 UUID，impact_method 必须正式�
 
 报告须包含：
 
-- 研究要求落实表：要求及计划/修订位置、必做/可选、情景或分析、完成情况和证据位置（可指向出处表或 raw；完成情况可标 `tool_backed` / `llm_inferred`）。
+- 研究要求落实表：要求及计划/修订位置、必做/可选、情景或分析、完成情况和证据位置。`requirements_traceability[].status` 取 `met | partial | not_met | na`，证据可指向 raw；主张的出处分类写入 `provenance[]`。
 - 功能单位—参考流—amount 对照及模型范围，前景清单与映射回指 item_id。
 - 主情景比较、必做敏感性结果、完整性/一致性与不确定性讨论；限制、代理、排除和未解决项。
 - 出处表：主张、provenance（仅 `tool_backed` 或 `llm_inferred`）、依据路径、局限。

@@ -285,6 +285,9 @@
           },
           "limitations": {
             "type": "string"
+          },
+          "data_nature": {
+            "$ref": "#/$defs/data_nature"
           }
         },
         "required": [
@@ -319,6 +322,21 @@
           },
           "locator": {
             "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "doi": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "dataset": {
+            "$ref": "#/$defs/dataset_ref"
+          },
+          "data_nature": {
+            "$ref": "#/$defs/data_nature"
           }
         },
         "required": [
@@ -355,6 +373,12 @@
           },
           "rationale": {
             "type": "string"
+          },
+          "based_on_plan_calc_id": {
+            "type": "string"
+          },
+          "data_nature": {
+            "$ref": "#/$defs/data_nature"
           }
         },
         "required": [
@@ -483,5 +507,38 @@
     "provenance",
     "sections"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "$defs": {
+    "data_nature": {
+      "type": "string",
+      "enum": [
+        "primary_measured",
+        "converted",
+        "literature_or_dataset",
+        "proxy",
+        "inferred"
+      ]
+    },
+    "dataset_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        }
+      }
+    }
+  }
 }

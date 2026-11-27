@@ -1,0 +1,35 @@
+{
+  "functional_unit_alignment": [],
+  "requirements_traceability": [],
+  "results_commentary": [],
+  "comparisons_discussion": [],
+  "sensitivity": [],
+  "conclusions": [],
+  "hotspots_and_contributions": [],
+  "evidence": [
+    {
+      "id": "E2",
+      "kind": "literature",
+      "path": "factor.md",
+      "locator": "table",
+      "dataset": {
+        "versoin": "1"
+      }
+    }
+  ],
+  "provenance": [],
+  "sections": [],
+  "schema_version": "1.0.0",
+  "meta": {
+    "run_id": "synthetic",
+    "product": "合成示例容器"
+  },
+  "goal_scope": {
+    "functional_unit": "交付一件容器",
+    "system_boundary": "从原料到工厂大门",
+    "impact_method": "示例方法",
+    "cut_off": "仅纳入示例原料"
+  },
+  "limitations_and_uncertainty": "结果来自合成夹具。",
+  "revision": null
+}

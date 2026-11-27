@@ -1,4 +1,7 @@
 import re
+from collections import Counter
+from itertools import chain
+from pathlib import Path
 
 from spec_runtime.api import Finding
 
@@ -23,4 +26,124 @@ def check(ctx):
     for row in doc["results_commentary"] + doc["comparisons_discussion"]:
         if re.search(r"\d+\.\d+", row["commentary"]):
             issues.append(Finding("narrative_numbers", "warn", "解释文字中的小数应引用结构化结果"))
+    issues.extend(_source_findings(ctx, doc))
+    return issues
+
+
+def _readable_location(ctx, value, locator):
+    """Resolve the project, workspace and artifact spellings used in citations."""
+    rel = Path(value)
+    if not value or ".." in rel.parts:
+        return False
+    repo = ctx.repo_root or ctx.workspace.parent
+    knowledge = repo / "harness/knowledge"
+    if rel.parts[:2] == ("harness", "knowledge"):
+        path = repo / rel
+    elif rel.parts[:1] == ("workspace",):
+        path = ctx.workspace.joinpath(*rel.parts[1:])
+    elif rel.parts[:1] in (("artifacts",), ("knowledge",)):
+        path = ctx.workspace / rel
+    else:
+        path = ctx.artifacts_root / rel
+    if not (path.is_relative_to(ctx.workspace) or path.is_relative_to(knowledge)):
+        return False
+    try:
+        if path.resolve() != path or not path.is_file():
+            return False
+        with path.open("rb") as source:
+            line_ref = re.search(r"(?:^|#)L([0-9+-][0-9L+-]*)", locator)
+            if not line_ref:
+                return True
+            span = re.fullmatch(r"(\d+)(?:-L?(\d+))?", line_ref[1])
+            if not span:
+                return False
+            first, last = int(span[1]), int(span[2] or span[1])
+            return 0 < first <= last and any(n == last for n, _ in enumerate(source, 1))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _upstream_path(ctx, kind):
+    folder = ctx.artifacts_root / kind
+    pattern = rf"{kind}/{kind}(?:\.rev\d+)?\.json"
+    for rel in getattr(ctx.node, "requires", ()):
+        if re.fullmatch(pattern, rel):
+            return ctx.artifacts_root / rel
+    versions = [(0, folder / f"{kind}.json")]
+    for path in folder.glob(f"{kind}.rev*.json"):
+        match = re.fullmatch(rf"{kind}\.rev(\d+)\.json", path.name)
+        if match and path.is_file():
+            versions.append((int(match[1]), path))
+    return max(versions)[1]
+
+
+def _unverified_dois(ctx, dois):
+    """Match each cited DOI against readable local sources in a single pass."""
+    missing = {doi for doi in dois if re.fullmatch(r"10\.\d{4,9}/\S+", doi)}
+    malformed = dois - missing
+    if not missing:
+        return malformed
+
+    knowledge = (ctx.repo_root or ctx.workspace.parent) / "harness/knowledge"
+    roots = (knowledge / "inputs", knowledge / "uploads", ctx.workspace / "knowledge/inputs",
+             ctx.artifacts_root / "bom/references", ctx.artifacts_root / "mapping/references")
+    paths = (
+        path for root in roots if root.is_dir() and root.resolve() == root
+        for path in root.rglob("*")
+        if not any(part.startswith(".") for part in path.relative_to(root).parts)
+        and path.relative_to(root).as_posix().lower() not in {"reference-notes.json", "readme.md"}
+    )
+    paths = chain(paths, (_upstream_path(ctx, kind) for kind in ("bom", "mapping")))
+    for path in paths:
+        if path.suffix.lower() not in {
+            ".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml",
+            ".xml", ".html", ".rst", ".bib", ".ris",
+        }:
+            continue
+        try:
+            if not path.is_file() or path.resolve() != path:
+                continue
+            with path.open(encoding="utf-8-sig") as source:
+                for line in source:
+                    text = line.casefold()
+                    missing = {doi for doi in missing if doi.casefold() not in text}
+                    if not missing:
+                        return malformed
+        except (OSError, UnicodeError):
+            continue
+    return malformed | missing
+
+
+def _source_findings(ctx, doc):
+    issues = []
+    citations = []
+    for row in doc["evidence"]:
+        path, _, fragment = row["path"].partition("#")
+        # Remote literature URLs have no local file to open.
+        if not re.match(r"https?://", path, re.I):
+            if not _readable_location(ctx, path, fragment or row["locator"]):
+                issues.append(Finding("report_evidence_locator_invalid", "warn",
+                                      f"{row['id']} 的本地证据定位无效：{row['path']} {row['locator']}"))
+        doi = row.get("doi", "").strip()
+        if doi:
+            citations.append((row["id"], doi))
+    missing = _unverified_dois(ctx, {doi for _, doi in citations})
+    for key, doi in citations:
+        if doi in missing:
+            issues.append(Finding("report_unverified_citation", "warn",
+                                  f"{key} unverified_external_memory_citation：请核对 DOI {doi} 的本地出处"))
+    counts = None
+    for row in doc["provenance"]:
+        ref = row.get("based_on_plan_calc_id", "").strip()
+        if ref:
+            if counts is None:
+                counts = Counter()
+                for calc in ctx.read_json("calc_plan")["calculations"]:
+                    counts.update({v for v in (calc.get("id"), calc["product_system"]) if v})
+            if counts[ref] != 1:
+                issues.append(Finding("report_plan_calc_id_not_found", "warn",
+                                      f"{row['target']} 无法唯一定位本轮计算项 {ref}"))
+        if row["class"] == "tool_backed" and row.get("data_nature") == "inferred":
+            issues.append(Finding("report_provenance_nature_conflict", "warn",
+                                  f"{row['target']} 同时标记了工具支持和推断"))
     return issues

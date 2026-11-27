@@ -21,11 +21,13 @@ fixture
 
 ## 方法
 
-遵守共同方法、清单、映射与工具规则。mapping JSON 的 items 每行对应 BOM item_id，包含选用 Flow / Process / Provider 的名称与 UUID、请求/实际地域、中文 selection_reason 和候选摘要。每个 BOM item_id 仍有且仅有一条映射；一条行涉及多个情景或 exchange 的对应关系写在 Markdown，不用复制 item_id 破坏覆盖关系。
+**M1 承接需求。** 对照上游数量基准，可用行内 `source_trace.based_on_bom_items` 和 `exchange_conversion` 记录来源和换算。mapping JSON 的 items 每行对应 BOM item_id，包含选用 Flow / Process / Provider 的名称与 UUID、请求/实际地域、中文 selection_reason 和候选摘要。每个 BOM item_id 仍有且仅有一条映射；一条行涉及多个情景或 exchange 的对应关系写在 Markdown，不用复制 item_id 破坏覆盖关系。
 
-新建前景实体的名称和 UUID 明确标为本次创建；背景实体须正式查询。仅作范围记录或计划已允许排除的行，在 selection_reason 明说“不计入模型”及依据，不适用的实体字段可留空，不虚构 Provider。实际计入聚合过程的行须指出负荷承接关系。
+**M2 检索与比选。** 使用 control_openlca 的 `query_descriptors` 等查询，按功能、参考产品、单位、技术和系统模型筛选，再比较地域与质量。在 `candidates` 保留候选，可用 `search_evidence` 记录实际查询词、工具及结果定位。
 
-LCI 目录保持 flows/、processes/、product_systems/ 中一文件一实体的 JSON-LD，以及 LCI 根目录的 `human_readable_mapping.md`。背景实体不作为 LCI 实体文件提交，只在前景过程的交换里引用其 UUID。
+**M3 选定并说明取舍。** 以 `selection_reason` 说明选择，可将候选 UUID 或名称写入 `based_on_candidate`，用 `data_nature`、`representativeness_gap` 和有实据的 `citation` 说明适配情况。新建前景实体的名称和 UUID 明确标为本次创建；背景实体须正式查询。仅作范围记录或计划已允许排除的行，在 selection_reason 明说“不计入模型”及依据，不适用的实体字段可留空，不虚构 Provider。实际计入聚合过程的行须指出负荷承接关系。
+
+**M4 建模与预检。** 写入 `workspace/artifacts/mapping/LCI/`（修订轮为 `LCI.revN/`）。可用 `dataset` 记录数据集标识及实际承载该 UUID 的相对文件路径。最终用 `validate_providers_batch` 核对供应商链；只有真实验证结果才支持 `provider_validated`。LCI 目录保持 flows/、processes/、product_systems/ 中一文件一实体的 JSON-LD，以及 LCI 根目录的 `human_readable_mapping.md`。背景实体不作为 LCI 实体文件提交，只在前景过程的交换里引用其 UUID。
 
 JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Process 恰好一个输出 isQuantitativeReference=true；需要供应过程的前景输入给 defaultProvider；Product System 使用 linkingMode=auto、preferDefaultProviders=true，不用 processLinks 预置待导入拓扑，不使用 input / quantitativeReference 别名；auto 模式不要写残缺 refExchange（仅 @type/@id、无 internalId），交给宿主/importer 从自动链接结果填参考流；若显式写 refExchange 则必须带可用 internalId。无法用当前导入契约表达的必做模型如实报告能力缺口，不改工具绕过。
 
@@ -47,10 +49,10 @@ JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Proces
 
 ## 交付物（本节点产出目录 `workspace/artifacts/mapping/`）
 
-- `mapping.json`：符合 `harness/specs/lca-mapping/schema.json`（宿主做 schema 检查）。
+- `mapping.json`：符合 `harness/specs/lca-mapping/template/mapping.schema.json`（宿主做 schema 检查）。
 - `LCI/`：JSON-LD 实体目录（flows/、processes/、product_systems/）及 `LCI/human_readable_mapping.md`。
 
-上游 BOM 在 `workspace/artifacts/bom/`（只读）。查询结果带 `project_scope`：只有 `background` 能当 provider 证据；`uncategorized` 和非本 run 的 `project` 实体都不能。需要修改上游 BOM/计划时以 `status=stop` 提交并写明原因，不静默改上游。
+上游 BOM 在 `workspace/artifacts/bom/`（只读）。查询结果带 `project_scope`：只有 `background` 能当 provider 证据；`uncategorized` 和非本 run 的 `project` 实体都不能。本节点关键输入或能力不足时提交 `blocked`；需要修改已审上游 BOM/计划时按契约提交 `redo_upstream` 并定位问题。
 
 结构摘要（完整 schema：`harness/specs/lca-mapping.yaml` 的 schema）：
 - (根): object
@@ -68,6 +70,7 @@ JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Proces
 - items（必填）[].selection_reason（必填）: string
 - items（必填）[].candidates（必填）: array
 - items（必填）[].candidates（必填）[]: string
+- items（必填）[].source_trace:
 </deliverable_lca-mapping>
 
 <redo_policy>

@@ -1,0 +1,51 @@
+{
+  "items": [
+    {
+      "item_id": "B1",
+      "flow_name": null,
+      "flow_id": null,
+      "process_name": null,
+      "process_id": null,
+      "provider_name": null,
+      "provider_id": null,
+      "geography_requested": null,
+      "geography_selected": null,
+      "selection_reason": "废物处置代理",
+      "candidates": [
+        "合成处置过程 | supplier"
+      ],
+      "source_trace": {
+        "based_on_bom_items": [
+          "B1"
+        ],
+        "exchange_conversion": {
+          "requested_qty_unit": "1 kg",
+          "mapped_qty_unit": "1 kg",
+          "conversion_note": "同单位，比例为 1"
+        },
+        "search_evidence": {
+          "tool": "query_descriptors",
+          "query": "处置",
+          "raw_path": "workspace/artifacts/mapping/query.json"
+        },
+        "based_on_candidate": "合成处置过程",
+        "data_nature": "proxy",
+        "representativeness_gap": "区域平均值",
+        "dataset": {
+          "name": "合成处置过程",
+          "uuid": "supplier",
+          "version": "fixture-1",
+          "provider": "示例",
+          "location": "CN",
+          "lci_path": "processes/p1.json"
+        },
+        "provider_validated": true,
+        "citation": {
+          "title": "合成系数说明",
+          "doi": "10.1234/fixture",
+          "url": "https://example.org/factor"
+        }
+      }
+    }
+  ]
+}
