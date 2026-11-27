@@ -88,7 +88,127 @@
             "items": {
               "type": "string"
             }
+          },
+          "source_trace": {
+            "$ref": "#/$defs/mapping_source_trace"
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "data_nature": {
+      "type": "string",
+      "enum": [
+        "primary_measured",
+        "converted",
+        "literature_or_dataset",
+        "proxy",
+        "inferred"
+      ]
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "doi": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "dataset_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "uuid": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "location": {
+          "type": "string"
+        },
+        "lci_path": {
+          "type": "string"
+        }
+      }
+    },
+    "search_evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "raw_path": {
+          "type": "string"
+        }
+      }
+    },
+    "exchange_conversion": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requested_qty_unit": {
+          "type": "string"
+        },
+        "mapped_qty_unit": {
+          "type": "string"
+        },
+        "conversion_note": {
+          "type": "string"
+        }
+      }
+    },
+    "mapping_source_trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "based_on_bom_items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exchange_conversion": {
+          "$ref": "#/$defs/exchange_conversion"
+        },
+        "search_evidence": {
+          "$ref": "#/$defs/search_evidence"
+        },
+        "based_on_candidate": {
+          "type": "string"
+        },
+        "data_nature": {
+          "$ref": "#/$defs/data_nature"
+        },
+        "representativeness_gap": {
+          "type": "string"
+        },
+        "dataset": {
+          "$ref": "#/$defs/dataset_ref"
+        },
+        "provider_validated": {
+          "type": "boolean"
+        },
+        "citation": {
+          "$ref": "#/$defs/citation"
         }
       }
     }

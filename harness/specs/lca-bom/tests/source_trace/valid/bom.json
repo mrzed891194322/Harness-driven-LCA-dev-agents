@@ -1,0 +1,56 @@
+{
+  "items": [
+    {
+      "item_id": "B2",
+      "name": "台账批量",
+      "quantity": 2,
+      "unit": "件",
+      "process": "加工",
+      "transport": null,
+      "geography": null,
+      "source_locations": [
+        "harness/knowledge/inputs/meter.md#L1-L2"
+      ],
+      "extraction_status": "extracted",
+      "source_trace": {
+        "data_nature": "primary_measured"
+      }
+    },
+    {
+      "item_id": "B1",
+      "name": "合成夹具材料",
+      "quantity": 1,
+      "unit": "kg",
+      "process": "加工",
+      "transport": null,
+      "geography": null,
+      "source_locations": [
+        "harness/knowledge/inputs/meter.md#L1-L2"
+      ],
+      "extraction_status": "extracted",
+      "source_trace": {
+        "raw_basis": {
+          "raw_text_or_value": "2000 g",
+          "raw_unit": "g",
+          "plan_ref": "workspace/artifacts/plan/main_plan.yaml#functional_unit"
+        },
+        "based_on_items": [
+          "B2"
+        ],
+        "data_nature": "converted",
+        "derivation_note": "2000 g / 2 件 = 1 kg/件",
+        "completeness_class": "quantified",
+        "citation": {
+          "title": "合成系数说明",
+          "doi": "10.1234/fixture",
+          "url": "https://example.org/factor"
+        },
+        "tool_ref": {
+          "tool": "read",
+          "output_path": "harness/knowledge/inputs/meter.md",
+          "locator": "#L1-L2"
+        }
+      }
+    }
+  ]
+}

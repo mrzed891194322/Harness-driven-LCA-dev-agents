@@ -97,7 +97,107 @@
               "string",
               "null"
             ]
+          },
+          "source_trace": {
+            "$ref": "#/$defs/bom_source_trace"
           }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "data_nature": {
+      "type": "string",
+      "enum": [
+        "primary_measured",
+        "converted",
+        "literature_or_dataset",
+        "proxy",
+        "inferred"
+      ]
+    },
+    "completeness_class": {
+      "type": "string",
+      "enum": [
+        "quantified",
+        "known_zero",
+        "unknown_gap",
+        "excluded_by_cutoff",
+        "not_applicable"
+      ]
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "doi": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "tool_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tool": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "locator": {
+          "type": "string"
+        }
+      }
+    },
+    "bom_source_trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "raw_basis": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "raw_text_or_value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "raw_unit": {
+              "type": "string"
+            },
+            "plan_ref": {
+              "type": "string"
+            }
+          }
+        },
+        "based_on_items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "data_nature": {
+          "$ref": "#/$defs/data_nature"
+        },
+        "derivation_note": {
+          "type": "string"
+        },
+        "completeness_class": {
+          "$ref": "#/$defs/completeness_class"
+        },
+        "citation": {
+          "$ref": "#/$defs/citation"
+        },
+        "tool_ref": {
+          "$ref": "#/$defs/tool_ref"
         }
       }
     }

@@ -1,0 +1,38 @@
+{
+  "calculations": [
+    {
+      "product_system": "ps-a",
+      "impact_method": "method-1",
+      "amount": 1,
+      "id": "calc-base",
+      "source_trace": {
+        "based_on_plan_locator": "workspace/artifacts/plan/main_plan.yaml#functional_unit",
+        "based_on_mapping_items": [
+          "B1"
+        ],
+        "model_graph_checked": true,
+        "data_nature": "converted",
+        "derivation_note": "按每件参考流计算",
+        "citation": {
+          "title": "合成系数说明",
+          "doi": "10.1234/fixture",
+          "url": "https://example.org/factor"
+        }
+      }
+    }
+  ],
+  "source_trace": {
+    "based_on_plan_locator": "workspace/artifacts/plan/main_plan.yaml#functional_unit",
+    "based_on_mapping_items": [
+      "B1"
+    ],
+    "model_graph_checked": true,
+    "data_nature": "converted",
+    "derivation_note": "按每件参考流计算",
+    "citation": {
+      "title": "合成系数说明",
+      "doi": "10.1234/fixture",
+      "url": "https://example.org/factor"
+    }
+  }
+}

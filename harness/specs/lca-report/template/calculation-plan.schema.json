@@ -23,6 +23,12 @@
           },
           "scenario": {
             "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "source_trace": {
+            "$ref": "#/$defs/plan_source_trace"
           }
         },
         "required": [
@@ -33,10 +39,67 @@
         "additionalProperties": true
       },
       "minItems": 1
+    },
+    "source_trace": {
+      "$ref": "#/$defs/plan_source_trace"
     }
   },
   "required": [
     "calculations"
   ],
-  "additionalProperties": true
+  "additionalProperties": true,
+  "$defs": {
+    "data_nature": {
+      "type": "string",
+      "enum": [
+        "primary_measured",
+        "converted",
+        "literature_or_dataset",
+        "proxy",
+        "inferred"
+      ]
+    },
+    "citation": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "doi": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      }
+    },
+    "plan_source_trace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "based_on_plan_locator": {
+          "type": "string"
+        },
+        "based_on_mapping_items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model_graph_checked": {
+          "type": "boolean"
+        },
+        "data_nature": {
+          "$ref": "#/$defs/data_nature"
+        },
+        "derivation_note": {
+          "type": "string"
+        },
+        "citation": {
+          "$ref": "#/$defs/citation"
+        }
+      }
+    }
+  }
 }
