@@ -1,5 +1,0 @@
-id: bom-extract-04
-title: BOM 数量抽取（04 · 厚注入+reviewer）
-max_redos: 0
-# 单节点三角色；executor/reviewer 共用内容规则，各挂自己的操作技能。
-nodes: [.benchmark/bom/harness/workflows/nodes/bom-extract-04.yaml]

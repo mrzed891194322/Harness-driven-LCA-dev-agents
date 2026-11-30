@@ -49,22 +49,24 @@ src/pi-runtime/dist/
 # Harness user overrides (GUI edits; never committed)
 harness/.user/
 
-# Benchmark cache and PCFBench upstream dumps (CC BY-NC-SA). Never commit.
-.benchmark/cache/
-# Benchmark run outputs (answers/artifacts per case×run). Never commit;
-# keep only the tracked README under result/.
-.benchmark/result/**
-!.benchmark/result/README.md
-# PCFBench-imported case trees (full/subset dumps). Never commit;
-# keep only the tracked README under imported/.
-.benchmark/imported/**
-!.benchmark/imported/README.md
-.benchmark/**/*.partial
-.benchmark/**/*.pdf
+# Benchmark trees stay on disk and out of git (2026-11-30).
+# Whole-directory ignore. Do not re-include any path under these trees.
+.benchmark/
+.benchmarks/
+
+# Finer rules and the old negations are commented so they cannot track
+# a path under .benchmark/ again. The root .env rule above still applies.
+# .benchmark/cache/
+# .benchmark/result/**
+# !.benchmark/result/README.md
+# .benchmark/imported/**
+# !.benchmark/imported/README.md
+# .benchmark/**/*.partial
+# .benchmark/**/*.pdf
 /BENCHMARK_CACHE/
 benchmark-cache/
 ecoinvent_picklist.jsonl
-!/.benchmark/lci/pcfbench_official/ecoinvent_picklist.jsonl
+# !/.benchmark/lci/pcfbench_official/ecoinvent_picklist.jsonl
 task1_decomposition.jsonl
 task2_triage.jsonl
 task3_mapping.jsonl

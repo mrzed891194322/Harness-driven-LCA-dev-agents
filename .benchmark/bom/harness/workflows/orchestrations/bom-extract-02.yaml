@@ -1,5 +1,0 @@
-id: bom-extract-02
-title: BOM 数量抽取（02 · 技能与工具工作流）
-max_redos: 0
-nodes:
-- .benchmark/bom/harness/workflows/nodes/bom-extract-02.yaml

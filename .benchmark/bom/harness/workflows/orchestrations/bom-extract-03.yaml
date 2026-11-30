@@ -1,5 +1,0 @@
-id: bom-extract-03
-title: BOM 数量抽取（03 · 最小硬编排）
-max_redos: 0
-nodes:
-- .benchmark/bom/harness/workflows/nodes/bom-extract-03.yaml
