@@ -28,4 +28,17 @@ Do not commit the cache; it is not model-readable (not in PathGuard read globs).
 
 ## Per-case tracker state
 
-`PCFB_ECOINVENT_STATE_FILE` is set by the host per role session under that role’s `agent_dir` (e.g. `{node_run_dir}/executor/pcfbench_ecoinvent_tracker.json` for executor). Search updates the tracker file; **`inspect_ecoinvent` does not mutate it**. If a reviewer session ever materialises a tracker file, it lives under `{node_run_dir}/reviewer/`—separate from executor state. Executor dedup memory persists across re-dispatched executor turns within one case run.
+`PCFB_ECOINVENT_STATE_FILE` is set by the host per role session under that role’s `agent_dir` (e.g. `{node_run_dir}/executor/pcfbench_ecoinvent_tracker.json` for executor). Search updates the tracker file; **`inspect_ecoinvent` does not mutate it** (it only appends to the call log below). If a reviewer session ever materialises a tracker file, it lives under `{node_run_dir}/reviewer/`—separate from executor state. Executor dedup memory persists across re-dispatched executor turns within one case run.
+
+## Search output (backward compatible)
+
+`search_ecoinvent` still returns `search_results` (new reference-product names, same order and membership as before for the same queries). Two keys are added alongside it:
+
+- `candidates`: one entry per new row with `reference_product_name`, `product_information_excerpt` (first ~200 chars, whitespace-cut; screening only — use `inspect_ecoinvent` for the full text) and `matched_by` route keys.
+- `routes`: maps each route key prefix to its query. Keys are `kw<i>:name` (phrase in name), `kw<i>:info` (phrase in product_information), `kw<i>:name_tokens` (multi-word query: every word starts a word in the name, any order; only appended after the first two routes when the cap still has room) and `vec<j>` (j-th vector query).
+
+Several `keyword_queries` in one call act as separate retrieval routes (literal term, named alternative, material family / generic function, processing form) and are merged without duplicates. No query vocabulary or case-specific mapping is built in.
+
+## Call log (offline audit)
+
+When `PCFB_ECOINVENT_STATE_FILE` is set, every `search_ecoinvent` / `inspect_ecoinvent` call appends one JSON line to `pcfbench_ecoinvent_calls.jsonl` next to the tracker state file (per role: `{node_run_dir}/executor/` or `{node_run_dir}/reviewer/`). Rows hold the queries, route keys and returned names (search) or requested / found / missing names (inspect). The log never changes tool output, and a write failure is only logged as a warning. `.benchmark/scripts/run_batch.py` copies it into each case result for the offline ledger.

@@ -274,3 +274,67 @@ def test_lci_triage_01_uses_official_rule_not_agentic() -> None:
     node = nodes[0]
     assert "rules/lca/pcfbench-triage-official.yaml" in node.agents["executor"].rules
     assert AGENTIC_RULE not in node.agents["executor"].rules
+
+
+# --- T2-04 P0a / P1b / P1a text contract (paired, case-free) ---
+
+EXEC_NOTE = REPO / ".benchmark/lci/harness/tools/skills/pcfbench-executor-note/SKILL.md"
+EVIDENCE = REPO / ".benchmark/lci/harness/tools/skills/pcfbench-review-evidence/SKILL.md"
+TRIAGE_REVIEWER_AGENT = REPO / ".benchmark/lci/harness/workflows/agents/lci-triage-reviewer-04.yaml"
+
+FOUR_SECTIONS = (
+    "A. 采购对象与组成关系",
+    "B. 候选原文覆盖对照",
+    "C. 商业规格免责 vs 实质冲突",
+    "D. 双向反证",
+)
+
+
+def test_t2_p0a_executor_and_reviewer_share_four_section_template() -> None:
+    flow = _skill_text(FLOW_SKILL)
+    review = _skill_text(REVIEW_SKILL)
+    for section in FOUR_SECTIONS:
+        assert section in flow
+    # Reviewer names the same four sections (short labels).
+    for label in ("A 采购对象与组成关系", "B 候选原文覆盖对照", "C 商业规格免责 vs 实质冲突", "D 双向反证"):
+        assert label in review
+    assert "原文锚定对照" in flow
+
+
+def test_t2_p0a_bidirectional_checks_ship_as_a_pair() -> None:
+    """Anti-FP (true → partial/component objection) and anti-FN (false → family/proxy search)."""
+    flow = _skill_text(FLOW_SKILL)
+    review = _skill_text(REVIEW_SKILL)
+    assert "拟判 true" in flow and "局部子件或单一组分" in flow and "缺少关键加工阶段" in flow
+    assert "拟判 false" in flow and "材料家族 / 通用工业功能 / 任选分支之一" in flow
+    assert "不得只做一条" in flow
+    assert "not_mentioned 不升格为 explicit_conflict" in flow
+    # Reviewer re-checks both directions.
+    assert "只覆盖局部子件或单一组分" in review
+    assert "材料家族 / 通用功能 / 任选分支之一" in review
+
+
+def test_t2_p1b_reviewer_independent_first_and_direction_gate() -> None:
+    review = _skill_text(REVIEW_SKILL)
+    evidence = _skill_text(EVIDENCE)
+    agent = TRIAGE_REVIEWER_AGENT.read_text(encoding="utf-8")
+    assert "独立初判先行" in review
+    assert review.index("独立初判先行") < review.index("再读 `artifacts/triage/triage.json`")
+    assert "方向一致" in review and "方向相反" in review
+    assert "必须定向 `inspect_ecoinvent` 双方所涉候选" in review
+    assert "能引用这句原文才 reject" in review
+    assert "引用不出这种原文时" in review and "approve" in review
+    assert "独立初判" in evidence and "方向相反时" in evidence
+    assert "独立初判" in agent and "方向相反" in agent
+
+
+def test_t2_p1a_and_p0b_mentions_are_tool_level_not_case_level() -> None:
+    flow = _skill_text(FLOW_SKILL)
+    note = _skill_text(EXEC_NOTE)
+    review = _skill_text(REVIEW_SKILL)
+    assert "分路检索" in flow and "`candidates`" in flow and "`matched_by`" in flow
+    assert "以 `inspect_ecoinvent` 返回的完整 `product_information` 原文为准" in flow
+    assert "首稿结论" in note and "第 N 轮修改" in note
+    assert "审核结果" in review
+    rule = load_rule(REPO, AGENTIC_RULE).prompt
+    assert "candidates list" in rule
