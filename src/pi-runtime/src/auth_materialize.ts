@@ -71,21 +71,74 @@ function normalizeAuthMap(input: Record<string, unknown>): PiAuthFile {
   return out;
 }
 
+function chmod600(filePath: string): void {
+  try {
+    fs.chmodSync(filePath, 0o600);
+  } catch {
+    // Ignore chmod failures on unusual filesystems.
+  }
+}
+
+/** Create the canonical auth file with mode 0600 if it does not exist. */
+export function ensureCanonicalAuthFile(source: string): void {
+  fs.mkdirSync(path.dirname(source), { recursive: true, mode: 0o700 });
+  if (!fs.existsSync(source)) {
+    fs.writeFileSync(source, "{}\n", { encoding: "utf8", mode: 0o600 });
+    chmod600(source);
+  }
+}
+
+export function symlinkPointsTo(dest: string, source: string): boolean {
+  try {
+    const st = fs.lstatSync(dest);
+    if (!st.isSymbolicLink()) {
+      return false;
+    }
+    const target = path.resolve(path.dirname(dest), fs.readlinkSync(dest));
+    return fs.realpathSync(target) === fs.realpathSync(source);
+  } catch {
+    return false;
+  }
+}
+
+function replaceWithSymlink(dest: string, source: string): void {
+  const absSource = path.resolve(source);
+  if (symlinkPointsTo(dest, absSource)) {
+    return;
+  }
+  try {
+    fs.lstatSync(dest);
+    fs.rmSync(dest, { force: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && code !== "ENOENT") {
+      throw error;
+    }
+  }
+  fs.symlinkSync(absSource, dest);
+}
+
+/**
+ * Point agentDir/auth.json at the shared canonical pi-auth.json so pi-ai
+ * token refreshes write back to the single source of truth (and share the
+ * FileAuthStorageBackend / proper-lockfile lock via realpath).
+ */
 export function materializeAuthJson(
   credentialsDir: string | undefined,
   agentDir: string,
 ): string {
   const dest = path.join(agentDir, "auth.json");
-  fs.mkdirSync(agentDir, { recursive: true });
+  fs.mkdirSync(agentDir, { recursive: true, mode: 0o700 });
   if (!credentialsDir) {
     if (!fs.existsSync(dest)) {
-      fs.writeFileSync(dest, "{}\n", "utf8");
+      fs.writeFileSync(dest, "{}\n", { encoding: "utf8", mode: 0o600 });
+      chmod600(dest);
     }
     return dest;
   }
   const source = path.join(credentialsDir, "pi-auth.json");
-  const auth = readPiAuthFile(source);
-  fs.writeFileSync(dest, `${JSON.stringify(auth, null, 2)}\n`, "utf8");
+  ensureCanonicalAuthFile(source);
+  replaceWithSymlink(dest, source);
   return dest;
 }
 

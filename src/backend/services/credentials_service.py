@@ -8,7 +8,12 @@ Patterns follow Pi docs:
 from __future__ import annotations
 
 import json
+import os
+import tempfile
+import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -141,8 +146,119 @@ def _normalize_auth(raw: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def load_pi_auth(project_root: Path) -> dict[str, dict[str, Any]]:
-    path = pi_auth_path(project_root)
+# Match FileAuthStorageBackend / proper-lockfile: `<realpath(auth.json)>.lock`
+# directory lock, stale 30s (async path), update ~stale/2, always released.
+_AUTH_LOCK_STALE_MS = 30_000
+_AUTH_LOCK_TIMEOUT_MS = 30_000
+_AUTH_LOCK_RETRY_S = 0.02
+_AUTH_LOCK_UPDATE_S = _AUTH_LOCK_STALE_MS / 2000  # 15s, same as proper-lockfile update
+
+
+class AuthFileLockTimeout(TimeoutError):
+    """Timed out waiting for the proper-lockfile-compatible auth.json lock."""
+
+
+def _auth_lock_path(auth_path: Path) -> Path:
+    """Lock directory used by proper-lockfile for this auth file (via realpath)."""
+    try:
+        resolved = Path(os.path.realpath(auth_path))
+    except OSError:
+        resolved = auth_path.resolve()
+    return Path(str(resolved) + ".lock")
+
+
+def _ensure_canonical_auth_file(auth_path: Path) -> None:
+    auth_path.parent.mkdir(parents=True, exist_ok=True)
+    if auth_path.exists():
+        return
+    # Same as FileAuthStorageBackend.ensureFileExists: create "{}" with 0600.
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    try:
+        fd = os.open(auth_path, flags, 0o600)
+    except FileExistsError:
+        return
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("{}\n")
+    except Exception:
+        try:
+            auth_path.unlink()
+        except OSError:
+            pass
+        raise
+    try:
+        auth_path.chmod(0o600)
+    except OSError:
+        pass
+
+
+def _is_lock_stale(lock_path: Path, stale_ms: int) -> bool:
+    try:
+        mtime = lock_path.stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return (time.time() - mtime) * 1000 > stale_ms
+
+
+@contextmanager
+def auth_file_lock(
+    auth_path: Path,
+    *,
+    timeout_ms: int = _AUTH_LOCK_TIMEOUT_MS,
+    stale_ms: int = _AUTH_LOCK_STALE_MS,
+) -> Iterator[Path]:
+    """Acquire a proper-lockfile-compatible `<realpath>.lock` directory lock."""
+    _ensure_canonical_auth_file(auth_path)
+    lock_path = _auth_lock_path(auth_path)
+    deadline = time.monotonic() + (timeout_ms / 1000)
+    acquired = False
+    stop_update = threading.Event()
+    updater: threading.Thread | None = None
+
+    def _try_mkdir() -> bool:
+        try:
+            os.mkdir(lock_path)
+            return True
+        except FileExistsError:
+            return False
+
+    try:
+        while True:
+            if _try_mkdir():
+                acquired = True
+                break
+            if _is_lock_stale(lock_path, stale_ms):
+                try:
+                    os.rmdir(lock_path)
+                except OSError:
+                    pass
+                if _try_mkdir():
+                    acquired = True
+                    break
+            if time.monotonic() >= deadline:
+                raise AuthFileLockTimeout(f"Timed out waiting for auth lock: {lock_path}")
+            time.sleep(_AUTH_LOCK_RETRY_S)
+
+        def _refresh_lock_mtime() -> None:
+            while not stop_update.wait(_AUTH_LOCK_UPDATE_S):
+                try:
+                    os.utime(lock_path, None)
+                except OSError:
+                    return
+
+        updater = threading.Thread(target=_refresh_lock_mtime, name="pi-auth-lock-update", daemon=True)
+        updater.start()
+        yield lock_path
+    finally:
+        stop_update.set()
+        if acquired:
+            try:
+                os.rmdir(lock_path)
+            except OSError:
+                pass
+
+
+def _read_auth_map(path: Path) -> dict[str, dict[str, Any]]:
     if not path.is_file():
         return {}
     try:
@@ -154,15 +270,53 @@ def load_pi_auth(project_root: Path) -> dict[str, dict[str, Any]]:
     return _normalize_auth(raw)
 
 
-def _write_auth(project_root: Path, auth: dict[str, dict[str, Any]]) -> None:
-    cred_dir = credentials_dir(project_root)
-    cred_dir.mkdir(parents=True, exist_ok=True)
-    path = pi_auth_path(project_root)
-    path.write_text(json.dumps(auth, indent=2) + "\n", encoding="utf-8")
+def load_pi_auth(project_root: Path) -> dict[str, dict[str, Any]]:
+    return _read_auth_map(pi_auth_path(project_root))
+
+
+def _atomic_write_auth(path: Path, auth: dict[str, dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(auth, indent=2) + "\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, path)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     try:
         path.chmod(0o600)
     except OSError:
         pass
+
+
+def _mutate_pi_auth(
+    project_root: Path,
+    mutator: Callable[[dict[str, dict[str, Any]]], dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """Lock, re-read the latest disk file, apply mutator, atomically replace."""
+    cred_dir = credentials_dir(project_root)
+    cred_dir.mkdir(parents=True, exist_ok=True)
+    path = pi_auth_path(project_root)
+    with auth_file_lock(path):
+        auth = mutator(_read_auth_map(path))
+        _atomic_write_auth(path, auth)
+        return auth
+
+
+def _write_auth(project_root: Path, auth: dict[str, dict[str, Any]]) -> None:
+    """Atomically replace pi-auth.json while holding the shared auth lock."""
+    cred_dir = credentials_dir(project_root)
+    cred_dir.mkdir(parents=True, exist_ok=True)
+    path = pi_auth_path(project_root)
+    with auth_file_lock(path):
+        _atomic_write_auth(path, auth)
 
 
 def load_pi_models(project_root: Path) -> dict[str, Any]:
@@ -205,7 +359,11 @@ def _oauth_masked_label(provider: str) -> str:
 _OPENAI_CHATGPT_BASE = "https://api.openai.com/v1"
 
 
-def _oauth_expired(entry: dict[str, Any]) -> bool:
+def _oauth_has_refresh(entry: dict[str, Any]) -> bool:
+    return bool(str(entry.get("refresh") or "").strip())
+
+
+def _oauth_access_expired(entry: dict[str, Any]) -> bool:
     raw = entry.get("expires")
     try:
         expires_ms = float(raw)
@@ -215,6 +373,18 @@ def _oauth_expired(entry: dict[str, Any]) -> bool:
         return False
     # Pi stores expires as epoch milliseconds (already skewed slightly early).
     return expires_ms < time.time() * 1000
+
+
+def _oauth_expired(entry: dict[str, Any]) -> bool:
+    """Hard expiry only: access is stale and the credential cannot auto-refresh.
+
+    A non-empty refresh token means pi-ai can rotate access (and typically the
+    refresh token itself) on the next request. That must not be reported as
+    expired in the Settings UI.
+    """
+    if _oauth_has_refresh(entry):
+        return False
+    return _oauth_access_expired(entry)
 
 
 def _openai_oauth_proxy_conflict(project_root: Path) -> str | None:
@@ -289,9 +459,12 @@ def save_provider_key(project_root: Path, provider: str, api_key: str) -> dict[s
         json.dumps({"provider": name, "api_key_set": True}, indent=2),
         encoding="utf-8",
     )
-    auth = load_pi_auth(project_root)
-    auth[name] = {"type": "api_key", "key": key}
-    _write_auth(project_root, auth)
+
+    def _set_key(auth: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        auth[name] = {"type": "api_key", "key": key}
+        return auth
+
+    _mutate_pi_auth(project_root, _set_key)
     return credentials_status(project_root)[name]
 
 
@@ -299,10 +472,11 @@ def clear_provider_key(project_root: Path, provider: str) -> None:
     name = (provider or "").strip()
     if not name:
         raise ValueError("provider required")
-    auth = load_pi_auth(project_root)
-    if name in auth:
-        del auth[name]
-        _write_auth(project_root, auth)
+    def _drop(auth: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        auth.pop(name, None)
+        return auth
+
+    _mutate_pi_auth(project_root, _drop)
     marker = credentials_dir(project_root) / f"{name}.json"
     if marker.is_file():
         marker.unlink()
