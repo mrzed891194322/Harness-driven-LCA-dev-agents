@@ -107,6 +107,39 @@ def redo_reason_text(redo: dict) -> str:
 
 
 
+def render_route_state(agent: str, context: dict | None) -> str:
+    """Short orchestrator routing state from the previous role submit. No body."""
+    if agent != "orchestrator":
+        return ""
+    last = (context or {}).get("last") or {}
+    if not isinstance(last, dict):
+        return ""
+    prev_agent = ""
+    prev: dict[str, Any] | None = None
+    for name, rec in last.items():
+        if name == "orchestrator" or not isinstance(rec, dict):
+            continue
+        prev_agent, prev = str(name), rec
+    if not prev:
+        return ""
+    payload: dict[str, Any] = {"agent": prev_agent}
+    if prev.get("status"):
+        payload["status"] = prev["status"]
+    if prev.get("verdict"):
+        payload["verdict"] = prev["verdict"]
+    artifacts = prev.get("artifacts")
+    if not artifacts and prev.get("artifact"):
+        artifacts = prev["artifact"]
+    if artifacts:
+        payload["artifacts"] = artifacts
+    if prev.get("submitted_at"):
+        payload["submitted_at"] = prev["submitted_at"]
+    digest = prev.get("outputs_digest") or (context or {}).get("outputs_digest")
+    if digest:
+        payload["outputs_digest"] = digest
+    return _section("route_state", json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def _skill_prompt_path(skill: str) -> tuple[str, str]:
     """Resolve a ``tools.skills`` entry to (repo-rel SKILL.md path, display name).
 
@@ -487,6 +520,9 @@ class Injector:
         if ctx.get("redo"):
             out.append(_section("redo_reason", redo_reason_text(ctx["redo"])))
         last = ctx.get("executor_last")
+        route_state = render_route_state(agent, ctx)
+        if route_state:
+            out.append(route_state)
         if is_review_target:
             if last:
                 out.append(_section("executor_submit", json.dumps(last, ensure_ascii=False, indent=2)))
