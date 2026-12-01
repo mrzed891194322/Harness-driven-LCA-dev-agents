@@ -124,3 +124,123 @@ def test_bom_extract_01_reviewer_notes_under_run():
     text = Injector(REPO)(node, "reviewer", 1, None, specs)
     assert "runs/_run/notes/bom-extract-04/reviewer/notes.md" in text
     assert "runs/bom-extract-04/reviewer" not in text
+
+
+def _trio_node(root):
+    make_node(
+        root,
+        "orch",
+        requires=["text"],
+        produces=[{"spec": spec_ref("summary"), "path": "summary/s.md"}],
+        agents={
+            "orchestrator": "orchestrator",
+            "executor": "executor",
+            "reviewer": "reviewer",
+        },
+    )
+    return load_node(root, node_ref("orch"))
+
+
+def _orch_user(wf_root, attempt, *, last=None, rework=None, outputs_digest=None):
+    node = _trio_node(wf_root)
+    ws = wf_root / "workspace/artifacts"
+    (ws / "plan").mkdir(parents=True, exist_ok=True)
+    (ws / "plan/main_plan.md").write_text("# 计划X", encoding="utf-8")
+    (ws / "text").mkdir(exist_ok=True)
+    (ws / "text/p.md").write_text("段落", encoding="utf-8")
+    specs = {spec_ref("summary"): load_spec(wf_root, spec_ref("summary"))}
+    context = {}
+    if last is not None:
+        context["last"] = last
+    if outputs_digest is not None:
+        context["outputs_digest"] = outputs_digest
+    return Injector(wf_root)(node, "orchestrator", attempt, rework, specs, context or None)
+
+
+def test_orchestrator_first_turn_has_no_route_state(wf_root):
+    text = _orch_user(wf_root, 1)
+    assert "<route_state>" not in text
+
+
+def test_orchestrator_route_state_after_executor_done(wf_root):
+    artifacts = ["workspace/runs/_run/artifacts/bom/claims.json"]
+    text = _orch_user(
+        wf_root,
+        2,
+        last={
+            "executor": {
+                "status": "done",
+                "artifacts": artifacts,
+                "submitted_at": "2026-12-01T10:40:00+0800",
+                "outputs_digest": "digest-exec-done",
+                "summary": "已写完 claims 正文，不应注入",
+                "issues": [{"where": "claims[0]", "problem": "不应出现在 route_state"}],
+            }
+        },
+    )
+    assert "<route_state>" in text
+    start = text.index("<route_state>")
+    end = text.index("</route_state>") + len("</route_state>")
+    block = text[start:end]
+    assert '"agent": "executor"' in block
+    assert '"status": "done"' in block
+    assert artifacts[0] in block
+    assert "2026-12-01T10:40:00+0800" in block
+    assert "digest-exec-done" in block
+    assert "claims 正文" not in block
+    assert "不应出现在 route_state" not in block
+    assert "claims[0]" not in block
+
+
+def test_orchestrator_route_state_after_reviewer_reject_keeps_rework(wf_root):
+    rework = "- 位置：claims[0]；问题：单位缩短"
+    text = _orch_user(
+        wf_root,
+        3,
+        rework=rework,
+        last={
+            "executor": {"status": "done", "artifacts": ["summary/s.md"]},
+            "reviewer": {
+                "verdict": "reject",
+                "submitted_at": "2026-12-01T10:50:00+0800",
+                "outputs_digest": "digest-rev-reject",
+                "issues": [{"where": "claims[0]", "problem": "单位缩短", "expected": "完整单位"}],
+            },
+        },
+    )
+    assert "<route_state>" in text
+    start = text.index("<route_state>")
+    end = text.index("</route_state>") + len("</route_state>")
+    block = text[start:end]
+    assert '"agent": "reviewer"' in block
+    assert '"verdict": "reject"' in block
+    assert "2026-12-01T10:50:00+0800" in block
+    assert "digest-rev-reject" in block
+    assert "单位缩短" not in block
+    assert "<rework>" in text
+    assert "只改下面这些问题" in text
+    assert rework in text
+
+
+def test_orchestrator_route_state_after_reviewer_approve(wf_root):
+    text = _orch_user(
+        wf_root,
+        3,
+        last={
+            "executor": {"status": "done", "artifacts": ["summary/s.md"]},
+            "reviewer": {
+                "verdict": "approve",
+                "submitted_at": "2026-12-01T11:00:00+0800",
+                "outputs_digest": "digest-rev-approve",
+            },
+        },
+    )
+    assert "<route_state>" in text
+    start = text.index("<route_state>")
+    end = text.index("</route_state>") + len("</route_state>")
+    block = text[start:end]
+    assert '"agent": "reviewer"' in block
+    assert '"verdict": "approve"' in block
+    assert "2026-12-01T11:00:00+0800" in block
+    assert "digest-rev-approve" in block
+    assert "<rework>" not in text

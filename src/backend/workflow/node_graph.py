@@ -319,6 +319,35 @@ class NodeGraph:
         else:
             update["next"] = to
 
+
+    def _orchestrator_route_context(self, last: dict, attempts: dict[str, int]) -> dict[str, Any]:
+        """Pass previous-role submit metadata for orchestrator <route_state> injection."""
+        prev_name = ""
+        prev: dict[str, Any] | None = None
+        inject_last: dict[str, Any] = {}
+        for name, rec in (last or {}).items():
+            inject_last[name] = dict(rec) if isinstance(rec, dict) else rec
+            if name != "orchestrator" and isinstance(rec, dict):
+                prev_name, prev = str(name), inject_last[name]
+        if not prev_name or prev is None:
+            return {}
+        if not prev.get("submitted_at"):
+            n = attempts.get(prev_name)
+            if n:
+                path = layout.node_dir(self.ctx.workspace, self.node.run_key) / prev_name / f"attempt_{n}" / "submit.json"
+                if path.is_file():
+                    try:
+                        raw = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, UnicodeError, ValueError):
+                        raw = None
+                    if isinstance(raw, dict) and raw.get("submitted_at"):
+                        prev["submitted_at"] = raw["submitted_at"]
+        if not prev.get("outputs_digest"):
+            ctx = self.ctx
+            spec_map = {p.spec: ctx.specs[p.spec] for p in self.node.produces if p.spec in ctx.specs}
+            prev["outputs_digest"] = outputs_digest(ctx.workspace, self.node, spec_map)
+        return {"last": inject_last, "outputs_digest": prev.get("outputs_digest") or ""}
+
     # ---------- one agent turn ----------
     def _agent_fn(self, agent: str):
         node, ctx = self.node, self.ctx
@@ -338,10 +367,13 @@ class NodeGraph:
                 "review_target": bool((node.spec_binding(self._repo_root(), agent).on_enter or {}).get("review_target")),
                 "redo": ctx.redo,
                 "executor_last": executor_last,
+                "last": last,
                 "redo_targets": ctx.redo_targets,
                 "host_blocks": state.get("host_blocks"),
                 "results": state.get("results"),
             }
+            if agent == "orchestrator":
+                context.update(self._orchestrator_route_context(last, attempts))
             prompt = ctx.prompt_builder(node, agent, attempt, None, ctx.specs, context)
             session_key = f"{node.run_key}.{agent}"
             req = TurnRequest(
