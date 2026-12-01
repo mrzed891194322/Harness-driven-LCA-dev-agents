@@ -95,7 +95,7 @@ def test_set_base_url_rejected_while_oauth(tmp_path: Path) -> None:
         assert "OAuth" in str(exc)
 
 
-def test_oauth_expired_flag(tmp_path: Path) -> None:
+def test_oauth_with_refresh_is_not_hard_expired_when_access_is_stale(tmp_path: Path) -> None:
     cred = tmp_path / ".local" / "credentials"
     cred.mkdir(parents=True)
     (cred / "pi-auth.json").write_text(
@@ -105,6 +105,28 @@ def test_oauth_expired_flag(tmp_path: Path) -> None:
                     "type": "oauth",
                     "access": "tok",
                     "refresh": "ref",
+                    "expires": 1,
+                }
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    status = credentials_status(tmp_path)
+    assert status["openai"]["expired"] is False
+    assert "expired" not in status["openai"]["masked"]
+
+
+def test_oauth_without_refresh_is_expired_when_access_is_stale(tmp_path: Path) -> None:
+    cred = tmp_path / ".local" / "credentials"
+    cred.mkdir(parents=True)
+    (cred / "pi-auth.json").write_text(
+        json.dumps(
+            {
+                "openai": {
+                    "type": "oauth",
+                    "access": "tok",
+                    "refresh": "",
                     "expires": 1,
                 }
             }

@@ -86,7 +86,12 @@ function ensureAuthFile(credentialsDir: string): string {
   fs.mkdirSync(credentialsDir, { recursive: true });
   const authPath = path.join(credentialsDir, "pi-auth.json");
   if (!fs.existsSync(authPath)) {
-    fs.writeFileSync(authPath, "{}\n", "utf8");
+    fs.writeFileSync(authPath, "{}\n", { encoding: "utf8", mode: 0o600 });
+    try {
+      fs.chmodSync(authPath, 0o600);
+    } catch {
+      // Ignore chmod failures on unusual filesystems.
+    }
   }
   return authPath;
 }
