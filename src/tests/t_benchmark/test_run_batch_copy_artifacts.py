@@ -131,3 +131,55 @@ def test_copy_result_tree_still_includes_mapping_without_duplicate(tmp_path, mon
     )
     assert (out / rel).is_file()
     assert (out / rel).read_text(encoding="utf-8").count('"mappings"') == 1
+
+
+@pytest.mark.parametrize("workflow", ["lci-triage-04", "lci-mapping-04"])
+def test_copy_result_tree_archives_lci04_p0b_evidence(tmp_path, monkeypatch, workflow):
+    """P0b: notes, per-attempt submits and the MCP call log land under runs/_run/notes/<wf>/."""
+    m = _mod()
+    repo = tmp_path / "repo"
+    (repo / ".benchmark").mkdir(parents=True)
+    monkeypatch.setattr(m, "REPO", repo)
+    workspace = tmp_path / "workspace"
+    node = workspace / "runs" / workflow
+    files = {
+        "executor/notes.md": "首稿结论: x\n",
+        "reviewer/notes.md": "审核结果: approve\n",
+        "executor/pcfbench_ecoinvent_tracker.json": "{}\n",
+        "executor/pcfbench_ecoinvent_calls.jsonl": '{"tool": "search_ecoinvent"}\n',
+        "reviewer/pcfbench_ecoinvent_calls.jsonl": '{"tool": "inspect_ecoinvent"}\n',
+        "executor/attempt_1/submit.json": '{"status": "done"}\n',
+        "reviewer/attempt_1/submit.json": '{"verdict": "reject"}\n',
+        "reviewer/attempt_2/submit.json": '{"verdict": "approve"}\n',
+        "executor/scratch.txt": "not archived\n",
+    }
+    for rel, body in files.items():
+        p = node / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(body, encoding="utf-8")
+    out = m.copy_result_tree(
+        "lci", "sub", "case-1", "run-abc", workspace, {"status": "done"},
+        {"workflow": workflow}, workflow=workflow,
+    )
+    dest = out / "runs/_run/notes" / workflow
+    for rel in files:
+        if rel.endswith("scratch.txt"):
+            assert not (dest / rel).exists()
+        else:
+            assert (dest / rel).read_text(encoding="utf-8") == files[rel]
+
+
+def test_copy_result_tree_skips_lci04_evidence_for_other_workflows(tmp_path, monkeypatch):
+    m = _mod()
+    repo = tmp_path / "repo"
+    (repo / ".benchmark").mkdir(parents=True)
+    monkeypatch.setattr(m, "REPO", repo)
+    workspace = tmp_path / "workspace"
+    p = workspace / "runs/bom-extract-04/executor/notes.md"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text("n\n", encoding="utf-8")
+    out = m.copy_result_tree(
+        "bom", "extract", "case-1", "run-abc", workspace, {"status": "done"},
+        {"workflow": "bom-extract-04"}, workflow="bom-extract-04",
+    )
+    assert not (out / "runs/_run/notes/bom-extract-04").exists()

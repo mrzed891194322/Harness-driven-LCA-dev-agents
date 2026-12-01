@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,23 @@ from harness.tools.shared.pcfbench_ecoinvent.library import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Characters of product_information echoed per search candidate (full text: inspect).
+INFO_EXCERPT_CHARS = 200
+# Append-only per-role call log next to the tracker state file (offline audit only).
+CALL_LOG_NAME = "pcfbench_ecoinvent_calls.jsonl"
+
+
+def info_excerpt(text: str, limit: int = INFO_EXCERPT_CHARS) -> str:
+    """First ``limit`` chars of product_information, cut on whitespace, with an ellipsis."""
+    flat = " ".join((text or "").split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[:limit]
+    space = cut.rfind(" ")
+    if space >= limit // 2:
+        cut = cut[:space]
+    return cut.rstrip(" ,;:") + "…"
 
 
 class SearchMaterialTracker:
@@ -33,6 +51,25 @@ class SearchMaterialTracker:
         self._returned_material_ids: set[str] = set()
         if state_path and state_path.is_file():
             self._load_state(state_path)
+
+    @property
+    def call_log_path(self) -> Path | None:
+        if not self._state_path:
+            return None
+        return self._state_path.with_name(CALL_LOG_NAME)
+
+    def _log_call(self, tool: str, record: dict[str, Any]) -> None:
+        """Append one audit row; never changes tool output and never raises."""
+        path = self.call_log_path
+        if path is None:
+            return
+        row = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tool": tool, **record}
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError as exc:  # audit trail must not break the search tool
+            logger.warning("pcfbench_ecoinvent call log write failed: %s", exc)
 
     def _load_state(self, path: Path) -> None:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -84,6 +121,15 @@ class SearchMaterialTracker:
 
         if not new_keyword_queries and not new_vector_queries:
             logger.info("All provided keyword/vector queries have already been executed.")
+            self._log_call(
+                "search_ecoinvent",
+                {
+                    "keyword_queries": list(keyword_queries),
+                    "vector_queries": list(vector_queries),
+                    "outcome": "all_already_executed",
+                    "returned": [],
+                },
+            )
             return {
                 "search_results": (
                     "All queries have already been executed. Submit new "
@@ -99,7 +145,7 @@ class SearchMaterialTracker:
             new_vector_queries,
         )
 
-        search_results = self.material_library.search_combined(
+        routed_results = self.material_library.search_combined_routed(
             keyword_queries=new_keyword_queries,
             vector_queries=new_vector_queries,
             max_keyword_search_results=max_keyword_search_results,
@@ -107,11 +153,16 @@ class SearchMaterialTracker:
             keyfile=self._keyfile,
         )
 
-        novel_results = [
-            m
-            for m in search_results
+        novel_routed = [
+            (m, keys)
+            for m, keys in routed_results
             if m.activity_uuid_product_uuid not in self._returned_material_ids
         ]
+        novel_results = [m for m, _keys in novel_routed]
+        route_queries = {f"kw{i}": q for i, q in enumerate(new_keyword_queries, start=1)}
+        route_queries.update(
+            {f"vec{i}": q for i, q in enumerate(new_vector_queries, start=1)}
+        )
 
         already_executed_keyword = [
             q for q in keyword_queries if q in self._executed_keyword_queries
@@ -127,6 +178,23 @@ class SearchMaterialTracker:
         )
         self._persist()
 
+        self._log_call(
+            "search_ecoinvent",
+            {
+                "keyword_queries": list(keyword_queries),
+                "vector_queries": list(vector_queries),
+                "new_keyword_queries": new_keyword_queries,
+                "new_vector_queries": new_vector_queries,
+                "routes": route_queries,
+                "outcome": "results" if novel_results else "no_new_items",
+                "matched_total": len(routed_results),
+                "returned": [
+                    {"reference_product_name": m.reference_product_name, "matched_by": keys}
+                    for m, keys in novel_routed
+                ],
+            },
+        )
+
         if not novel_results:
             logger.info("Search returned materials, but all have already been provided previously.")
             return {
@@ -138,6 +206,15 @@ class SearchMaterialTracker:
 
         out: dict[str, Any] = {
             "search_results": [m.reference_product_name for m in novel_results],
+            "candidates": [
+                {
+                    "reference_product_name": m.reference_product_name,
+                    "product_information_excerpt": info_excerpt(m.product_information),
+                    "matched_by": keys,
+                }
+                for m, keys in novel_routed
+            ],
+            "routes": route_queries,
         }
         if already_executed_keyword:
             out["already_executed_keyword_queries"] = (
@@ -166,4 +243,13 @@ class SearchMaterialTracker:
                         "product_information": material.product_information,
                     }
                 )
+        found = {row["reference_product_name"] for row in rows}
+        self._log_call(
+            "inspect_ecoinvent",
+            {
+                "material_names": list(material_names),
+                "found": [n for n in material_names if n in found],
+                "missing": [n for n in material_names if n not in found],
+            },
+        )
         return rows

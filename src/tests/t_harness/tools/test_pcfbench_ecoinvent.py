@@ -453,3 +453,152 @@ def test_keyword_search_does_not_call_vector_encoder(
 def test_real_picklist_row_count() -> None:
     n = sum(1 for line in PICKLIST.read_text(encoding="utf-8").splitlines() if line.strip())
     assert n == 2574
+
+# --- T2/T3-04 P1a: routed recall + product_information excerpts; P0b: call log ---
+
+
+def _routed_rows() -> list[dict]:
+    return [
+        {
+            "activity_uuid_product_uuid": "r1",
+            "activity_name": "market for fictive fibre",
+            "reference_product_name": "fictive fibre",
+            "product_information": "A fictive staple fibre. " + "x" * 400,
+        },
+        {
+            "activity_uuid_product_uuid": "r2",
+            "activity_name": "market for textile, nonwoven fictive",
+            "reference_product_name": "textile, nonwoven fictive",
+            "product_information": "Nonwoven sheet made from fictive fibre.",
+        },
+        {
+            "activity_uuid_product_uuid": "r3",
+            "activity_name": "market for fictive resin",
+            "reference_product_name": "fictive resin",
+            "product_information": "Resin used to make fictive nonwoven sheets.",
+        },
+    ]
+
+
+def test_keyword_token_route_appends_after_phrase_routes(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    lib = MaterialLibrary.load_picklist(pick)
+    # Whole phrase misses every name; both words appear in r2's name in another order.
+    routed = lib.search_keyword_routed("fictive nonwoven")
+    assert [(m.activity_uuid_product_uuid, r) for m, r in routed] == [
+        ("r3", "info"),
+        ("r2", "name_tokens"),
+    ]
+    assert [m.activity_uuid_product_uuid for m in lib.search_keyword("fictive nonwoven")] == [
+        "r3",
+        "r2",
+    ]
+    # Single-word queries never use the token route.
+    assert all(r != "name_tokens" for _m, r in lib.search_keyword_routed("fibre"))
+
+
+def test_keyword_token_route_never_displaces_phrase_hits(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    lib = MaterialLibrary.load_picklist(pick)
+    capped = lib.search_keyword_routed("fictive nonwoven", max_results=1)
+    assert [(m.activity_uuid_product_uuid, r) for m, r in capped] == [("r3", "info")]
+
+
+def test_search_combined_routed_matches_search_combined(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    lib = MaterialLibrary.load_picklist(pick)
+    plain = lib.search_combined(keyword_queries=["fibre", "nonwoven fictive"], vector_queries=[])
+    routed = lib.search_combined_routed(
+        keyword_queries=["fibre", "nonwoven fictive"], vector_queries=[]
+    )
+    assert [m.activity_uuid_product_uuid for m in plain] == [
+        m.activity_uuid_product_uuid for m, _ in routed
+    ]
+    by_id = {m.activity_uuid_product_uuid: keys for m, keys in routed}
+    assert by_id["r1"] == ["kw1:name"]
+    assert "kw2:name" in by_id["r2"]
+
+
+def test_search_output_adds_candidates_with_excerpt_and_routes(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    tr = SearchMaterialTracker(MaterialLibrary.load_picklist(pick))
+    out = tr.search_materials(keyword_queries=["fibre"], vector_queries=[])
+    # Backward compatible: names list unchanged.
+    assert out["search_results"] == ["fictive fibre", "textile, nonwoven fictive"]
+    assert out["routes"] == {"kw1": "fibre"}
+    cands = out["candidates"]
+    assert [c["reference_product_name"] for c in cands] == out["search_results"]
+    assert cands[0]["matched_by"] == ["kw1:name"]
+    assert cands[1]["matched_by"] == ["kw1:info"]
+    first = cands[0]["product_information_excerpt"]
+    assert first.startswith("A fictive staple fibre.")
+    assert first.endswith("…") and len(first) <= 201
+    assert cands[1]["product_information_excerpt"] == "Nonwoven sheet made from fictive fibre."
+
+
+def test_call_log_records_search_and_inspect_without_changing_output(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    lib = MaterialLibrary.load_picklist(pick)
+    state = tmp_path / "executor" / "pcfbench_ecoinvent_tracker.json"
+    tr = SearchMaterialTracker(lib, state_path=state)
+    tr.search_materials(keyword_queries=["fibre"], vector_queries=[])
+    tr.search_materials(keyword_queries=["fibre"], vector_queries=[])
+    rows = tr.inspect_materials(["fictive resin", "missing name"])
+    assert rows == [
+        {
+            "reference_product_name": "fictive resin",
+            "product_information": "Resin used to make fictive nonwoven sheets.",
+        }
+    ]
+    log = state.with_name("pcfbench_ecoinvent_calls.jsonl")
+    entries = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [e["tool"] for e in entries] == [
+        "search_ecoinvent",
+        "search_ecoinvent",
+        "inspect_ecoinvent",
+    ]
+    assert entries[0]["outcome"] == "results"
+    assert [r["reference_product_name"] for r in entries[0]["returned"]] == [
+        "fictive fibre",
+        "textile, nonwoven fictive",
+    ]
+    assert entries[1]["outcome"] == "all_already_executed"
+    assert entries[2]["found"] == ["fictive resin"]
+    assert entries[2]["missing"] == ["missing name"]
+    # Inspect still does not mutate the dedup state file.
+    state_doc = json.loads(state.read_text(encoding="utf-8"))
+    assert set(state_doc) == {
+        "executed_keyword_queries",
+        "executed_vector_queries",
+        "returned_material_ids",
+    }
+
+
+def test_call_log_absent_without_state_and_never_raises(tmp_path: Path) -> None:
+    pick = tmp_path / "pick.jsonl"
+    _write_rows(pick, _routed_rows())
+    lib = MaterialLibrary.load_picklist(pick)
+    tr = SearchMaterialTracker(lib)
+    assert tr.call_log_path is None
+    tr.search_materials(keyword_queries=["fibre"], vector_queries=[])
+    assert not list(tmp_path.rglob("pcfbench_ecoinvent_calls.jsonl"))
+    # A directory where the log file should go makes the append fail; tool output survives.
+    state = tmp_path / "role" / "pcfbench_ecoinvent_tracker.json"
+    (tmp_path / "role" / "pcfbench_ecoinvent_calls.jsonl").mkdir(parents=True)
+    tr2 = SearchMaterialTracker(lib, state_path=state)
+    out = tr2.search_materials(keyword_queries=["resin"], vector_queries=[])
+    assert out["search_results"] == ["fictive resin"]
+
+
+def test_search_description_mentions_routes_and_inspect() -> None:
+    from harness.tools.shared.pcfbench_ecoinvent.descriptions import SEARCH_DESCRIPTION
+
+    assert "candidates" in SEARCH_DESCRIPTION
+    assert "matched_by" in SEARCH_DESCRIPTION
+    assert "inspect_ecoinvent" in SEARCH_DESCRIPTION
+    assert "The keyword default is 25" in SEARCH_DESCRIPTION

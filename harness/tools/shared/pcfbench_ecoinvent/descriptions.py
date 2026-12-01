@@ -11,10 +11,17 @@ SEARCH_DESCRIPTION = (
     "keeps file order. When name hits are fewer than the limit, rows whose "
     "product_information contains the query are appended, deduplicated by "
     "activity id, under the same cap. Vector credentials and ranking are "
-    "unchanged. Internal memory ensures duplicate queries and "
-    "previously-surfaced results are not returned again. Results are "
-    "reference-product names only; use inspect_ecoinvent for the product "
-    "description."
+    "unchanged. Multi-word keyword queries that still leave room under the "
+    "cap are topped up with rows whose name contains every query word in any "
+    "order. Several keyword_queries in one call act as separate retrieval "
+    "routes (e.g. the literal term, a named alternative, the material family "
+    "or generic function) and are merged without duplicates. Internal memory "
+    "ensures duplicate queries and previously-surfaced results are not "
+    "returned again. search_results lists the new reference-product names; "
+    "candidates repeats each one with a short product_information excerpt and "
+    "matched_by route keys (kw<i>:name|info|name_tokens, vec<j>; see routes). "
+    "The excerpt is for screening only; use inspect_ecoinvent for the full "
+    "product description before deciding."
 )
 
 INSPECT_DESCRIPTION = (

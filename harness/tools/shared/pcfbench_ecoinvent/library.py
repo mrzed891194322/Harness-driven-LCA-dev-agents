@@ -40,6 +40,31 @@ def _keyword_core(query: str) -> tuple[frozenset[str], str]:
     return intent, " ".join(core.split()).lower()
 
 
+_TOKEN_RE = re.compile(r"[a-z0-9]+|[\u4e00-\u9fff]+")
+
+# Route labels for keyword hits, in the order rows are taken under one cap.
+ROUTE_NAME = "name"
+ROUTE_INFO = "info"
+ROUTE_NAME_TOKENS = "name_tokens"
+
+
+def _query_tokens(core: str) -> tuple[str, ...]:
+    """Distinct tokens (len >= 2) of a lowercased keyword core, in query order."""
+    out: list[str] = []
+    for tok in _TOKEN_RE.findall(core):
+        if len(tok) >= 2 and tok not in out:
+            out.append(tok)
+    return tuple(out)
+
+
+def _all_tokens_in(tokens: tuple[str, ...], text: str) -> bool:
+    """Every token starts a word in ``text`` (word order free; plural suffix allowed)."""
+    for tok in tokens:
+        if re.search(r"(?<![a-z0-9])" + re.escape(tok), text) is None:
+            return False
+    return True
+
+
 def _top_k_indices(scores: list[float], k: int) -> list[int]:
     """Descending score; equal scores keep lower row index first (stable)."""
     n = len(scores)
@@ -137,15 +162,31 @@ class MaterialLibrary:
         Omitting ``max_results`` and passing 25 are the same. Waste, virgin, and
         recycled intent only reorders. A recycled row is not dropped or given a
         negative score when the query does not ask for virgin. Vector auth is
-        not used.
+        not used. When the whole phrase still leaves room under the cap, rows
+        whose name contains every query word (any order) are appended last.
+        """
+        return [m for m, _route in self.search_keyword_routed(query, max_results=max_results)]
+
+    def search_keyword_routed(
+        self, query: str, *, max_results: int = DEFAULT_KEYWORD_LIMIT
+    ) -> list[tuple[PicklistMaterial, str]]:
+        """Same rows as :meth:`search_keyword`, each tagged with the route that matched.
+
+        Routes, in take order under one cap: ``name`` (phrase in name), ``info``
+        (phrase in product_information), ``name_tokens`` (multi-word query: every
+        word in the name, word order free). The first two routes are unchanged
+        from the original keyword search, so its rows and order are a prefix.
         """
         if max_results <= 0:
             return []
         intent, core = _keyword_core(query)
         if not core and not intent:
             return []
+        tokens = _query_tokens(core) if core else ()
+        use_tokens = len(tokens) >= 2
         name_hits: list[tuple[int, int, PicklistMaterial]] = []
         info_hits: list[tuple[int, int, PicklistMaterial]] = []
+        token_hits: list[tuple[int, int, PicklistMaterial]] = []
         for index, material in enumerate(self._materials_in_order):
             row_text = "\n".join(
                 (
@@ -167,24 +208,27 @@ class MaterialLibrary:
                 name_hits.append((bonus, index, material))
             elif info_hit:
                 info_hits.append((bonus, index, material))
+            elif use_tokens and _all_tokens_in(tokens, name):
+                token_hits.append((bonus, index, material))
         name_hits.sort(key=lambda item: (-item[0], item[1]))
         info_hits.sort(key=lambda item: (-item[0], item[1]))
-        chosen: list[PicklistMaterial] = []
+        token_hits.sort(key=lambda item: (-item[0], item[1]))
+        chosen: list[tuple[PicklistMaterial, str]] = []
         seen: set[str] = set()
 
-        def _take(rows: list[tuple[int, int, PicklistMaterial]]) -> None:
+        def _take(rows: list[tuple[int, int, PicklistMaterial]], route: str) -> None:
             for _bonus, _index, material in rows:
+                if len(chosen) >= max_results:
+                    return
                 uid = material.activity_uuid_product_uuid
                 if uid in seen:
                     continue
                 seen.add(uid)
-                chosen.append(material)
-                if len(chosen) >= max_results:
-                    return
+                chosen.append((material, route))
 
-        _take(name_hits)
-        if len(chosen) < max_results:
-            _take(info_hits)
+        _take(name_hits, ROUTE_NAME)
+        _take(info_hits, ROUTE_INFO)
+        _take(token_hits, ROUTE_NAME_TOKENS)
         return chosen
 
     def search_vector(
@@ -220,19 +264,54 @@ class MaterialLibrary:
         vector_encoder: object | None = None,
         keyfile: Path | None = None,
     ) -> list[PicklistMaterial]:
+        return [
+            material
+            for material, _routes in self.search_combined_routed(
+                keyword_queries=keyword_queries,
+                vector_queries=vector_queries,
+                max_keyword_search_results=max_keyword_search_results,
+                max_vector_search_results=max_vector_search_results,
+                vector_encoder=vector_encoder,
+                keyfile=keyfile,
+            )
+        ]
+
+    def search_combined_routed(
+        self,
+        *,
+        keyword_queries: list[str],
+        vector_queries: list[str],
+        max_keyword_search_results: int = DEFAULT_KEYWORD_LIMIT,
+        max_vector_search_results: int = 10,
+        vector_encoder: object | None = None,
+        keyfile: Path | None = None,
+    ) -> list[tuple[PicklistMaterial, list[str]]]:
+        """Union of all queries (first hit keeps its slot) with every route that found each row.
+
+        Route keys are ``kw<i>:<route>`` for the i-th keyword query (1-based) and
+        ``vec<j>`` for the j-th vector query. Order and membership equal
+        :meth:`search_combined`.
+        """
         unique: dict[str, PicklistMaterial] = {}
-        for query in keyword_queries:
-            for material in self.search_keyword(
+        routes: dict[str, list[str]] = {}
+
+        def _add(material: PicklistMaterial, key: str) -> None:
+            uid = material.activity_uuid_product_uuid
+            unique.setdefault(uid, material)
+            keys = routes.setdefault(uid, [])
+            if key not in keys:
+                keys.append(key)
+
+        for qi, query in enumerate(keyword_queries, start=1):
+            for material, route in self.search_keyword_routed(
                 query, max_results=max_keyword_search_results
             ):
-                unique.setdefault(material.activity_uuid_product_uuid, material)
-        for query in vector_queries:
+                _add(material, f"kw{qi}:{route}")
+        for vi, query in enumerate(vector_queries, start=1):
             if vector_encoder is not None:
-                for material in vector_encoder(self, query, k=max_vector_search_results):
-                    unique.setdefault(material.activity_uuid_product_uuid, material)
+                hits = vector_encoder(self, query, k=max_vector_search_results)
             else:
-                for material in self.search_vector(
-                    query, k=max_vector_search_results, keyfile=keyfile
-                ):
-                    unique.setdefault(material.activity_uuid_product_uuid, material)
-        return list(unique.values())
+                hits = self.search_vector(query, k=max_vector_search_results, keyfile=keyfile)
+            for material in hits:
+                _add(material, f"vec{vi}")
+        return [(m, routes[uid]) for uid, m in unique.items()]
