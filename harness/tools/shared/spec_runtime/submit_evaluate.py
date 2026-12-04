@@ -63,6 +63,22 @@ def coerce_stringified_arrays(payload: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def outside_outcome_fields(binding: SpecBinding, payload: dict[str, Any]) -> list[str]:
+    """Known submit fields sent with a route that does not use them (dropped with a warning).
+
+    Unknown keys still fail the schema; ``forbidden`` keys still reject.
+    """
+    route = binding.route_field
+    route_value = payload.get(route)
+    if not isinstance(route_value, str) or route_value not in binding.outcomes:
+        return []
+    meta = binding.outcomes[route_value]
+    allowed = {route, *(meta.get("required") or []), *(meta.get("optional") or [])}
+    forbidden = set(meta.get("forbidden") or [])
+    properties = binding.input_schema.get("properties") or {}
+    return sorted(key for key in payload if key in properties and key not in allowed and key not in forbidden)
+
+
 def normalize_submit_payload(
     binding: SpecBinding, raw_submit: dict[str, Any], *, mode: Mode = "host",
 ) -> dict[str, Any]:
@@ -73,9 +89,11 @@ def normalize_submit_payload(
         return payload
     forbidden = binding.outcomes[route_value].get("forbidden") or []
     properties = binding.input_schema.get("properties") or {}
+    outside = set(outside_outcome_fields(binding, payload))
     return {
         key: value for key, value in payload.items()
-        if not (key != route and key in properties and key not in forbidden and value in (None, "", []))
+        if key not in outside
+        and not (key != route and key in properties and key not in forbidden and value in (None, "", []))
     }
 
 
@@ -229,6 +247,8 @@ def evaluate(
     ctx["mode"] = mode
     ctx["repo_root"] = repo_root
     findings: list[Finding] = []
+    pre = coerce_stringified_arrays(archived_payload(raw_submit) if mode == "host" else raw_submit)
+    dropped_fields = outside_outcome_fields(binding, pre)
     payload = normalize_submit_payload(binding, raw_submit, mode=mode)
     route = binding.route_field
     route_value = payload.get(route)
@@ -362,7 +382,11 @@ def evaluate(
             run_form_checks(form, outcome_meta=outcome_meta, payload=payload, ctx=ctx, check_files=check_files)
         )
     check_ctx = None
-    warnings = []
+    warnings = [
+        Finding("outcome_field_dropped", "warn",
+                f"{key}: 不属于 {route}={route_value} 的字段，已忽略（不计拒收）")
+        for key in dropped_fields
+    ]
     # File-free schema replay has no live node. Every protocol-3 submission has a work context.
     if not findings and live_context:
         try:

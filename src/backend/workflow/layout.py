@@ -8,6 +8,7 @@ lookup, no extras-first fallback). Rules stay product-side. Agents default to pr
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -118,6 +119,27 @@ def bom_extract_knowledge_read_paths(root: Path) -> list[str]:
         if path.is_file() and path.name.casefold() != "readme.md":
             out.append(str(path))
     return out
+
+
+# Upload notes store written by the GUI (PUT /api/references/{name}/note → plan_form._write_notes).
+KNOWLEDGE_INPUTS = KNOWLEDGE / "inputs"
+KNOWLEDGE_NOTES_NAME = "reference-notes.json"
+
+
+def knowledge_upload_notes(root: Path) -> dict[str, str]:
+    """Non-empty upload notes from ``harness/knowledge/inputs/reference-notes.json``.
+
+    Keys follow ``plan_form._note_key``: knowledge-type files use their path relative to
+    ``harness/knowledge/inputs/`` (e.g. ``reference.md``). Unreadable/invalid store → ``{}``.
+    """
+    path = root / KNOWLEDGE_INPUTS / KNOWLEDGE_NOTES_NAME
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v.strip() for k, v in data.items() if isinstance(k, str) and isinstance(v, str) and v.strip()}
 
 
 # Host lock 3: openLCA writes only inside this category (single definition).

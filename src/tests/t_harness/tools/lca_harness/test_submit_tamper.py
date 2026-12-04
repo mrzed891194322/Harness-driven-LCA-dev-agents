@@ -208,3 +208,39 @@ def test_artifact_gate_drift(project, monkeypatch, updated, accepted):
     assert drift["tool_gate_digest"] != drift["gate_digest"]
     assert any(r["kind"] == "submit" for r in steps) == accepted
     assert any(r["kind"] == "submit_rejected" for r in steps) != accepted
+
+
+def test_mcp_submit_drops_field_outside_outcome_without_rejection(project, monkeypatch):
+    """T1-04 fix: extra known field → accepted with warn, not archived, not logged as a rejection."""
+    from harness.tools.mcp.lca_harness.main import submit
+    from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+
+    node = load_node(project, TRIO)
+    req = TurnRequest(node, "orchestrator", 1, "offline", project / "workspace", "drop", "orch", False)
+    seen = {}
+
+    class Capture(FakeRuntime):
+        def request(self, method, params=None, *, timeout=0):
+            if method == "session.create":
+                self.env = params["launch_spec"]["mcp_bindings"]["lca_harness"]["env"]
+            if method == "session.run_turn":
+                for key, value in self.env.items():
+                    monkeypatch.setenv(key, value)
+                out = submit({"status": "assign_executor", "task": {"goal": "g"},
+                              "artifacts": ["bom/bom.json"], "target_node": "x"})
+                seen["out"] = out
+                seen["record"] = json.loads(
+                    accepted_record(Path(self.env["WORKFLOW_SPEC_BINDING_FILE"]), req.attempt).read_text())
+                seen["rejections"] = Path(self.env["WORKFLOW_REJECTIONS_FILE"])
+            return super().request(method, params, timeout=timeout)
+
+    driver = PiDriver(project, ModelProfile("p", "offline", "m"), runtime=Capture())
+    result = driver.run_turn(req)
+    out = seen["out"]
+    assert out["accepted"] is True
+    dropped = sorted(w["msg"].split(":", 1)[0] for w in out["warnings"] if w["code"] == "outcome_field_dropped")
+    assert dropped == ["artifacts", "target_node"]
+    assert all(w["severity"] == "warn" for w in out["warnings"])
+    assert "artifacts" not in seen["record"] and "target_node" not in seen["record"]
+    assert not seen["rejections"].exists() or not seen["rejections"].read_text().strip()
+    assert not result.error and "artifacts" not in result.submit

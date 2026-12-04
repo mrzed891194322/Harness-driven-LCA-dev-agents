@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.workflow.config import Spec
-from harness.tools.shared.spec_runtime.binding import SpecBinding, compile_binding
+from harness.tools.shared.spec_runtime.binding import SpecBinding, compile_binding, submit_route_description
 
 
 def load_binding_document(path: str | Path) -> dict[str, Any]:
@@ -80,7 +80,7 @@ def decision_to_errors(dec) -> list[str]:
 
 
 def submit_tool_descriptor(binding: SpecBinding) -> dict[str, Any]:
-    desc = binding.tool_description or f"submit routes: {', '.join(sorted(binding.outcomes))}"
+    desc = binding.tool_description or submit_route_description(binding)
     return {
         "name": binding.tool_name or "submit",
         "description": desc,
