@@ -338,3 +338,31 @@ test("session installation preserves builtin metadata and wraps replacement defi
     assert.doesNotMatch(resultText(output), /docs/);
   }
 });
+
+test("ls on an ancestor of allowlisted files lists the readable files (bom-extract knowledge)", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pguard-files-")));
+  const inputs = path.join(root, "harness", "knowledge", "inputs");
+  fs.mkdirSync(inputs, { recursive: true });
+  fs.mkdirSync(path.join(root, "workspace"), { recursive: true });
+  fs.writeFileSync(path.join(inputs, "reference.md"), "doc");
+  fs.writeFileSync(path.join(inputs, "README.md"), "index");
+  const guard = new PathGuard({
+    sessionKey: "s",
+    cwd: root,
+    readGlobs: [`${root}/workspace/**`, path.join(inputs, "reference.md")],
+    writeGlobs: [`${root}/workspace/**`],
+  });
+  assert.equal(guard.onToolCall("read", { path: "harness/knowledge/inputs/reference.md" }), undefined);
+  for (const dir of ["harness/knowledge/", "harness/knowledge/inputs"]) {
+    const res = guard.onToolCall("ls", { path: dir });
+    assert.equal(res?.block, true);
+    assert.match(res!.reason, /该目录不可列出；可直接 read 的文件：/);
+    assert.ok(res!.reason.includes(path.join(inputs, "reference.md")));
+    assert.ok(!res!.reason.includes("README.md"));
+    assert.ok(!res!.reason.includes("不需要自己读取"));
+  }
+  // Unrelated denied directories keep the generic message.
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+  const other = guard.onToolCall("ls", { path: "docs" });
+  assert.match(other!.reason, /读取路径不在允许范围内/);
+});

@@ -163,6 +163,30 @@ def compile_binding(
     return binding
 
 
+def submit_route_description(binding: SpecBinding) -> str:
+    """Model-facing submit description: per-route required/optional fields (not part of binding_hash)."""
+    route = binding.route_field
+    legacy = binding.spec.format == "legacy"
+    lines = [f"submit：按 {route} 取值只填该路由的字段；未列出的字段会被忽略。"]
+    for name in sorted(binding.outcomes):
+        meta = binding.outcomes[name] if isinstance(binding.outcomes[name], dict) else {}
+        required = list(meta.get("required") or [])
+        optional = list(meta.get("optional") or [])
+        mins: dict[str, int] = {}
+        if (meta.get("escape") or legacy) and "reason" in required:
+            mins["reason"] = 20
+        if meta.get("redo_request"):
+            mins.update(evidence=20, requested_change=10)
+        req = ", ".join(f"{k}(≥{mins[k]}字)" if k in mins else k for k in required)
+        if meta.get("review") == "reject" and "issues" in required:
+            req = req.replace("issues", "issues([{where, problem, expected}])")
+        parts = [f"必填 {req}" if req else "无必填"]
+        if optional:
+            parts.append(f"可选 {', '.join(optional)}")
+        lines.append(f"- {route}={name}：{'；'.join(parts)}")
+    return "\n".join(lines)
+
+
 ALL_ARTIFACT_OUTCOMES = ["done", "blocked", "redo_upstream", "assign_executor", "assign_reviewer"]
 ALL_VERDICT_OUTCOMES = ["approve", "reject", "approve_redo_upstream", "terminate"]
 ALL_HANDOFF_OUTCOMES = ["done", "blocked"]
@@ -191,5 +215,5 @@ def binding_document(root: Path, node: _Node, agent: str) -> dict[str, Any]:
     doc["agent"] = agent
     doc["node_id"] = node.id
     if not doc["tool"].get("description"):
-        doc["tool"]["description"] = f"submit routes: {', '.join(sorted(binding.outcomes))}"
+        doc["tool"]["description"] = submit_route_description(binding)
     return doc

@@ -140,6 +140,64 @@ def render_route_state(agent: str, context: dict | None) -> str:
     return _section("route_state", json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+# T1-04 only: host lists the upload files (directory is not listable) for executor + reviewer.
+KNOWLEDGE_INPUT_NODES = frozenset({"bom-extract-04"})
+KNOWLEDGE_INPUT_AGENTS = frozenset({"executor", "reviewer"})
+
+
+def knowledge_input_files(root: Path) -> list[str]:
+    """Repo-relative readable upload files: the PathGuard allowlist minus the notes store."""
+    out: list[str] = []
+    for raw in layout.bom_extract_knowledge_read_paths(root):
+        path = Path(raw)
+        if path.name == layout.KNOWLEDGE_NOTES_NAME:
+            continue  # notes are injected by the host below, not a reading target
+        try:
+            out.append(path.relative_to(root).as_posix())
+        except ValueError:
+            out.append(str(path))
+    return out
+
+
+def render_knowledge_inputs(root: Path) -> str:
+    """``<inputs>`` body: fixed upload dir, host-listed files, optional per-file upload note."""
+    inputs_rel = layout.KNOWLEDGE_INPUTS.as_posix()
+    notes = layout.knowledge_upload_notes(root)
+    lines = [f"上传资料都在 `{inputs_rel}/` 里（只读）。该目录不能 ls/find/grep 列出；"
+             "下面是宿主列出的全部可读文件，直接用 read 打开："]
+    files = knowledge_input_files(root)
+    if not files:
+        lines.append("- （宿主未找到可读文件）")
+    for rel in files:
+        lines.append(f"- `{rel}`")
+        key = rel[len(inputs_rel) + 1:] if rel.startswith(inputs_rel + "/") else Path(rel).name
+        note = notes.get(key)
+        if note:
+            lines.append("  上传注释：")
+            lines.extend(f"    {line.rstrip()}" for line in note.splitlines() if line.strip())
+    lines.append("长文一次读不完时，用 read 的 offset/limit 分段续读到文末。")
+    return "\n".join(lines)
+
+
+def render_previous_blocked(root: Path, node: Node, agent: str, attempt: int, context: dict | None) -> str:
+    """Executor re-dispatch after its own ``blocked``: carry the reason and the readable files."""
+    if node.id not in KNOWLEDGE_INPUT_NODES or agent != "executor" or attempt <= 1:
+        return ""
+    last = ((context or {}).get("last") or {}).get("executor")
+    if not isinstance(last, dict) or last.get("status") != "blocked":
+        return ""
+    reason = str(last.get("reason") or "").strip() or "（未写理由）"
+    files = "、".join(f"`{rel}`" for rel in knowledge_input_files(root)) or "（见 `<inputs>`）"
+    body = [
+        "上一轮你提交了 blocked，理由：",
+        reason,
+        "",
+        f"可读的上传资料：{files}（直接 read，长文用 offset 续读）。",
+        "提交 blocked 或空 claims 前必须先 read 过原文；本节点 executor 的 blocked 只能回到编排者一次，再次 blocked 节点即失败。",
+    ]
+    return _section("previous_blocked", "\n".join(body))
+
+
 def _skill_prompt_path(skill: str) -> tuple[str, str]:
     """Resolve a ``tools.skills`` entry to (repo-rel SKILL.md path, display name).
 
@@ -463,7 +521,12 @@ class Injector:
                 count = f"，{sum(1 for p in target.rglob('*') if p.is_file())} 个文件" if target.is_dir() else ""
                 note = "，最新版本" if ".rev" in req else ""
                 inputs.append(f"- `{target}`（{kind}{count}{note}，上游产物，只读）")
+            if node.id in KNOWLEDGE_INPUT_NODES and agent in KNOWLEDGE_INPUT_AGENTS:
+                inputs.append(render_knowledge_inputs(self.root))
             out.append(_section("inputs", "\n".join(inputs) or "（本节点没有上游产物）"))
+        previous_blocked = render_previous_blocked(self.root, node, agent, attempt, ctx)
+        if previous_blocked:
+            out.append(previous_blocked)
         checklist_path = layout.node_checklist_path(self.ws, node.run_key)
         run_deliverables = layout.node_uses_run_deliverables(node)
         runs = layout.node_dir(self.ws, node.run_key)

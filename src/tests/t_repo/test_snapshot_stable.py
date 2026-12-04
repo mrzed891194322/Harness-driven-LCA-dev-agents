@@ -312,6 +312,14 @@ def _workspace_user_expected(name: str, baseline: str) -> str:
         for skill in ("bom-claims-flow-04", "bom-claims-review"):
             path = f"harness/tools/skills/{skill}/SKILL.md"
             baseline = baseline.replace(f"`{path}`", f"`.benchmark/bom/{path}`")
+        if "__executor__" in name or "__reviewer__" in name:
+            # T1-04 fix: host lists the upload files (+notes) in <inputs>. The listing follows the
+            # live (gitignored) harness/knowledge/inputs/, so it is rendered here, not frozen.
+            from backend.workflow.inject import render_knowledge_inputs
+
+            old_inputs = "<inputs>\n（本节点没有上游产物）\n</inputs>"
+            assert baseline.count(old_inputs) == 1, name
+            baseline = baseline.replace(old_inputs, f"<inputs>\n{render_knowledge_inputs(REPO)}\n</inputs>")
     if name.startswith("revise-lca__"):
         for stem in ("main_plan", "revise_plan"):
             baseline = baseline.replace(f"/artifacts/plan/{stem}.md`", f"/artifacts/plan/{stem}.yaml`")

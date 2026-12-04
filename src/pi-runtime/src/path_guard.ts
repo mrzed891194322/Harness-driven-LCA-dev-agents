@@ -109,7 +109,11 @@ export interface CheckResult {
   requested: string;
   resolved: string;
   reason?: string;
+  /** Denied directory that contains allowlisted files: the reason lists them instead of the roots. */
+  readableFiles?: string[];
 }
+
+const MAX_LISTED_FILES = 20;
 
 export class PathGuard {
   readonly readRoots: string[];
@@ -281,12 +285,37 @@ export class PathGuard {
         (browse ? this.canBrowse(resolved) : this.canRead(resolved))) {
       return { allowed: true, requested, resolved };
     }
+    const readableFiles = this.readableFilesUnder(resolved);
+    if (readableFiles.length) {
+      return {
+        allowed: false,
+        requested,
+        resolved,
+        readableFiles,
+        reason: `该目录不可列出；可直接 read 的文件：${readableFiles.join(", ")}`,
+      };
+    }
     return {
       allowed: false,
       requested,
       resolved,
       reason: `读取路径不在允许范围内（允许：${this.readRoots.join(", ") || "无"}）`,
     };
+  }
+
+  /** Allowlisted single-file read roots strictly under `dir` (e.g. knowledge inputs). */
+  readableFilesUnder(dir: string): string[] {
+    const out: string[] = [];
+    for (const root of this.readRoots) {
+      if (out.length >= MAX_LISTED_FILES) break;
+      if (!isStrictlyInside(root, [dir])) continue;
+      try {
+        if (fs.statSync(root).isFile() && this.canRead(root)) out.push(root);
+      } catch {
+        // missing root: nothing to list
+      }
+    }
+    return out;
   }
 
   /** Default directory for grep/find/ls called without a path. */
@@ -340,9 +369,10 @@ export class PathGuard {
       resolved_path: result.resolved,
       reason: result.reason,
     });
+    const tail = result.readableFiles?.length ? "" : "其余资料已由宿主注入提示词，不需要自己读取。";
     return {
       block: true,
-      reason: `权限拒绝：${toolName} ${result.requested} -> ${result.resolved}。${result.reason}。其余资料已由宿主注入提示词，不需要自己读取。`,
+      reason: `权限拒绝：${toolName} ${result.requested} -> ${result.resolved}。${result.reason}。${tail}`,
     };
   }
 
