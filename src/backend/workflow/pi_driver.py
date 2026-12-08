@@ -92,30 +92,71 @@ def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, 
     return None
 
 
+def _plugin_server_configs(root: Path, tools) -> dict[str, dict]:
+    """Map MCP binding name -> permission/launch cfg from Claude plugins (if any)."""
+    if not getattr(tools, "plugins", None):
+        return {}
+    from harness.tools.claude_plugin import resolve_plugins
+    from harness.tools.claude_plugin.adapter import permissions_as_v5_dict
+
+    out: dict[str, dict] = {}
+    for plugin in resolve_plugins(root, list(tools.plugins)):
+        for server in plugin.mcp_servers:
+            out[server.name] = permissions_as_v5_dict(server)
+    return out
+
+
+def _permission_ids_for_server(name: str, cfg: dict, *, whitelist: list[str] | None) -> list[str]:
+    deny = set(cfg.get("deny_tools") or [])
+    if whitelist:
+        return [f"mcp__{name}__{t}" for t in whitelist if t not in deny]
+    if cfg.get("deny_tools"):
+        ids = [f"mcp__{name}__{t}" for t in (cfg.get("readonly_tools") or []) if t not in deny]
+        ids += [f"mcp__{name}__{t}" for t in (cfg.get("write_tools") or []) if t not in deny]
+        return ids
+    return [f"mcp__{name}__*"]
+
+
 def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     """MCP tool ids granted to this agent, excluding submit.
 
     Verdict agents with no ``mcp_allow`` keep the server's ``readonly_tools``.
     An explicit ``mcp_allow`` list is used as written for every role.
+
+    ``tools.mcp`` reads ``harness/tools/mcp/<id>/v5.yaml``; ``tools.plugins`` reads
+    Claude plugin ``harness.yaml`` supplements via the adapter. Binding names (and
+    thus ``mcp__<server>__*`` ids) stay the ``.mcp.json`` server key.
     """
     spec = node.agents[agent]
     allowed: list[str] = []
+    plugin_cfgs = _plugin_server_configs(root, spec.tools)
+    review_target = bool((node.spec_binding(root, agent).on_enter or {}).get("review_target"))
     for name in spec.tools.mcp:
         if name == layout.WORK_SERVER:
             continue
         cfg_path = root / layout.TOOLS_MCP / name / "v5.yaml"
         cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         whitelist = spec.tools.mcp_allow.get(name)
-        if (node.spec_binding(root, agent).on_enter or {}).get("review_target") and not whitelist and cfg.get("readonly_tools"):
+        if review_target and not whitelist and cfg.get("readonly_tools"):
             whitelist = list(cfg["readonly_tools"])
-        if whitelist:
-            allowed += [f"mcp__{name}__{t}" for t in whitelist if t not in (cfg.get("deny_tools") or [])]
-        elif cfg.get("deny_tools"):
-            allowed += [f"mcp__{name}__{t}" for t in (cfg.get("readonly_tools") or [])]
-            allowed += [f"mcp__{name}__{t}" for t in (cfg.get("write_tools") or [])]
-        else:
-            allowed.append(f"mcp__{name}__*")
+        allowed += _permission_ids_for_server(name, cfg, whitelist=whitelist)
+    for name, cfg in plugin_cfgs.items():
+        if name == layout.WORK_SERVER:
+            continue
+        whitelist = spec.tools.mcp_allow.get(name)
+        if review_target and not whitelist and cfg.get("readonly_tools"):
+            whitelist = list(cfg["readonly_tools"])
+        allowed += _permission_ids_for_server(name, cfg, whitelist=whitelist)
     return allowed
+
+
+def _normalize_mcp_command(root: Path, command, args: list[str]) -> tuple[str, list[str]]:
+    """Rewrite ``uv run python <repo-rel|abs>`` to host interpreter + absolute script."""
+    if command == "uv" and args[:2] == ["run", "python"] and len(args) >= 3:
+        script = Path(args[2])
+        script_abs = script if script.is_absolute() else (root / script)
+        return sys.executable, [str(script_abs), *args[3:]]
+    return str(command), [str(a) for a in args]
 
 
 def effective_file_tools(node, agent: str, *, root: Path) -> list[str]:
@@ -222,10 +263,9 @@ class PiDriver:
                 continue
             cfg_path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
             cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-            args = [str(a) for a in cfg.get("args") or []]
-            command = cfg.get("command")
-            if command == "uv" and args[:2] == ["run", "python"]:
-                command, args = sys.executable, [str(self.root / args[2]), *args[3:]]
+            command, args = _normalize_mcp_command(
+                self.root, cfg.get("command"), [str(a) for a in cfg.get("args") or []]
+            )
             env = {
                 "PYTHONPATH": str(self.root),
                 **openlca_env,
@@ -233,6 +273,30 @@ class PiDriver:
             }
             bindings[name] = {"command": command, "args": args, "env": env,
                               "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000, "exposure": "direct"}
+        # Claude Code plugins → same mcp_bindings channel (variables already expanded).
+        plugin_cfgs = _plugin_server_configs(self.root, agent.tools)
+        for name, cfg in plugin_cfgs.items():
+            if name == layout.WORK_SERVER:
+                continue
+            if name in bindings:
+                raise McpEnvError(
+                    f"MCP binding {name!r} from tools.plugins conflicts with an existing binding"
+                )
+            command, args = _normalize_mcp_command(
+                self.root, cfg.get("command"), [str(a) for a in cfg.get("args") or []]
+            )
+            env = {
+                "PYTHONPATH": str(self.root),
+                **openlca_env,
+                **{k: str(v) for k, v in (cfg.get("env") or {}).items()},
+            }
+            bindings[name] = {
+                "command": command,
+                "args": args,
+                "env": env,
+                "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000,
+                "exposure": "direct",
+            }
         allowed += mcp_permission_tools(self.root, req.node, req.agent)
         return bindings, allowed
 

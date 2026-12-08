@@ -1,5 +1,11 @@
 # 工作流 MCP 工具
 
+## Claude Code plugins（推荐新工具）
+
+新工具按 Claude Code 官方 plugin 布局放在 `harness/tools/plugins/<id>/`。节点用 `tools.plugins` 引用；适配层 `harness/tools/claude_plugin/` 展开为现有 `mcp_bindings` + skill 路径（stdio-only）。权限补充见各包 `harness.yaml`。工具 id 仍为 `mcp__<server>__*`（server 名来自 `.mcp.json`），与 Claude 的 `mcp__plugin_...` 前缀不同，见 `.local/dev-docs/code-dev/claude-plugin-tools.md`。
+
+旧路径 `tools.mcp` + `harness/tools/mcp/<id>/v5.yaml` 继续可用；同一 agent 不可对同一 server 混用两种声明。
+
 ## control_openlca
 
 节点通过 `harness/tools/mcp/control_openlca/v5.yaml` 绑定 openLCA IPC 工具。`readonly_tools` 声明查询、导入预检与读回工具，`write_tools` 声明导入和计算工具。宿主按角色绑定和节点授权下发可见工具。`cleanup_output` 仅供宿主使用。

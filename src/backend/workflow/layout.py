@@ -20,6 +20,7 @@ SPECS = Path("harness/specs")
 KNOWLEDGE = Path("harness/knowledge")
 TOOLS_MCP = Path("harness/tools/mcp")
 TOOLS_SKILLS = Path("harness/tools/skills")
+TOOLS_PLUGINS = Path("harness/tools/plugins")
 WORKFLOWS = Path("harness/workflows")
 NODES = WORKFLOWS / "nodes"
 ORCHESTRATIONS = WORKFLOWS / "orchestrations"

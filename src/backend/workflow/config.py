@@ -44,6 +44,7 @@ class Access(_Strict):
 class Tools(_Strict):
     mcp: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
+    plugins: list[str] = Field(default_factory=list)  # Claude Code plugins under harness/tools/plugins/
     mcp_allow: dict[str, list[str]] = Field(default_factory=dict)
 
 
@@ -561,9 +562,32 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
         raise ConfigError(f"{path}: {exc}") from exc
     _resolve_agents(root, node, path, inline_defs)
     from harness.tools.mcp.config import load_v5_contract
+    from harness.tools.claude_plugin import PluginAdapterError, resolve_plugins
 
-    for agent in node.agents.values():
+    for agent_key, agent in node.agents.items():
+        plugin_servers: dict[str, object] = {}
+        if agent.tools.plugins:
+            try:
+                resolved = resolve_plugins(root, list(agent.tools.plugins))
+            except PluginAdapterError as exc:
+                raise ConfigError(f"{path}: agent {agent_key}: {exc}") from exc
+            for plugin in resolved:
+                for server in plugin.mcp_servers:
+                    plugin_servers[server.name] = server
+                    if set(server.permissions.lifecycle_tools).intersection(
+                        agent.tools.mcp_allow.get(server.name, [])
+                    ):
+                        raise ConfigError(
+                            f"{path}: mcp_allow includes a lifecycle tool for {server.name}"
+                        )
+        overlap = set(agent.tools.mcp).intersection(plugin_servers)
+        if overlap:
+            raise ConfigError(
+                f"{path}: agent {agent_key}: tools.mcp and tools.plugins both bind {sorted(overlap)}"
+            )
         for name in set(agent.tools.mcp) | agent.tools.mcp_allow.keys():
+            if name in plugin_servers:
+                continue
             contract_path = root / layout.TOOLS_MCP / name / "v5.yaml"
             if contract_path.is_file():
                 contract = load_v5_contract(contract_path)

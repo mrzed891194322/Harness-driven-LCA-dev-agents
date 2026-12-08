@@ -117,7 +117,7 @@ class WorkflowService:
                             "gui_model": gui.get("model", ""), "gui_thinking": gui.get("thinking", ""),
                             "thinking": agent.thinking or default_thinking or "模型默认",
                             "submit": legacy_submit_kind(node, name), "spec_id": bound.id, "form": bound.form,
-                            "tools": {"mcp": agent.tools.mcp, "skills": agent.tools.skills},
+                            "tools": {"mcp": agent.tools.mcp, "skills": agent.tools.skills, "plugins": list(getattr(agent.tools, "plugins", []) or [])},
                             # agent-level only (inject step: node.inject + agent.rules); node.inject is on the node card
                             "rules": list(agent.rules),
                             "read": [rel(g) for g in scope.read_globs], "write": [rel(g) for g in scope.write_globs]}
