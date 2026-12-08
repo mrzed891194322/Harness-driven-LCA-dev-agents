@@ -71,14 +71,15 @@ def _visible_mcp_tool_names(allowed_tools: list[str]) -> dict[str, set[str]]:
 
 def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, audit=None) -> str | None:
     """Check host-injected files declared as kind: file by visible MCP servers."""
-    from harness.tools.mcp.config import load_v5_contract
+    from harness.tools._adapter import load_plugin_contract
 
     visible = _visible_mcp_tool_names(allowed_tools)
     for server in visible:
-        cfg_path = root / layout.TOOLS_MCP / server / "v5.yaml"
-        if not cfg_path.is_file():
+        plugin_root = root / layout.TOOLS / server
+        harness_yaml = plugin_root / "harness.yaml"
+        if not harness_yaml.is_file():
             continue
-        contract = load_v5_contract(cfg_path)
+        contract = load_plugin_contract(plugin_root, server)
         for req in contract.requires:
             if not req.env or req.kind != "file":
                 continue
@@ -93,11 +94,11 @@ def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, 
 
 
 def _plugin_server_configs(root: Path, tools) -> dict[str, dict]:
-    """Map MCP binding name -> permission/launch cfg from Claude plugins (if any)."""
+    """Map MCP binding name -> permission/launch cfg from tool plugins (if any)."""
     if not getattr(tools, "plugins", None):
         return {}
-    from harness.tools.claude_plugin import resolve_plugins
-    from harness.tools.claude_plugin.adapter import permissions_as_v5_dict
+    from harness.tools._adapter import resolve_plugins
+    from harness.tools._adapter.adapter import permissions_as_v5_dict
 
     out: dict[str, dict] = {}
     for plugin in resolve_plugins(root, list(tools.plugins)):
@@ -123,23 +124,13 @@ def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
     Verdict agents with no ``mcp_allow`` keep the server's ``readonly_tools``.
     An explicit ``mcp_allow`` list is used as written for every role.
 
-    ``tools.mcp`` reads ``harness/tools/mcp/<id>/v5.yaml``; ``tools.plugins`` reads
-    Claude plugin ``harness.yaml`` supplements via the adapter. Binding names (and
-    thus ``mcp__<server>__*`` ids) stay the ``.mcp.json`` server key.
+    ``tools.plugins`` expands tool plugins under ``harness/tools/<id>/``.
+    Binding names (and ``mcp__<server>__*`` ids) stay the ``.mcp.json`` server key.
     """
     spec = node.agents[agent]
     allowed: list[str] = []
     plugin_cfgs = _plugin_server_configs(root, spec.tools)
     review_target = bool((node.spec_binding(root, agent).on_enter or {}).get("review_target"))
-    for name in spec.tools.mcp:
-        if name == layout.WORK_SERVER:
-            continue
-        cfg_path = root / layout.TOOLS_MCP / name / "v5.yaml"
-        cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-        whitelist = spec.tools.mcp_allow.get(name)
-        if review_target and not whitelist and cfg.get("readonly_tools"):
-            whitelist = list(cfg["readonly_tools"])
-        allowed += _permission_ids_for_server(name, cfg, whitelist=whitelist)
     for name, cfg in plugin_cfgs.items():
         if name == layout.WORK_SERVER:
             continue
@@ -226,12 +217,12 @@ class PiDriver:
         bindings: dict[str, dict[str, Any]] = {}
         allowed: list[str] = []
         server = layout.work_server()
-        from harness.tools.mcp.config import load_v5_contract
+        from harness.tools._adapter import load_plugin_contract
         from harness.tools.shared.spec_runtime.binding import binding_document
         from harness.tools.shared.spec_runtime.work_context import build_work_context
 
-        folder = self.root / layout.TOOLS_MCP / server
-        contract = load_v5_contract(folder / "v5.yaml")
+        folder = self.root / layout.work_plugin_dir()
+        contract = load_plugin_contract(folder, server)
         visible = work_tools(self.root, req.node, req.agent, contract)
         storage = req.workspace / "tmp/pi-workflow" / req.run_id / req.session_key
         storage.mkdir(parents=True, exist_ok=True)
@@ -258,22 +249,6 @@ class PiDriver:
         req.extra["lca_harness_bound"] = True
         allowed.extend(f"mcp__{server}__{tool}" for tool in visible)
         agent = req.node.agents[req.agent]
-        for name in agent.tools.mcp:
-            if name == layout.WORK_SERVER:
-                continue
-            cfg_path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
-            cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
-            command, args = _normalize_mcp_command(
-                self.root, cfg.get("command"), [str(a) for a in cfg.get("args") or []]
-            )
-            env = {
-                "PYTHONPATH": str(self.root),
-                **openlca_env,
-                **{k: str(v) for k, v in (cfg.get("env") or {}).items()},
-            }
-            bindings[name] = {"command": command, "args": args, "env": env,
-                              "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000, "exposure": "direct"}
-        # Claude Code plugins → same mcp_bindings channel (variables already expanded).
         plugin_cfgs = _plugin_server_configs(self.root, agent.tools)
         for name, cfg in plugin_cfgs.items():
             if name == layout.WORK_SERVER:
@@ -464,7 +439,7 @@ class PiDriver:
                     self.live.add(spec.session_key)
                 hashes = {}
                 for name in spec.mcp_bindings:
-                    path = self.root / layout.TOOLS_MCP / name / "v5.yaml"
+                    path = self.root / layout.TOOLS / name / "harness.yaml"
                     if path.is_file():
                         hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
                 work = spec.mcp_bindings.get(layout.WORK_SERVER) or {}

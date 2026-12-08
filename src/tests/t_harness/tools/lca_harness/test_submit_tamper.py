@@ -31,7 +31,7 @@ def test_memory_driver_under_lca_harness_switch(project):
 
 
 def test_non_recovered_retry_clears_first_acceptance(project, monkeypatch):
-    from harness.tools.mcp.lca_harness.main import submit
+    from harness.tools.lca_harness.main import submit
     from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
     node = load_node(project, TRIO)
@@ -172,7 +172,7 @@ def test_archived_submit_host_recheck(project, case):
 @pytest.mark.parametrize("updated,accepted", [("updated text", True), ("", False)])
 def test_artifact_gate_drift(project, monkeypatch, updated, accepted):
     import yaml
-    from harness.tools.mcp.lca_harness.main import submit
+    from harness.tools.lca_harness.main import submit
 
     ref = "harness/workflows/nodes/thin.yaml"
     output = "text/p.md"
@@ -212,7 +212,7 @@ def test_artifact_gate_drift(project, monkeypatch, updated, accepted):
 
 def test_mcp_submit_drops_field_outside_outcome_without_rejection(project, monkeypatch):
     """T1-04 fix: extra known field → accepted with warn, not archived, not logged as a rejection."""
-    from harness.tools.mcp.lca_harness.main import submit
+    from harness.tools.lca_harness.main import submit
     from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 
     node = load_node(project, TRIO)

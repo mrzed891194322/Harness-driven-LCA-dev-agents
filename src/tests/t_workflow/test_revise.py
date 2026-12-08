@@ -112,7 +112,7 @@ def test_revise_loads_with_stage_titles(proj):  # noqa: F811
     assert [(n.id, n.title) for n in nodes] == [("lca-bom-revise", "清单修订"), ("lca-mapping-revise", "映射修订"),
                                                 ("lca-report-revise", "报告修订")]
     assert not any("previous" in r for n in nodes for r in n.requires)
-    assert nodes[2].agents["executor"].tools.mcp == ["control_openlca"]
+    assert nodes[2].agents["executor"].tools.plugins == ["control_openlca"]
 
 
 def test_revise_writes_rev_files_and_allocates_n(proj):  # noqa: F811

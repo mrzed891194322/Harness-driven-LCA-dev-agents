@@ -5,7 +5,7 @@ from pathlib import Path
 
 from backend.workflow.config import load_node
 from backend.workflow.submit_archive import archive_submit
-from harness.tools.mcp.lca_harness.main import submit
+from harness.tools.lca_harness.main import submit
 from harness.tools.shared.spec_runtime.submit_evaluate import _norm
 from harness.tools.shared.spec_runtime.submit_tool import accepted_record
 from tests.t_harness.tools.lca_harness.test_matrix import TRIO, launch, project

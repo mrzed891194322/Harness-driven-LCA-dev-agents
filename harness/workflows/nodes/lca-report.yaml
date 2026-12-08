@@ -9,5 +9,5 @@ produces:
   - {spec: harness/specs/lca-report, path: report/raw, output: raw_dir}
 inject: [rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/interpretation.yaml, rules/lca/openlca.yaml]
 agents:
-  executor: {agent: executor, tools: {mcp: [control_openlca]}}
-  reviewer: {agent: reviewer, tools: {mcp: [control_openlca]}}
+  executor: {agent: executor, tools: {plugins: [control_openlca]}}
+  reviewer: {agent: reviewer, tools: {plugins: [control_openlca]}}

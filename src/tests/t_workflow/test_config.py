@@ -2,7 +2,7 @@ import pytest
 
 from backend.workflow.config import ConfigError, load_node, load_workflow
 from backend.workflow.config import default_flow
-from tests.t_workflow.conftest import make_node, write_yaml, node_ref, spec_ref
+from tests.t_workflow.conftest import install_stub_plugin, make_node, write_yaml, node_ref, spec_ref
 
 EXEC_REVIEW_FLOW = default_flow({"reviewer": 1})
 
@@ -154,12 +154,13 @@ INLINE_EXEC = {"prompt": "按 <plan> 写段落。", "access": {"read": {"knowled
 
 def test_inline_agent_in_node(wf_root):
     """I-50: an agent object with prompt/deliver is an inline agent; other keys are node overrides."""
+    install_stub_plugin(wf_root, "control_openlca", readonly=["health_check"], deny=["cleanup_output"])
     make_node(wf_root, "a", produces=[{"path": "text"}],
-              agents={"executor": {**INLINE_EXEC, "tools": {"mcp": ["control_openlca"]}}, "reviewer": "reviewer"})
+              agents={"executor": {**INLINE_EXEC, "tools": {"plugins": ["control_openlca"]}}, "reviewer": "reviewer"})
     node = load_node(wf_root, node_ref("a"))
     ex = node.agents["executor"]
     assert ex.agent == "" and ex.definition.prompt.startswith("按") and ex.definition.deliver.max_turns == 7
-    assert ex.definition.access.read == {"knowledge": False} and ex.tools.mcp == ["control_openlca"]
+    assert ex.definition.access.read == {"knowledge": False} and ex.tools.plugins == ["control_openlca"]
     assert node.produces[0].spec == spec_ref("paragraph")  # default spec from the inline deliver
 
 
@@ -194,14 +195,15 @@ def test_node_override_does_not_touch_template(wf_root):
     """DESIGN §九: {agent: executor, max_turns, tools} applies to that node only."""
     from backend.workflow.config import load_agent_def
 
+    install_stub_plugin(wf_root, "control_openlca", readonly=["health_check"], deny=["cleanup_output"])
     before = load_agent_def(wf_root, "executor").model_dump()
     tpl_text = (wf_root / "harness/workflows/agents/executor.yaml").read_text(encoding="utf-8")
-    make_node(wf_root, "a", agents={"executor": {"agent": "executor", "max_turns": 3, "tools": {"mcp": ["control_openlca"]},
+    make_node(wf_root, "a", agents={"executor": {"agent": "executor", "max_turns": 3, "tools": {"plugins": ["control_openlca"]},
                                                  "access": {"read": {"knowledge": False}}}, "reviewer": "reviewer"})
     make_node(wf_root, "b", agents={"executor": "executor", "reviewer": "reviewer"})
     a, b = load_node(wf_root, node_ref("a")), load_node(wf_root, node_ref("b"))
     assert a.agents["executor"].max_turns == 3 and b.agents["executor"].max_turns is None
-    assert b.agents["executor"].tools.mcp == [] and b.agents["executor"].access.read == {}
+    assert b.agents["executor"].tools.plugins == [] and b.agents["executor"].access.read == {}
     assert a.agents["executor"].definition.model_dump() == before == b.agents["executor"].definition.model_dump()
     assert a.agents["executor"].definition is not b.agents["executor"].definition
     assert (wf_root / "harness/workflows/agents/executor.yaml").read_text(encoding="utf-8") == tpl_text

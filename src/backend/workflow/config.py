@@ -42,10 +42,9 @@ class Access(_Strict):
 
 
 class Tools(_Strict):
-    mcp: list[str] = Field(default_factory=list)
+    plugins: list[str] = Field(default_factory=list)  # tool plugins under harness/tools/<id>/
     skills: list[str] = Field(default_factory=list)
-    plugins: list[str] = Field(default_factory=list)  # Claude Code plugins under harness/tools/plugins/
-    mcp_allow: dict[str, list[str]] = Field(default_factory=dict)
+    mcp_allow: dict[str, list[str]] = Field(default_factory=dict)  # keys = MCP server names
 
 
     @field_validator("mcp_allow")
@@ -561,8 +560,7 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
     except ValueError as exc:
         raise ConfigError(f"{path}: {exc}") from exc
     _resolve_agents(root, node, path, inline_defs)
-    from harness.tools.mcp.config import load_v5_contract
-    from harness.tools.claude_plugin import PluginAdapterError, resolve_plugins
+    from harness.tools._adapter import PluginAdapterError, resolve_plugins
 
     for agent_key, agent in node.agents.items():
         plugin_servers: dict[str, object] = {}
@@ -580,19 +578,11 @@ def _build_node(root: Path, data: dict, path: Path) -> Node:
                         raise ConfigError(
                             f"{path}: mcp_allow includes a lifecycle tool for {server.name}"
                         )
-        overlap = set(agent.tools.mcp).intersection(plugin_servers)
-        if overlap:
-            raise ConfigError(
-                f"{path}: agent {agent_key}: tools.mcp and tools.plugins both bind {sorted(overlap)}"
-            )
-        for name in set(agent.tools.mcp) | agent.tools.mcp_allow.keys():
-            if name in plugin_servers:
-                continue
-            contract_path = root / layout.TOOLS_MCP / name / "v5.yaml"
-            if contract_path.is_file():
-                contract = load_v5_contract(contract_path)
-                if set(contract.lifecycle_tools).intersection(agent.tools.mcp_allow.get(name, [])):
-                    raise ConfigError(f"{path}: mcp_allow includes a lifecycle tool for {name}")
+        for name in agent.tools.mcp_allow.keys():
+            if name not in plugin_servers and name != layout.WORK_SERVER:
+                raise ConfigError(
+                    f"{path}: agent {agent_key}: mcp_allow key {name!r} has no tools.plugins server"
+                )
     for produce in node.produces:
         if not produce.spec:
             default = next((a.definition.deliver.spec for a in node.agents.values()

@@ -25,6 +25,45 @@ def _as_spec_ref(spec: str) -> str:
     return spec_ref(spec)
 
 
+def install_stub_plugin(root: Path, plugin_id: str, *, server: str | None = None,
+                        readonly=None, write=None, deny=None, timeout: int = 10) -> None:
+    """Minimal tool plugin under harness/tools/<id>/ for workflow unit tests."""
+    import json
+
+    server = server or plugin_id
+    plug = root / "harness/tools" / plugin_id
+    (plug / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+    (plug / ".claude-plugin/plugin.json").write_text(
+        json.dumps({"name": plugin_id.replace("_", "-"), "version": "0.0.1"}),
+        encoding="utf-8",
+    )
+    (plug / ".mcp.json").write_text(
+        json.dumps({
+            "mcpServers": {
+                server: {
+                    "command": "uv",
+                    "args": ["run", "python", "${CLAUDE_PLUGIN_ROOT}/main.py"],
+                }
+            }
+        }),
+        encoding="utf-8",
+    )
+    (plug / "main.py").write_text("print('stub')\n", encoding="utf-8")
+    write_yaml(
+        plug / "harness.yaml",
+        {
+            "servers": {
+                server: {
+                    "readonly_tools": list(readonly or []),
+                    "write_tools": list(write or []),
+                    "deny_tools": list(deny or []),
+                    "tool_timeout_sec": timeout,
+                }
+            }
+        },
+    )
+
+
 def write_yaml(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
@@ -49,7 +88,7 @@ def make_node(root: Path, node_id: str, *, requires=(), produces=(), flow=None, 
 def wf_root(tmp_path: Path) -> Path:
     """A throwaway project root with the real workflow rules and simple specs."""
     root = tmp_path / "proj"
-    shutil.copytree(REPO / "harness/tools/mcp/lca_harness", root / "harness/tools/mcp/lca_harness")
+    shutil.copytree(REPO / "harness/tools/lca_harness", root / "harness/tools/lca_harness")
     shutil.copytree(REPO / "harness/rules", root / "harness/rules")
     shutil.copytree(REPO / "harness/workflows/agents", root / "harness/workflows/agents")
     (root / "harness/knowledge").mkdir(parents=True)

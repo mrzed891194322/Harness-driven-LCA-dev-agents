@@ -1,0 +1,9 @@
+# Harness-only permission / host supplements (not plugin.json manifest)
+servers:
+  pcfbench_ecoinvent:
+    readonly_tools:
+    - search_ecoinvent
+    - inspect_ecoinvent
+    write_tools: []
+    deny_tools: []
+    tool_timeout_sec: 120

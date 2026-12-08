@@ -53,8 +53,8 @@
 ## 四、tools（技能 + MCP）
 | 层面 | 内容 |
 |---|---|
-| harness 目录 | 【已定】`tools/` 只有 `mcp/` 和 `skills/`。能力型知识做成技能（`skills/<名字>/SKILL.md`），角色身份写在 rules/roles。 |
-| 注入 | 【已定】每个 agent 的配置里列出 `tools: {mcp: [...], skills: [...], plugins: [...]}`，宿主只把这些交给它；`plugins` 为 Claude Code plugin id，由适配层展开为 mcp_bindings/skills。【建议】MCP 用 pi 原生 createMcpExtension，由宿主给配置、暴露方式设 direct；有技能的 agent 必须保留读文件工具。【建议】按 agent 设 MCP 工具白名单（如审核者只给 openLCA 查询类工具）。 |
+| harness 目录 | 【已定】`tools/` 下放 tool plugin（`<id>/` 含可选 `.claude-plugin` / `.mcp.json` / `harness.yaml` / `skills/`；布局借鉴 Claude Code plugin 规范）、`shared/` 共享库、`skills/` 产品技能、以及适配层 `_adapter/`。能力型知识做成技能，角色身份写在 rules/roles。 |
+| 注入 | 【已定】每个 agent 的配置里列出 `tools: {plugins: [...], skills: [...]}`，宿主只把这些交给它；`plugins` 为 `harness/tools/<id>/` 下的 tool plugin id，由适配层展开为 mcp_bindings/skills。旧 `tools.mcp` 已移除。【建议】MCP 用 pi 原生 createMcpExtension，由宿主给配置、暴露方式设 direct；有技能的 agent 必须保留读文件工具。【建议】按 agent 设 MCP 工具白名单（如审核者只给 openLCA 查询类工具）。 |
 | 最简起步 | 【已定】先最简：读写文件的基础工具 + openLCA MCP。【建议】openLCA MCP 先由代码编写专家导出工具清单逐个定去留：读、查、在本项目分类内建或改的保留；碰背景库、根目录或删除的去掉或由宿主拦截。旧的 artifact 相关 MCP 看清单再定。之后按顺序加：结构化校验 MCP、格式化操作 MCP、代码执行 MCP（受限 Python，只写本节点目录）。 |
 | GUI | 【已定】agent 卡片“工具”块多选 MCP 和技能。 |
 

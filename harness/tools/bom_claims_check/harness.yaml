@@ -1,0 +1,8 @@
+# Harness-only permission / host supplements (not plugin.json manifest)
+servers:
+  bom_claims_check:
+    readonly_tools:
+    - check_claims
+    write_tools: []
+    deny_tools: []
+    tool_timeout_sec: 30

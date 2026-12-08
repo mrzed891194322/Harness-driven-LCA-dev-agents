@@ -18,9 +18,8 @@ HARNESS_DIRS = ("rules", "specs", "knowledge", "tools", "workflows")
 RULES_GLOBAL = Path("harness/rules/global")
 SPECS = Path("harness/specs")
 KNOWLEDGE = Path("harness/knowledge")
-TOOLS_MCP = Path("harness/tools/mcp")
+TOOLS = Path("harness/tools")
 TOOLS_SKILLS = Path("harness/tools/skills")
-TOOLS_PLUGINS = Path("harness/tools/plugins")
 WORKFLOWS = Path("harness/workflows")
 NODES = WORKFLOWS / "nodes"
 ORCHESTRATIONS = WORKFLOWS / "orchestrations"
@@ -66,6 +65,11 @@ BOM_EXTRACT_WRITE_BOUNDARY_ITEM = (
 # Pi / MCP tool id exposed to the model for harness submit.
 WORK_SERVER = "lca_harness"
 WORK_SERVER_ENV = f"LCA_{LEGACY_WORK_SERVER_ENV}"
+
+
+def work_plugin_dir() -> Path:
+    """Host-bound lca_harness tool plugin directory (repo-relative)."""
+    return TOOLS / WORK_SERVER
 
 
 def work_server() -> str:

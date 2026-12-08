@@ -8,7 +8,7 @@ test('classifies actual supported service entry points', () => {
     ['python3 -m uvicorn backend.api.app:app', 'backend'],
     ['node /r/src/pi-runtime/dist/main.js --listen /r/socket', 'pi-runtime'],
     ['python3 /r/src/scripts/workflow.py', 'orchestrator'],
-    ['uv run python harness/tools/mcp/submit/main.py', 'mcp'],
+    ['uv run python harness/tools/lca_harness/main.py', 'mcp'],
     ['node /r/node_modules/.bin/next dev', 'web'],
     ['next-server (v15.5.27)', 'web'],
     ['"C:\\Program Files\\node.exe" "C:\\repo\\src\\pi-runtime\\dist\\main.js"', 'pi-runtime'],

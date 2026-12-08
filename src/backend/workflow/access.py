@@ -118,10 +118,10 @@ def compute_scope(root: Path, node: Node, agent_key: str, agent_access: Access, 
     if bom_extract:
         read.add(layout.node_feedback_read_glob(ws, node))
     # Path-style tools.skills (repo-root-relative): grant the skill file/dir itself.
-    # Claude plugins also contribute SKILL.md paths under harness/tools/plugins/.
+    # tool plugins also contribute SKILL.md paths under harness/tools/.
     skill_entries = list(agent.tools.skills)
     if getattr(agent.tools, "plugins", None):
-        from harness.tools.claude_plugin import resolve_plugins
+        from harness.tools._adapter import resolve_plugins
 
         for plugin in resolve_plugins(root, list(agent.tools.plugins)):
             skill_entries.extend(plugin.skill_paths)

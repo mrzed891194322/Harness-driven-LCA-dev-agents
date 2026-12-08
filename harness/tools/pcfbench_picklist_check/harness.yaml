@@ -1,0 +1,8 @@
+# Harness-only permission / host supplements (not plugin.json manifest)
+servers:
+  pcfbench_picklist_check:
+    readonly_tools:
+    - check_picklist
+    write_tools: []
+    deny_tools: []
+    tool_timeout_sec: 60

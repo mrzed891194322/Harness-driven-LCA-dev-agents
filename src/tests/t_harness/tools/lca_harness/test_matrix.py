@@ -12,8 +12,8 @@ from backend.workflow.config import Tools, load_node, load_spec
 from backend.workflow.inject import Injector
 from backend.workflow.pi_driver import PiDriver, preflight_mcp_requires
 from backend.workflow.turn import TurnRequest
-from harness.tools.mcp.config import load_v5_contract
-from harness.tools.mcp.lca_harness.main import create_server
+from harness.tools._adapter import load_v5_contract
+from harness.tools.lca_harness.main import create_server
 
 ROOT = Path(__file__).resolve().parents[5]
 EXT = "src/tests/fixtures/workflows/ext/nodes/ext-node.yaml"
@@ -69,7 +69,8 @@ def test_visible_matrix(project, ref, monkeypatch):
 
 @pytest.mark.parametrize("key", ["readonly_tools", "write_tools", "deny_tools", "env", "binding"])
 def test_contract_rejections(tmp_path, key):
-    data = yaml.safe_load((ROOT / "harness/tools/mcp/lca_harness/v5.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "harness/tools/lca_harness/harness.yaml").read_text())
+    data = {"id": "lca_harness", **raw["servers"]["lca_harness"]}
     folder = tmp_path / ("other" if key == "binding" else "lca_harness")
     folder.mkdir()
     if key == "binding":
@@ -78,7 +79,7 @@ def test_contract_rejections(tmp_path, key):
         data[key] = {data["host_env"][0]: "override"}
     else:
         data[key] = ["submit"]
-    path = folder / "v5.yaml"
+    path = folder / "harness.yaml"
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(ValueError):
         load_v5_contract(path)
@@ -124,8 +125,8 @@ def test_session_ready_and_required_files(project):
 
 
 def test_validate_node_outputs(project, monkeypatch):
-    from harness.tools.mcp.lca_harness.main import Work
-    from harness.tools.mcp.lca_harness.tools.validate import validate
+    from harness.tools.lca_harness.main import Work
+    from harness.tools.lca_harness.tools.validate import validate
 
     node = load_node(project, TRIO)
     spec, live = launch(project, node, "reviewer")
@@ -146,9 +147,9 @@ def test_render_to_graph_and_record(project, monkeypatch):
     from backend.workflow.node_graph import NodeContext, NodeGraph
     from backend.workflow.turn import TurnResult
     from backend.workflow.work_record import build_work_record
-    from harness.tools.mcp.lca_harness.main import Work, submit
-    from harness.tools.mcp.lca_harness.tools.render import render
-    from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
+    from harness.tools.lca_harness.main import Work, submit
+    from harness.tools.lca_harness.tools.render import render
+    from harness.tools.lca_harness.tools.scaffold import scaffold
 
     pkg = project / "harness/specs/render-fixture"
     shutil.copytree(project / "harness/specs/exec-handoff", pkg)

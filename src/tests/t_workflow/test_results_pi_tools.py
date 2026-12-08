@@ -195,7 +195,7 @@ def test_launched_result_grants_with_symlink_ancestor(tmp_path, monkeypatch, age
     alias.symlink_to(real, target_is_directory=True)
     ws = alias / "workspace"
     node = load_node(REPO, EXT_NODE)
-    node.agents[agent].tools.mcp = ["bom_claims_check"]
+    node.agents[agent].tools.plugins = ["bom_claims_check"]
     req = TurnRequest(node, agent, 1, "fixture", ws, "offline", f"{node.id}.{agent}", False)
     spec, _ = PiDriver(REPO, MODEL, runtime=_NoRuntime()).launch_spec(req)
     for key, value in spec.mcp_bindings["bom_claims_check"]["env"].items():
@@ -231,7 +231,7 @@ def test_openlca_read_args_use_launched_private_scope(tmp_path, monkeypatch):
 
     ws = tmp_path / "workspace"
     node = load_node(REPO, EXT_NODE)
-    node.agents["calculator"].tools.mcp = ["bom_claims_check"]
+    node.agents["calculator"].tools.plugins = ["bom_claims_check"]
     req = TurnRequest(node, "calculator", 1, "fixture", ws, "test", "ext-node.calculator", False)
     spec, _ = PiDriver(REPO, MODEL, runtime=_NoRuntime()).launch_spec(req)
     env = spec.mcp_bindings["bom_claims_check"]["env"]

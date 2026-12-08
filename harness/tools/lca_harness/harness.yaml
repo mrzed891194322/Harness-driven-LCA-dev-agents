@@ -1,0 +1,36 @@
+# Harness-only permission / host supplements (not plugin.json manifest)
+servers:
+  lca_harness:
+    readonly_tools:
+    - spec_inspect
+    - spec_validate
+    write_tools:
+    - spec_scaffold
+    - spec_render
+    deny_tools: []
+    lifecycle_tools:
+    - submit
+    tool_timeout_sec: 60
+    binding: host
+    host_env:
+    - WORKFLOW_REPO_ROOT
+    - WORKFLOW_WORKSPACE_ROOT
+    - WORKFLOW_WORK_CONTEXT
+    - WORKFLOW_SUBMIT_CONTEXT
+    - WORKFLOW_SPEC_BINDING_FILE
+    - WORKFLOW_SUBMIT_FILE
+    - WORKFLOW_REJECTIONS_FILE
+    - WORKFLOW_READ_GLOBS
+    - WORKFLOW_WRITE_GLOBS
+    - WORKFLOW_DENIED_WRITE_GLOBS
+    - WORKFLOW_DENIED_READ_GLOBS
+    - WORKFLOW_RESULT_READ_GRANTS
+    - WORKFLOW_ARTIFACTS_ROOT
+    - WORKFLOW_RENDER_EVENTS_FILE
+    - PYTHONPATH
+    requires:
+    - env: WORKFLOW_SPEC_BINDING_FILE
+      kind: file
+    - env: WORKFLOW_WORK_CONTEXT
+      kind: file
+    contract_version: 1

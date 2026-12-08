@@ -667,7 +667,7 @@ revise-lca redesign — DONE (2026-10-22, dev only; see `docs/architecture/ARTIF
   get_flow_providers / get_process_details) and pagination note; project_scope note; background entities not copied into
   LCI (already in `mapping.yaml`); preflight → import with same dirs/scope_id/preflight_id/request_id; timeout ≠ cancel,
   get_import_operation, resume_operation_id; calculation raw saved as is; timeout_sec; path-argument scope; cleanup_output.
-- Added to `harness/tools/mcp/control_openlca/main.py` descriptions where missing: health_check "call first, stop on
+- Added to `harness/tools/control_openlca/main.py` descriptions where missing: health_check "call first, stop on
   failure"; query pagination; preflight path scope + preflight_id; import same args + stable request_id + timeout ≠ cancel;
   calculate "save raw unmodified"; batch/validate usage hints. Already covered there: resume_operation_id, timeout_sec,
   get_import_operation after timeout, cleanup_output host-only.
@@ -696,7 +696,7 @@ revise-lca redesign — DONE (2026-10-22, dev only; see `docs/architecture/ARTIF
 - `.local/workflow-agent-models.json` keys are already `<node>.<agent>` (executor|reviewer); serve's file is `{}`, nothing to migrate.
 
 ## I-54 compatibility code removed (destructive rebuild, Du Yuan 2026-10-23)
-- 1/3 old engine: `harness/tools/mcp/control_openlca/workflow_mcp.py` + `mcp.yaml` (pi_driver no longer falls back
+- 1/3 old engine: `harness/tools/control_openlca/workflow_mcp.py` + `mcp.yaml` (pi_driver no longer falls back
   to `mcp.yaml`, only `v5.yaml`), `harness/tools/shared/lca_artifacts/*.py` (only used by workflow_mcp; `templates/`
   kept for revise-report), `legacy_import_lci` / `legacy_clear_category` in control_openlca `workflow.py`;
   proj_init probes `main.py`.
@@ -712,7 +712,7 @@ revise-lca redesign — DONE (2026-10-22, dev only; see `docs/architecture/ARTIF
   numbered sections, `_legacy_conditions`) — they parse user-imported documents, listed for Du Yuan.
 
 ## I-55 simplifications (Du Yuan 2026-10-23)
-- Untracked `harness/tools/host_action`, `harness/tools/mcp/lca_artifacts`, `harness/tools/mcp/spec_mcp` (only
+- Untracked `harness/tools/host_action`, `harness/tools/lca_artifacts`, `harness/tools/spec_mcp` (only
   `__pycache__`) deleted locally (not in git).
 - #3 `handoff_binding` removed: nobody set it; pi-runtime `readHandoff` + transcript summary `handoff` field,
   `HandoffBinding` type, Python contract field and JSON schema property deleted. The verdict lives in
@@ -732,7 +732,7 @@ revise-lca redesign — DONE (2026-10-22, dev only; see `docs/architecture/ARTIF
   the v5 backend). Removed manifest types, `fetchWorkflowManifest`, `workflowNameForMode` / `workflowListItemForMode`
   / `workflowTaskIdForMode`, `stageTitle`, `assignmentTitle`, `resumableStageIds`, `harnessWorkflowDocPath`. /runs
   "从头重跑" picks `mode === "main"` inline.
-- #8 `harness/tools/mcp/control_openlca/README.md` rewritten for v5 (172 → 60 lines): binding (`v5.yaml`, deny
+- #8 `harness/tools/control_openlca/README.md` rewritten for v5 (172 → 60 lines): binding (`v5.yaml`, deny
   `cleanup_output`), tool table, constraints, code locations. Removed the old engine text (workflow_mcp, `utils/`
   layout, `reports/runs/.../raw.json`, whole-lca preset clean, `<role>-<n>` dirs).
 - Plans (no code) for #1 structured activity stream, #2 SessionLaunchSpec single source, #4 control_openlca

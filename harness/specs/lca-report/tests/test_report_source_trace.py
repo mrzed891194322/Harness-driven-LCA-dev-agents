@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from harness.tools.mcp.lca_harness.main import submit
+from harness.tools.lca_harness.main import submit
 from tests.t_harness.spec_runtime.test_lca_p10a_report_package import ReportTurn
 from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
 
