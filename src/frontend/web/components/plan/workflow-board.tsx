@@ -969,7 +969,7 @@ function AgentDetail({ node, agentKey, models, onChange, note, globalRules, onPi
       <FlowSection title={t("wf.tools")} icon={Wrench}>
         <ul className="flow-plain-list">
           <li>{agentKey === "executor" ? t("wf.fileToolsWrite") : t("wf.fileToolsRead")}</li>
-          {agent.tools.mcp.length ? agent.tools.mcp.map((m) => <li key={m}>{t("wf.mcp", { name: m })}</li>) : null}
+          {agent.tools.plugins.length ? agent.tools.plugins.map((m) => <li key={m}>{t("wf.mcp", { name: m })}</li>) : null}
           {agent.tools.skills.length ? agent.tools.skills.map((s) => <li key={s}>{t("wf.skill", { name: s })}</li>) : null}
         </ul>
       </FlowSection>
