@@ -40,7 +40,7 @@
   (bypasses the old injection snapshot enforcement in `PiRuntimeSessionClient`).
 - System prompt = one section `v5_system` (Injector.system). Tools are explicit: executor `read ls grep find write edit`,
   reviewer `read ls grep find write`; no bash (`deny_shell`). PathGuard globs come from `v5.access.compute_scope`.
-- MCP: `harness/tools/mcp/<name>/v5.yaml` (fallback `mcp.yaml`), launched with the host python, `exposure: direct`; the
+- MCP: `harness/tools/mcp/<name>/v5.yaml` (fallback `mcp.yaml`), or Claude plugins via `tools.plugins` → `harness/tools/plugins/<id>/` (adapter expands `${CLAUDE_PLUGIN_*}` then same `mcp_bindings`), launched with the host python, `exposure: direct`; the
   runtime does createMcpExtension + bindExtensions + readiness check before the first prompt.
   `deny_tools` (control_openlca: `cleanup_output`) are never exposed; reviewers get `readonly_tools` only.
 - Fixed `submit` MCP (`harness/tools/mcp/submit/main.py`, bound by the host, not in the catalog): writes

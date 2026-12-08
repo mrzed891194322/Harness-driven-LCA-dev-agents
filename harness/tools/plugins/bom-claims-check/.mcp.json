@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "bom_claims_check": {
+      "command": "uv",
+      "args": ["run", "python", "${CLAUDE_PLUGIN_ROOT}/server.py"]
+    }
+  }
+}

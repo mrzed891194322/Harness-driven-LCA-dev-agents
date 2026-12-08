@@ -1,0 +1,6 @@
+{
+  "name": "bom-claims-check",
+  "version": "1.0.0",
+  "description": "Read-only BOM claims check MCP for harness bom-extract nodes",
+  "keywords": ["lca", "bom", "mcp"]
+}

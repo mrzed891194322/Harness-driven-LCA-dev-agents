@@ -1,3 +1,4 @@
+# Prefer Claude plugin layout: harness/tools/plugins/bom-claims-check (tools.plugins).
 # Thin read-only BOM claims check for bom-extract-02 (warn-only; no auto-delete; no host gate).
 id: bom_claims_check
 command: uv

@@ -216,6 +216,36 @@ def _skill_prompt_path(skill: str) -> tuple[str, str]:
     return f"harness/tools/skills/{raw}/SKILL.md", raw
 
 
+
+def _plugin_skill_entries(root: Path, tools) -> list[str]:
+    """Repo-rel SKILL.md paths contributed by tools.plugins (Claude layout)."""
+    if not getattr(tools, "plugins", None):
+        return []
+    from harness.tools.claude_plugin import resolve_plugins
+
+    paths: list[str] = []
+    seen: set[str] = set()
+    for plugin in resolve_plugins(root, list(tools.plugins)):
+        for rel in plugin.skill_paths:
+            if rel not in seen:
+                seen.add(rel)
+                paths.append(rel)
+    return paths
+
+
+def _effective_skill_entries(root: Path, tools) -> list[str]:
+    """tools.skills plus skills discovered from tools.plugins (deduped)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for skill in list(tools.skills) + _plugin_skill_entries(root, tools):
+        key = (skill or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
 class Injector:
     def __init__(self, root: Path, workspace: Path | None = None) -> None:
         self.root = root
@@ -311,7 +341,7 @@ class Injector:
         report_file_tools = list(file_tools) + [layout.submit_tool()]
         skill_rows: list[dict[str, Any]] = []
         tool_errors: list[dict[str, str]] = []
-        for skill in tools.skills:
+        for skill in _effective_skill_entries(self.root, tools):
             rel, label = _skill_prompt_path(skill)
             path = self.root / rel
             exists = path.is_file()
@@ -348,6 +378,7 @@ class Injector:
                 "label": "工具",
                 "file_tools": report_file_tools,
                 "mcp": list(tools.mcp),
+                "plugins": list(getattr(tools, "plugins", []) or []),
                 "mcp_tools": mcp_tools,
                 "skills": skill_rows,
                 "errors": tool_errors,
@@ -473,18 +504,27 @@ class Injector:
             tool_bits += "、write"  # notes only; scope-limited
         lines = ["# 工具与技能",
                  f"- 文件工具：{tool_bits}；{finish}"]
-        if tools.mcp:
-            lines.append("- MCP：" + "、".join(tools.mcp))
+        mcp_names = list(tools.mcp)
+        if getattr(tools, "plugins", None):
+            from harness.tools.claude_plugin import resolve_plugins
+
+            for plugin in resolve_plugins(self.root, list(tools.plugins)):
+                for server in plugin.mcp_servers:
+                    if server.name not in mcp_names:
+                        mcp_names.append(server.name)
+            lines.append("- plugins：" + "、".join(tools.plugins))
+        if mcp_names:
+            lines.append("- MCP：" + "、".join(mcp_names))
         # Explicit allow-lists are part of the model-facing tool list. Verdict
         # readonly fallback stays in the permission policy only, so roles without
         # mcp_allow (including T1) keep their previous system-prompt line.
-        if any(tools.mcp_allow.get(name) for name in tools.mcp):
+        if any(tools.mcp_allow.get(name) for name in mcp_names):
             from backend.workflow.pi_driver import mcp_permission_tools
 
             listed = mcp_permission_tools(self.root, node, agent)
             if listed:
                 lines.append("- MCP 工具：" + "、".join(listed))
-        for skill in tools.skills:
+        for skill in _effective_skill_entries(self.root, tools):
             rel, label = _skill_prompt_path(skill)
             lines.append(f"- 技能 {label}：`{rel}`（需要时自己读取）")
         parts.append("\n".join(lines))
