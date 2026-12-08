@@ -24,8 +24,7 @@ def proj(tmp_path: Path) -> Path:
         shutil.copytree(REPO / sub, root / sub)
     (root / "harness/knowledge").mkdir(parents=True)
     (root / "harness/tools/skills").mkdir(parents=True)
-    (root / "harness/tools/mcp/control_openlca").mkdir(parents=True)
-    shutil.copy(REPO / "harness/tools/mcp/control_openlca/v5.yaml", root / "harness/tools/mcp/control_openlca/v5.yaml")
+    shutil.copytree(REPO / "harness/tools/control_openlca", root / "harness/tools/control_openlca")
     (root / "workspace").mkdir()
     return root
 
@@ -113,7 +112,7 @@ def test_write_boundary_of_real_lca_nodes(proj):
 def test_full_lca_shape_and_schema_gate(proj):
     wf, nodes = load_workflow(proj, "full-lca")
     assert [n.id for n in nodes] == ["lca-bom", "lca-mapping", "lca-report"]
-    assert nodes[2].agents["executor"].tools.mcp == ["control_openlca"]
+    assert nodes[2].agents["executor"].tools.plugins == ["control_openlca"]
     # bom is first; invalid bom.json never reaches the reviewer
     status, d = _run(proj, "full-lca")
     assert status == "failed"

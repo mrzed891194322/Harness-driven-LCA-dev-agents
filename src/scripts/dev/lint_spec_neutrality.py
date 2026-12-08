@@ -141,7 +141,7 @@ def lint(root: Path = ROOT) -> list[str]:
     forbidden.add(LEGACY_SUBMIT_KIND_ENV)
     grouped = defaultdict(list)
     errors = []
-    for folder in (WORKFLOW, RUNTIME, Path("harness/tools/mcp/lca_harness")):
+    for folder in (WORKFLOW, RUNTIME, Path("harness/tools/lca_harness")):
         for path in sorted((root / folder).rglob("*.py")):
             rel = path.relative_to(root)
             source = path.read_text()

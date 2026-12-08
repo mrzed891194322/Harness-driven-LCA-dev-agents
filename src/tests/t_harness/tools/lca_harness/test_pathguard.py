@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from harness.tools.mcp.lca_harness.pathguard import PathGuard
-from harness.tools.mcp.lca_harness.tools.render import render
-from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
+from harness.tools.lca_harness.pathguard import PathGuard
+from harness.tools.lca_harness.tools.render import render
+from harness.tools.lca_harness.tools.scaffold import scaffold
 
 
 def policy(ws, repo, *, grants=(), rev=0):
@@ -90,7 +90,7 @@ def test_revision_results_scaffold(tmp_path, run_key):
 
 
 def test_declared_write_locks(tmp_path):
-    from harness.tools.mcp.lca_harness.tools import scaffold as scaffold_module
+    from harness.tools.lca_harness.tools import scaffold as scaffold_module
     from unittest.mock import patch
 
     ws = tmp_path / "workspace"

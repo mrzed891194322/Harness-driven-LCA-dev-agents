@@ -16,7 +16,7 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import at_rev
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
-from harness.tools.mcp.lca_harness.main import submit
+from harness.tools.lca_harness.main import submit
 from harness.tools.shared.spec_runtime import receipt_checks
 from harness.tools.shared.spec_runtime.submit_tool import document_to_binding, trusted_spec
 from tests.t_harness.tools.lca_harness.test_matrix import project

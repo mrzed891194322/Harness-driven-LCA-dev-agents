@@ -9,7 +9,7 @@ from tests.t_workflow.conftest import REPO
 
 CAT = "202606-harness-agent-LCA"
 USERS = [
-    "harness/tools/mcp/control_openlca/main.py",
+    "harness/tools/control_openlca/main.py",
     "harness/tools/shared/control_openlca/cleanup_service.py",
 ]
 

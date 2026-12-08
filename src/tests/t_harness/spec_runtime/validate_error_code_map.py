@@ -1,6 +1,6 @@
 """Map HEAD ``schemas.validate()`` messages to §3.6.3 finding codes (§5.6).
 
-Authority: ``harness/tools/mcp/submit/schemas.py`` — same strings live ``validate()`` emits
+Authority: ``harness/tools/submit/schemas.py`` — same strings live ``validate()`` emits
 today; evaluate must stay accept/reject-aligned without replacing validate().
 
 **Limitation (HEAD 50662373):** ``validate()`` has no ``outcome_field_forbidden``; forbidden

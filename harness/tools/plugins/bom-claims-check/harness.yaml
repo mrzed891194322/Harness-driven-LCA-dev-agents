@@ -1,8 +1,0 @@
-# Harness-only permission supplements (not part of Claude Code plugin.json).
-# mcp_allow / role readonly defaults / lca_harness host binding stay in node YAML + host.
-servers:
-  bom_claims_check:
-    readonly_tools: [check_claims]
-    write_tools: []
-    deny_tools: []
-    tool_timeout_sec: 30

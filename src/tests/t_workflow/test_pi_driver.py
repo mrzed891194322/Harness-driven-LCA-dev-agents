@@ -18,7 +18,7 @@ from backend.workflow.pi_driver import (
     is_transient_error,
 )
 from backend.workflow.runner import TurnRequest
-from tests.t_workflow.conftest import REPO, make_node, write_yaml, node_ref, spec_ref
+from tests.t_workflow.conftest import REPO, install_stub_plugin, make_node, write_yaml, node_ref, spec_ref
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
 
@@ -55,14 +55,13 @@ class FakeRuntime:
 
 
 def _setup(root: Path, **agent_extra):
-    (root / "harness/tools/mcp/control_openlca").mkdir(parents=True)
-    write_yaml(root / "harness/tools/mcp/control_openlca/v5.yaml", {
-        "command": "uv", "args": ["run", "python", "harness/tools/mcp/control_openlca/main.py"],
-        "tool_timeout_sec": 10, "deny_tools": ["cleanup_output"],
-        "readonly_tools": ["health_check"], "write_tools": ["import_lci"]})
+    install_stub_plugin(
+        root, "control_openlca",
+        readonly=["health_check"], write=["import_lci"], deny=["cleanup_output"],
+    )
     make_node(root, "n1", produces=[{"spec": spec_ref("paragraph"), "path": "out/p.md"}], agents={
-        "executor": {"agent": "executor", "tools": {"mcp": ["control_openlca"]}, "thinking": "high"},
-        "reviewer": {"agent": "reviewer", "tools": {"mcp": ["control_openlca"]}}})
+        "executor": {"agent": "executor", "tools": {"plugins": ["control_openlca"]}, "thinking": "high"},
+        "reviewer": {"agent": "reviewer", "tools": {"plugins": ["control_openlca"]}}})
     return load_node(root, node_ref("n1"))
 
 
@@ -93,7 +92,7 @@ def test_default_thinking_applies_when_agent_has_none(wf_root):
 
 def test_launch_spec_tools_scopes_and_mcp(wf_root):
     node = _setup(wf_root)
-    contract = Path("harness/tools/mcp/control_openlca/v5.yaml")
+    contract = Path("harness/tools/control_openlca/harness.yaml")
     (wf_root / contract).write_bytes((REPO / contract).read_bytes())
     runtime = FakeRuntime(submit={"status": "done", "summary": "s", "artifacts": ["out/p.md"]})
     d = PiDriver(wf_root, MODEL, runtime=runtime)
@@ -200,7 +199,7 @@ def test_preflight_retries_transient_errors_only(wf_root):
 
 
 def test_submit_mcp_lists_role_specific_tool(wf_root, monkeypatch):
-    from harness.tools.mcp.lca_harness.main import create_server, submit
+    from harness.tools.lca_harness.main import create_server, submit
 
     node = _setup(wf_root)
     driver = PiDriver(wf_root, MODEL, runtime=FakeRuntime())

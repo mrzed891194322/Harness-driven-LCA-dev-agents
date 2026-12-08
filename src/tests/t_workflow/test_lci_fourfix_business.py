@@ -77,7 +77,7 @@ def test_t1_and_01_do_not_gain_the_new_wording() -> None:
             system = inj.system(node, agent)
             for marker in markers:
                 assert marker not in system, (workflow, agent, marker)
-            assert "pcfbench_picklist_check" not in node.agents[agent].tools.mcp
+            assert "pcfbench_picklist_check" not in node.agents[agent].tools.plugins
 
 
 def test_check_permission_is_readonly_on_04(tmp_path: Path) -> None:

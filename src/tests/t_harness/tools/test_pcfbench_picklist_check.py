@@ -170,9 +170,10 @@ def test_tool_source_has_no_material_list() -> None:
     text = (REPO / "harness/tools/shared/pcfbench_picklist_check/validate.py").read_text(encoding="utf-8")
     for word in ("platinum", "palladium", "glycine", "jute", "silicon", "NaCl"):
         assert word.lower() not in text.lower()
-    spec = yaml.safe_load(
-        (REPO / "harness/tools/mcp/pcfbench_picklist_check/v5.yaml").read_text(encoding="utf-8")
+    raw = yaml.safe_load(
+        (REPO / "harness/tools/pcfbench_picklist_check/harness.yaml").read_text(encoding="utf-8")
     )
+    spec = raw["servers"]["pcfbench_picklist_check"]
     assert spec["readonly_tools"] == ["check_picklist"]
     assert spec["write_tools"] == []
     assert spec["deny_tools"] == []

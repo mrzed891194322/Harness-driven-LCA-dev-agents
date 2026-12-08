@@ -21,14 +21,17 @@ RETIRED_SERVER = "spec" + "_mcp"
 
 
 def test_p11_deleted_paths_and_retained_mcps():
-    mcp = ROOT / "harness/tools/mcp"
-    for path in [mcp / name for name in ("submit", RETIRED_SERVER, "lca_artifacts")] + [
+    tools = ROOT / "harness/tools"
+    for path in [tools / "mcp", tools / "plugins"] + [
+        tools / name for name in ("submit", RETIRED_SERVER, "lca_artifacts")
+    ] + [
         ROOT / "harness/tools/shared/lca_artifacts", ROOT / "src/tests/t_harness/tools/submit",
         *(ROOT / f"harness/specs/lca-{kind}.yaml" for kind in ("bom", "mapping", "report")),
     ]:
         assert not path.exists(), path
-    for name in ("bom_claims_check", "pcfbench_ecoinvent", "pcfbench_picklist_check"):
-        assert (mcp / name / "v5.yaml").is_file()
+    for name in ("bom_claims_check", "pcfbench_ecoinvent", "pcfbench_picklist_check", "lca_harness", "control_openlca"):
+        assert (tools / name / "harness.yaml").is_file()
+        assert (tools / name / ".mcp.json").is_file()
     packages = {p.parent.name for folder in ("harness/specs", "src/tests/fixtures/spec_roots/ext")
                 for p in (ROOT / folder).glob("*/spec.yaml")}
     assert packages == {"lca-bom", "lca-mapping", "lca-report", "orchestrate", "exec-handoff",

@@ -182,7 +182,7 @@ def test_t1_reviewer_does_not_gain_search_line() -> None:
     assert "MCP 工具：" not in system
     assert "search_ecoinvent" not in system
     assert node.agents["reviewer"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-review"]
-    assert node.agents["reviewer"].tools.mcp == ["bom_claims_check"]
+    assert node.agents["reviewer"].tools.plugins == ["bom_claims_check"]
     assert node.agents["reviewer"].tools.mcp_allow == {}
     raw = yaml.safe_load(
         (REPO / ".benchmark/bom/harness/workflows/nodes/bom-extract-04.yaml").read_text(encoding="utf-8")

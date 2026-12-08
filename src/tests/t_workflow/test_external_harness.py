@@ -87,9 +87,9 @@ def test_bom_extract_tier_switches():
         assert node.spec_binding(REPO, "orchestrator").id == "orchestrate"
         assert node.is_writer("executor") and node.spec_binding(REPO, "executor").form == "workspace"
         assert node.spec_binding(REPO, "reviewer").on_enter["review_target"]
-        assert node.agents["orchestrator"].tools.mcp == []
-        assert node.agents["executor"].tools.mcp == []
-        assert node.agents["reviewer"].tools.mcp == ["bom_claims_check"]
+        assert node.agents["orchestrator"].tools.plugins == []
+        assert node.agents["executor"].tools.plugins == []
+        assert node.agents["reviewer"].tools.plugins == ["bom_claims_check"]
         assert f"runs/bom-extract-{tier}/reviewer/attempt_<N>/submit.json" in node.agents["orchestrator"].definition.prompt
     for n in (n02, n03, n04):
         assert skip_lang in n[0].rules_skip
@@ -113,7 +113,7 @@ def test_bom_extract_tier_switches():
     s04 = load_spec(REPO, n04[0].produces[0].spec)
     assert s04.checks == []
     assert s04.schema_ == best.schema_  # Host JSON validation is unchanged.
-    assert n01[0].agents["executor"].tools.mcp == []
+    assert n01[0].agents["executor"].tools.plugins == []
     split_rule = "rules/lca/bom-extraction-02-03.yaml"
     for role, skill in (("executor", "bom-claims-flow-02"), ("reviewer", "bom-claims-review-02")):
         assert n02[0].agents[role].rules == ["rules/delivery/read-skills-first.yaml", split_rule]
@@ -144,7 +144,7 @@ def test_bom_extract_tier_switches():
     assert n04[0].agents["executor"].agent.endswith("bom-extract-executor-04.yaml")
     assert n04[0].agents["reviewer"].agent.endswith("bom-extract-reviewer-04.yaml")
     assert n04[0].agents["executor"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-flow-04"]
-    assert n04[0].agents["executor"].tools.mcp == []
+    assert n04[0].agents["executor"].tools.plugins == []
     extraction_04_rule = "rules/lca/bom-extraction-04.yaml"
     assert n04[0].agents["executor"].rules == [
         "rules/delivery/read-skills-first.yaml",
@@ -155,7 +155,7 @@ def test_bom_extract_tier_switches():
         extraction_04_rule,
     ]
     assert n04[0].agents["reviewer"].tools.skills == [".benchmark/bom/harness/tools/skills/bom-claims-review"]
-    assert n04[0].agents["reviewer"].tools.mcp == ["bom_claims_check"]
+    assert n04[0].agents["reviewer"].tools.plugins == ["bom_claims_check"]
     assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
     assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
     assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
@@ -307,13 +307,13 @@ def test_lci_triage_04_mirror_bom_extract_04():
     assert n04[0].spec_binding(REPO, "orchestrator").id == "orchestrate"
     assert n04[0].is_writer("executor") and n04[0].spec_binding(REPO, "executor").form == "workspace"
     assert n04[0].spec_binding(REPO, "reviewer").on_enter["review_target"]
-    assert n04[0].agents["orchestrator"].tools.mcp == []
+    assert n04[0].agents["orchestrator"].tools.plugins == []
     # fourfix-business-20261117: 04 加挂只读 check_picklist，不改变 T1。
-    assert n04[0].agents["executor"].tools.mcp == [
+    assert n04[0].agents["executor"].tools.plugins == [
         "pcfbench_ecoinvent",
         "pcfbench_picklist_check",
     ]
-    assert n04[0].agents["reviewer"].tools.mcp == [
+    assert n04[0].agents["reviewer"].tools.plugins == [
         "pcfbench_ecoinvent",
         "pcfbench_picklist_check",
     ]
@@ -385,7 +385,7 @@ def test_lci_mapping_04_mirror_bom_extract_04():
         ".benchmark/lci/harness/tools/skills/lci-mapping-review",
     ]
     # fourfix-business-20261117: 映射 04 与分流 04 使用同一只读校验。
-    assert n04[0].agents["executor"].tools.mcp == [
+    assert n04[0].agents["executor"].tools.plugins == [
         "pcfbench_ecoinvent",
         "pcfbench_picklist_check",
     ]

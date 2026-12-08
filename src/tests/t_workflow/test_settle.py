@@ -92,7 +92,7 @@ def test_driver_passes_settle_policy_and_logs(wf_root):
 @pytest.fixture
 def bound_submit(wf_root, monkeypatch):
     from backend.workflow.config import load_spec
-    from harness.tools.mcp.lca_harness.main import submit
+    from harness.tools.lca_harness.main import submit
     from harness.tools.shared.spec_runtime.work_context import build_work_context
 
     round_no = 0

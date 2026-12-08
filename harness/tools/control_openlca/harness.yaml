@@ -1,0 +1,20 @@
+# Harness-only permission / host supplements (not plugin.json manifest)
+servers:
+  control_openlca:
+    readonly_tools:
+    - health_check
+    - query_descriptors
+    - query_descriptors_batch
+    - get_process_details
+    - get_flow_providers
+    - validate_providers_batch
+    - preflight_import_lci
+    - get_import_operation
+    - get_model_graph
+    write_tools:
+    - import_lci
+    - calculate_product_system
+    deny_tools:
+    - cleanup_output
+    tool_timeout_sec: 7320
+    contract_version: 1

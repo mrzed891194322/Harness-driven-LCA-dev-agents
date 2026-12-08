@@ -257,9 +257,9 @@ def test_embeddings_cache_not_model_readable() -> None:
 
 def test_lci_triage_04_mcp_mounting() -> None:
     node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-04.yaml")
-    assert node.agents["orchestrator"].tools.mcp == []
+    assert node.agents["orchestrator"].tools.plugins == []
     # fourfix-business-20261117: 04 执行者与审核者加挂只读清单校验，检索 MCP 仍在。
-    assert node.agents["executor"].tools.mcp == [
+    assert node.agents["executor"].tools.plugins == [
         "pcfbench_ecoinvent",
         "pcfbench_picklist_check",
     ]
@@ -276,7 +276,7 @@ def test_lci_triage_04_mcp_mounting() -> None:
 
 def test_lci_triage_01_no_mcp() -> None:
     node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-01.yaml")
-    assert node.agents["executor"].tools.mcp == []
+    assert node.agents["executor"].tools.plugins == []
 
 
 def test_encode_override_used() -> None:
@@ -328,7 +328,7 @@ import sys
 from pathlib import Path
 REPO = Path({str(REPO)!r})
 sys.path.insert(0, str(REPO))
-from harness.tools.mcp.pcfbench_ecoinvent import main as mcp_main
+from harness.tools.pcfbench_ecoinvent import main as mcp_main
 assert mcp_main.mcp.name == "pcfbench_ecoinvent"
 names = {{t.name for t in mcp_main.mcp._tool_manager.list_tools()}}
 assert names == {{"search_ecoinvent", "inspect_ecoinvent"}}
@@ -376,7 +376,7 @@ def test_keyword_default_matches_explicit_25(tmp_path: Path) -> None:
     assert lib.search_combined.__kwdefaults__["max_keyword_search_results"] == 25
     assert lib.search_combined.__kwdefaults__["max_vector_search_results"] == 10
     assert SearchMaterialTracker.search_materials.__defaults__ == (25, 10)
-    from harness.tools.mcp.pcfbench_ecoinvent.main import search_ecoinvent
+    from harness.tools.pcfbench_ecoinvent.main import search_ecoinvent
 
     assert search_ecoinvent.__defaults__ == (25, 10)
 

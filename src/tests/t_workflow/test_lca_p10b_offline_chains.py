@@ -17,10 +17,10 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import rev_path
 from backend.workflow.runner import Runner
 from backend.workflow.work_record import build_work_record
-from harness.tools.mcp.lca_harness.main import Work, submit
-from harness.tools.mcp.lca_harness.tools.render import render
-from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
-from harness.tools.mcp.lca_harness.tools.validate import validate
+from harness.tools.lca_harness.main import Work, submit
+from harness.tools.lca_harness.tools.render import render
+from harness.tools.lca_harness.tools.scaffold import scaffold
+from harness.tools.lca_harness.tools.validate import validate
 from tests.t_workflow.conftest import REPO
 from tests.t_workflow.test_acceptance import PLAN, proj  # noqa: F401 - fixture
 from tests.t_workflow.test_pi_driver import FakeRuntime, MODEL
@@ -118,7 +118,10 @@ class WorkflowRuntime(FakeRuntime):
 @pytest.fixture
 def project(proj, monkeypatch):
     monkeypatch.setenv("OPENLCA_IPC_PORT", "1")
-    shutil.copytree(REPO / "harness/tools/mcp", proj / "harness/tools/mcp", dirs_exist_ok=True)
+    for name in ("lca_harness", "control_openlca", "_adapter", "shared"):
+        src = REPO / "harness/tools" / name
+        if src.is_dir():
+            shutil.copytree(src, proj / "harness/tools" / name, dirs_exist_ok=True)
     return proj
 
 

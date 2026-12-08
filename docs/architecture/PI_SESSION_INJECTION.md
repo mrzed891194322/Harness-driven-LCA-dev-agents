@@ -40,10 +40,10 @@
   (bypasses the old injection snapshot enforcement in `PiRuntimeSessionClient`).
 - System prompt = one section `v5_system` (Injector.system). Tools are explicit: executor `read ls grep find write edit`,
   reviewer `read ls grep find write`; no bash (`deny_shell`). PathGuard globs come from `v5.access.compute_scope`.
-- MCP: `harness/tools/mcp/<name>/v5.yaml` (fallback `mcp.yaml`), or Claude plugins via `tools.plugins` → `harness/tools/plugins/<id>/` (adapter expands `${CLAUDE_PLUGIN_*}` then same `mcp_bindings`), launched with the host python, `exposure: direct`; the
+- MCP: tool plugins via `tools.plugins` → `harness/tools/<id>/` (`.mcp.json` + `harness.yaml`; adapter expands `${CLAUDE_PLUGIN_*}` then same `mcp_bindings`), launched with the host python, `exposure: direct`; the
   runtime does createMcpExtension + bindExtensions + readiness check before the first prompt.
   `deny_tools` (control_openlca: `cleanup_output`) are never exposed; reviewers get `readonly_tools` only.
-- Fixed `submit` MCP (`harness/tools/mcp/submit/main.py`, bound by the host, not in the catalog): writes
+- Fixed `submit` MCP (`harness/tools/submit/main.py`, bound by the host, not in the catalog): writes
   `runs/<node>/<role>/submit.json`; the driver moves it to `submit_round_N.json` after the turn.
 - Resume: a live session is reused; after a host restart an existing session file is reopened with `session.resume` and a
   freshly built launch spec, so tools and MCP are restored (test `test_resume_restores_tools_from_new_launch_spec`).

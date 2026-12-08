@@ -218,10 +218,10 @@ def _skill_prompt_path(skill: str) -> tuple[str, str]:
 
 
 def _plugin_skill_entries(root: Path, tools) -> list[str]:
-    """Repo-rel SKILL.md paths contributed by tools.plugins (Claude layout)."""
+    """Repo-rel SKILL.md paths contributed by tools.plugins (plugin layout)."""
     if not getattr(tools, "plugins", None):
         return []
-    from harness.tools.claude_plugin import resolve_plugins
+    from harness.tools._adapter import resolve_plugins
 
     paths: list[str] = []
     seen: set[str] = set()
@@ -377,7 +377,6 @@ class Injector:
                 "ok": tools_ok,
                 "label": "工具",
                 "file_tools": report_file_tools,
-                "mcp": list(tools.mcp),
                 "plugins": list(getattr(tools, "plugins", []) or []),
                 "mcp_tools": mcp_tools,
                 "skills": skill_rows,
@@ -504,9 +503,9 @@ class Injector:
             tool_bits += "、write"  # notes only; scope-limited
         lines = ["# 工具与技能",
                  f"- 文件工具：{tool_bits}；{finish}"]
-        mcp_names = list(tools.mcp)
+        mcp_names: list[str] = []
         if getattr(tools, "plugins", None):
-            from harness.tools.claude_plugin import resolve_plugins
+            from harness.tools._adapter import resolve_plugins
 
             for plugin in resolve_plugins(self.root, list(tools.plugins)):
                 for server in plugin.mcp_servers:

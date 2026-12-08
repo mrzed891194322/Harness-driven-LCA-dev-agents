@@ -21,10 +21,10 @@ from backend.workflow.pi_driver import PiDriver
 from backend.workflow.revisions import at_rev
 from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
-from harness.tools.mcp.lca_harness.main import Work, submit
-from harness.tools.mcp.lca_harness.tools.render import render
-from harness.tools.mcp.lca_harness.tools.scaffold import scaffold
-from harness.tools.mcp.lca_harness.tools.validate import validate
+from harness.tools.lca_harness.main import Work, submit
+from harness.tools.lca_harness.tools.render import render
+from harness.tools.lca_harness.tools.scaffold import scaffold
+from harness.tools.lca_harness.tools.validate import validate
 from harness.tools.shared.spec_runtime.digest import outputs_digest
 from harness.tools.shared.spec_runtime.package import load_spec_package
 from harness.tools.shared.spec_runtime.submit_evaluate import evaluate

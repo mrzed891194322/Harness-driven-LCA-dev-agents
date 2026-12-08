@@ -78,7 +78,7 @@ def test_preflight_uses_open_database_without_configured_name(tmp_path):
     assert result["database_fingerprint"] and result["preflight_hash"]
 
     with patch.dict(os.environ):
-        from harness.tools.mcp.control_openlca.main import mcp
+        from harness.tools.control_openlca.main import mcp
 
         tools = {tool.name: tool for tool in asyncio.run(mcp.list_tools())}
     common = {"lci_dir", "target_category", "operation_dir", "scope_id", "timeout_sec"}
