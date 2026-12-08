@@ -180,7 +180,7 @@ def test_three_way_merge_changes_disjoint_node_keys(project, tmp_path):
                 value = role
                 if kind == "mapping":
                     budget = "" if revise else ", max_turns: 120"
-                    value = f"{{agent: {role}{budget}, tools: {{mcp: [control_openlca]}}}}"
+                    value = f"{{agent: {role}{budget}, tools: {{plugins: [control_openlca]}}}}"
                 text += f"  {role}: {value}\n"
             base, theirs = tmp_path / "base.yaml", tmp_path / "theirs.yaml"
             base.write_text(text)
