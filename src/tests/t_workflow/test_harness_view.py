@@ -12,6 +12,12 @@ def _copy(tmp_path: Path) -> Path:
     shutil.copytree(REPO / "harness" / "rules", tmp_path / "harness/rules")
     shutil.copytree(REPO / "harness" / "specs", tmp_path / "harness/specs")
     shutil.copytree(REPO / "harness" / "workflows", tmp_path / "harness/workflows")
+    # Nodes reference tools.plugins under harness/tools/<id>/; load_node validates them exist.
+    shutil.copytree(
+        REPO / "harness" / "tools",
+        tmp_path / "harness/tools",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+    )
     return tmp_path
 
 
