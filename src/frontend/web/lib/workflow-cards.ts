@@ -8,7 +8,7 @@ export type WorkflowAgent = {
   gui_thinking?: string;
   /** Presentation label for the submitting role. The bound spec and flow determine its outcomes. */
   submit?: "artifact" | "verdict";
-  tools: { mcp: string[]; skills: string[] };
+  tools: { plugins: string[]; skills: string[] };
   rules: string[];
   read: string[];
   write: string[];
