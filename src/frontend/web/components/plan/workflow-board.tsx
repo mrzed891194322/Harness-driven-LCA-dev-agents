@@ -13,7 +13,18 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { apiFetch } from "../../lib/api";
 import { label } from "../../lib/labels";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
-import { THINKING_LEVELS, presetWorkflows, workflowForMode, type WorkflowNode, type WorkflowCard, type WorkflowRuleCard } from "../../lib/workflow-cards";
+import {
+  THINKING_LEVELS,
+  agentToolPackages,
+  agentToolSkills,
+  nodeDispatchBudget,
+  presetWorkflows,
+  starFlowFromNode,
+  workflowForMode,
+  type WorkflowNode,
+  type WorkflowCard,
+  type WorkflowRuleCard,
+} from "../../lib/workflow-cards";
 
 export type WorkMode = "new" | "revise";
 
@@ -216,7 +227,7 @@ export function WorkflowBoard({
                   onClick={(e) => { e.stopPropagation(); choose({ kind: "node", id: n.id }); }}>
                   <span className="flow-stage-index">{String(index + 1).padStart(2, "0")}</span>
                   <strong>{n.title || n.id}</strong>
-                  <small>{t("wf.maxRoundsShort", { n: n.max_rounds, id: n.id })}</small>
+                  <small>{t("wf.maxRoundsShort", { n: nodeDispatchBudget(n) ?? "—", id: n.id })}</small>
                 </button>
                 <div
                   className="flow-steps"
@@ -401,6 +412,7 @@ function FlowAnchor({
 
 const FLOW_WHEN_KEYS: Record<string, string> = {
   done: "wf.done",
+  passed: "wf.pass",
   blocked: "wf.blocked",
   redo_upstream: "wf.redoUpstream",
   approve: "wf.pass",
@@ -408,9 +420,12 @@ const FLOW_WHEN_KEYS: Record<string, string> = {
   approve_redo_upstream: "wf.approveRedo",
   terminate: "wf.terminate",
   failed: "wf.fail",
+  send: "wf.send",
+  deliver_submit: "wf.deliverSubmit",
+  deliver_blocked: "wf.deliverBlocked",
+  deliver_failed: "wf.deliverFailed",
+  deliver_redo_upstream: "wf.deliverRedo",
 };
-
-const FLOW_TERMINALS = new Set(["done", "failed", "blocked", "redo_upstream"]);
 
 function flowWhenLabel(when: string | null | undefined, t: (k: string, v?: Record<string, string | number>) => string) {
   if (!when) return t("wf.unconditional");
@@ -423,21 +438,28 @@ function mermaidId(raw: string) {
   return /^[0-9]/.test(id) ? `n_${id}` : id || "node";
 }
 
-/** Static mermaid from node YAML flow.edges (no runtime / LangGraph draw). */
+function resolveFlow(node: WorkflowNode) {
+  if (node.flow?.edges?.length) return node.flow;
+  return starFlowFromNode(node);
+}
+
+/** Mermaid for the node's agent graph: v6 star (orchestrator hub) or legacy flow.edges. */
 function flowToMermaid(node: WorkflowNode, t: (k: string, v?: Record<string, string | number>) => string): string {
-  const edges = node.flow?.edges || [];
+  const flow = resolveFlow(node);
+  const edges = flow.edges || [];
   const agents = Object.keys(node.agents);
-  const start = node.flow?.start || agents[0] || "";
+  const start = flow.start || node.orchestrator || agents[0] || "";
   const terminals = new Set<string>();
   for (const e of edges) {
-    if (FLOW_TERMINALS.has(e.to)) terminals.add(e.to);
+    if (!agents.includes(e.to)) terminals.add(e.to);
   }
-  const lines: string[] = ["graph LR"];
+  const lines: string[] = ["graph TD"];
   for (const name of agents) {
-    const primary = node.agents[name]?.submit === "artifact";
+    const kind = node.agents[name]?.kind || "";
+    const primary = kind === "orchestrator" || name === start || node.agents[name]?.submit === "artifact";
     const base = label(name) || name;
-    const title = (primary ? t("wf.primarySuffix", { base }) : base).replace(/"/g, "#quot;");
-    if (primary || name === start) lines.push(`  ${mermaidId(name)}(["${title}"])`);
+    const title = (primary && kind === "orchestrator" ? t("wf.orchSuffix", { base }) : base).replace(/"/g, "#quot;");
+    if (kind === "orchestrator" || name === start) lines.push(`  ${mermaidId(name)}(["${title}"])`);
     else lines.push(`  ${mermaidId(name)}["${title}"]`);
   }
   for (const term of terminals) {
@@ -449,14 +471,16 @@ function flowToMermaid(node: WorkflowNode, t: (k: string, v?: Record<string, str
     lines.push(`  ${mermaidId(e.from)} -->|"${w}"| ${mermaidId(e.to)}`);
   }
   for (const name of agents) {
+    const kind = node.agents[name]?.kind || "";
     const submit = node.agents[name]?.submit;
     const cls =
-      submit === "artifact" || name === "executor" ? "executorCls"
-      : name === "reviewer" || submit === "verdict" ? "reviewerCls"
+      kind === "orchestrator" || name === start ? "orchCls"
+      : kind === "reviewer" || name === "reviewer" || submit === "verdict" ? "reviewerCls"
       : name === "reviser" ? "reviserCls"
       : "executorCls";
     lines.push(`  class ${mermaidId(name)} ${cls}`);
   }
+  lines.push("  classDef orchCls fill:#eef6f1,stroke:#1b5e20,color:#1b5e20,stroke-width:2.5px");
   lines.push("  classDef executorCls fill:#e8f5e9,stroke:#2e7d32,color:#1b5e20,stroke-width:2px");
   lines.push("  classDef reviewerCls fill:#fff3e0,stroke:#ef6c00,color:#e65100,stroke-width:1.5px");
   lines.push("  classDef reviserCls fill:#e3f2fd,stroke:#1565c0,color:#0d47a1,stroke-width:1.5px");
@@ -516,16 +540,15 @@ function AgentTopoPanel({
   onConfigureAgent: (agent: string) => void;
 }) {
   const { t } = useLocale();
-  const start = node.flow?.start || Object.keys(node.agents)[0] || "";
+  const flow = useMemo(() => resolveFlow(node), [node]);
+  const start = flow.start || Object.keys(node.agents)[0] || "";
   const agentOrder = Object.keys(node.agents).sort((a, b) => {
-    const ap = node.agents[a]?.submit === "artifact" ? 0 : 1;
-    const bp = node.agents[b]?.submit === "artifact" ? 0 : 1;
-    if (ap !== bp) return ap - bp;
-    if (a === start) return -1;
-    if (b === start) return 1;
+    const ak = node.agents[a]?.kind === "orchestrator" || a === start ? 0 : node.agents[a]?.kind === "reviewer" ? 2 : 1;
+    const bk = node.agents[b]?.kind === "orchestrator" || b === start ? 0 : node.agents[b]?.kind === "reviewer" ? 2 : 1;
+    if (ak !== bk) return ak - bk;
     return a.localeCompare(b);
   });
-  const chart = useMemo(() => flowToMermaid(node, t), [node]);
+  const chart = useMemo(() => flowToMermaid(node, t), [node, t]);
 
   return (
     <div className="flow-presets-panel">
@@ -547,7 +570,8 @@ function AgentTopoPanel({
         <h4>{t("wf.agents")}</h4>
         <ul className="flow-topo-agent-list" data-testid="flow-topo-agent-list">
           {agentOrder.map((name) => {
-            const primary = node.agents[name]?.submit === "artifact";
+            const kind = node.agents[name]?.kind || "";
+            const primary = kind === "orchestrator" || name === start;
             return (
               <li key={name}>
                 <button
@@ -560,7 +584,7 @@ function AgentTopoPanel({
                 >
                   <strong>{label(name) || name}</strong>
                   {primary ? <span className="flow-topo-primary-badge">{t("wf.mainAgent")}</span> : null}
-                  <small className="settings-meta">{name}{node.agents[name]?.template ? ` · ${node.agents[name].template}` : ""}</small>
+                  <small className="settings-meta">{name}{kind ? ` · ${kind}` : node.agents[name]?.template ? ` · ${node.agents[name].template}` : ""}</small>
                 </button>
               </li>
             );
@@ -825,7 +849,7 @@ function NodeDetail({ node, globalRules, onOpenTopo, onPickRule }: {
   return (
     <section className="flow-detail" data-testid={`flow-node-detail-${node.id}`}>
       <h3>{node.title || node.id}</h3>
-      <p className="settings-meta">{t("wf.maxRounds", { id: node.id, n: node.max_rounds })}</p>
+      <p className="settings-meta">{t("wf.maxRounds", { id: node.id, n: nodeDispatchBudget(node) ?? "—" })}</p>
       <div
         className="flow-block flow-agents-block"
         role="button"
@@ -859,18 +883,22 @@ function NodeDetail({ node, globalRules, onOpenTopo, onPickRule }: {
       </div>
       <FlowSection title={t("wf.inputs")} icon={ArrowDownToLine} collapsible={false}>
         <ul className="flow-path-list">
-          {node.requires.length ? node.requires.map((r) => (
+          {(node.requires || []).length ? (node.requires || []).map((r) => (
             <li key={r}><code className="flow-path-chip">{r}</code></li>
           )) : <li className="flow-empty">{t("common.none")}</li>}
         </ul>
       </FlowSection>
       <FlowSection title={t("wf.outputs")} icon={ArrowUpFromLine} collapsible={false}>
         <ul className="flow-path-list">
-          {node.produces.map((p) => (
-            <li key={p.path}>
-              <code className="flow-path-chip">{p.path}</code>
-            </li>
-          ))}
+          {Object.keys(node.produces?.slots || {}).length ? (
+            Object.entries(node.produces.slots).map(([slot, path]) => (
+              <li key={slot}>
+                <code className="flow-path-chip">{path}</code>
+              </li>
+            ))
+          ) : (
+            <li className="flow-empty">{t("common.none")}</li>
+          )}
         </ul>
       </FlowSection>
       <FlowSection title={t("wf.injectRules")} icon={ScrollText}>
@@ -945,11 +973,16 @@ function AgentDetail({ node, agentKey, models, onChange, note, globalRules, onPi
   const globals = globalRules || [];
   const injected = node.inject || [];
   const ownRules = agent.rules || [];
+  const packages = agentToolPackages(agent);
+  const skills = agentToolSkills(agent);
+  const systemTools = agent.system_tools || [];
+  const reads = agent.read || [];
+  const writes = agent.write || [];
   const hasRules = globals.length > 0 || injected.length > 0 || ownRules.length > 0;
   return (
     <section className="flow-detail" data-testid={`flow-agent-detail-${node.id}-${agentKey}`}>
       <h3>{node.title || node.id} · {label(agentKey)}</h3>
-      <p className="settings-meta">{t("wf.agentMeta", { template: agent.template || t("preview.inline"), model: agent.model })}{agent.thinking ? t("wf.thinkingSuffix", { thinking: agent.thinking }) : ""}</p>
+      <p className="settings-meta">{t("wf.agentMeta", { template: agent.template || agent.kind || t("preview.inline"), model: agent.model })}{agent.thinking ? t("wf.thinkingSuffix", { thinking: agent.thinking }) : ""}</p>
       <FlowSection title={t("wf.model")} icon={Cpu} defaultOpen>
         <select className="flow-model" data-testid="agent-model-select" value={gm} onChange={(e) => void onChange(node.id, agentKey, e.target.value, gt)}>
           <option value="">{t("wf.useDefault")}</option>
@@ -964,18 +997,19 @@ function AgentDetail({ node, agentKey, models, onChange, note, globalRules, onPi
       <FlowSection title={t("wf.perms")} icon={Shield}>
         <h4>{t("wf.readable")}</h4>
         <ul className="flow-path-list">
-          {agent.read.length ? agent.read.map((g) => <li key={g}><code className="flow-path-chip">{g}</code></li>) : <li className="flow-empty">{t("common.none")}</li>}
+          {reads.length ? reads.map((g) => <li key={g}><code className="flow-path-chip">{g}</code></li>) : <li className="flow-empty">{t("common.none")}</li>}
         </ul>
         <h4>{t("wf.writable")}</h4>
         <ul className="flow-path-list">
-          {agent.write.length ? agent.write.map((g) => <li key={g}><code className="flow-path-chip">{g}</code></li>) : <li className="flow-empty">{t("common.none")}</li>}
+          {writes.length ? writes.map((g) => <li key={g}><code className="flow-path-chip">{g}</code></li>) : <li className="flow-empty">{t("common.none")}</li>}
         </ul>
       </FlowSection>
       <FlowSection title={t("wf.tools")} icon={Wrench}>
         <ul className="flow-plain-list">
           <li>{agentKey === "executor" ? t("wf.fileToolsWrite") : t("wf.fileToolsRead")}</li>
-          {agent.tools.plugins.length ? agent.tools.plugins.map((m) => <li key={m}>{t("wf.mcp", { name: m })}</li>) : null}
-          {agent.tools.skills.length ? agent.tools.skills.map((s) => <li key={s}>{t("wf.skill", { name: s })}</li>) : null}
+          {systemTools.map((name) => <li key={`sys-${name}`}>{t("wf.mcp", { name })}</li>)}
+          {packages.map((m) => <li key={m}>{t("wf.mcp", { name: m })}</li>)}
+          {skills.map((s) => <li key={s}>{t("wf.skill", { name: s })}</li>)}
         </ul>
       </FlowSection>
       <FlowSection title={t("wf.rules")} icon={ScrollText}>

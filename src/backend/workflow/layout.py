@@ -38,6 +38,7 @@ INPUT_LCI = INPUT / "lci"
 INPUT_SPECS = INPUT / "specs"
 INPUT_TOOLS = INPUT / "tools"
 INPUT_PREVIOUS = INPUT / "previous"
+INPUT_NOTES_NAME = "reference-notes.json"
 RUNS = WORKSPACE / "runs"
 RUN_META = RUNS / "_run"
 MESSAGES = "messages"
@@ -51,13 +52,14 @@ STAGING_BOM = INPUT_STAGING / "bom"
 STAGING_LCI = INPUT_STAGING / "lci"
 STAGING_PREVIOUS = INPUT_STAGING / "previous"
 STAGING_SETTINGS = INPUT_STAGING / "settings.json"
-STAGING_NOTES_NAME = "reference-notes.json"
+STAGING_NOTES_NAME = INPUT_NOTES_NAME
 
 # Host-bound system tool server (D20): send / deliver / node_status (+ writer helpers).
 CONTROL_SERVER = "harness_control"
 CONTROL_TOOLS = ("send", "deliver", "node_status")
 
-# Upload notes store (GUI PUT /api/references/{name}/note → plan_form); now under staging (D25).
+# Upload notes store (GUI PUT /api/references/{name}/note → plan_form staging;
+# copied to workspace/input/reference-notes.json on fresh start).
 KNOWLEDGE_NOTES_NAME = STAGING_NOTES_NAME
 
 
@@ -136,7 +138,10 @@ def resolve_require(workspace: Path, rel: str) -> Path:
 
 
 def knowledge_upload_notes(root: Path) -> dict[str, str]:
-    """Non-empty upload notes from staging ``reference-notes.json`` (D25)."""
+    """Non-empty upload notes from staging ``reference-notes.json`` (D25).
+
+    Keys are paths relative to ``workspace/input/`` (e.g. ``knowledge/uploads/a.pdf``).
+    """
     path = root / INPUT_STAGING / STAGING_NOTES_NAME
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

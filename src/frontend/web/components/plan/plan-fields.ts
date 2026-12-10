@@ -36,15 +36,39 @@ export function defaultPlanItems(): PlanItem[] {
     { title: "计算基准（功能单位）", content: "" },
     { title: "生命周期范围", content: "" },
     { title: "地域与时间", content: "" },
-    { type: "database", enable: true },
-    { type: "lcia", enable: true, content: "" },
     { title: "关注的环境影响", content: "" },
     { title: "特殊要求", content: "" },
+    { type: "database", enable: false },
+    { type: "lcia", enable: false, content: "" },
   ];
 }
 
 export function isSpecialItem(item: PlanItem): item is PlanSpecialItem {
   return item.type === "database" || item.type === "lcia";
+}
+
+/** Always keep database + lcia as a paired block, pinned after all text items. */
+export function ensureOpenlcaItems(items: PlanItem[]): PlanItem[] {
+  const list = filterValidItems(items);
+  const db = list.find((item): item is PlanSpecialItem => isSpecialItem(item) && item.type === "database");
+  const lcia = list.find((item): item is PlanSpecialItem => isSpecialItem(item) && item.type === "lcia");
+  const enable = db?.enable ?? lcia?.enable ?? false;
+  const withoutSpecials = list.filter((item) => !isSpecialItem(item));
+  return [
+    ...withoutSpecials,
+    {
+      type: "database",
+      enable,
+      title: db?.title,
+      content: db?.content || "",
+    },
+    {
+      type: "lcia",
+      enable,
+      title: lcia?.title,
+      content: lcia?.content || "",
+    },
+  ];
 }
 
 export function itemTitle(item: PlanItem): string {
@@ -73,7 +97,7 @@ export function filterValidItems(raw: unknown): PlanItem[] {
 export function normalizePlanFields(raw: Partial<PlanFields> | null | undefined, fallbackId = "full-lifecycle"): PlanFields {
   const template_id = (raw?.template_id || fallbackId).trim() || fallbackId;
   const items = filterValidItems(raw?.items);
-  return { template_id, items: items.length ? items : defaultPlanItems() };
+  return { template_id, items: ensureOpenlcaItems(items.length ? items : defaultPlanItems()) };
 }
 
 function tryNormalizeItem(raw: unknown): PlanItem | null {
@@ -111,4 +135,13 @@ export function missingPlanFields(fields: PlanFields): string[] {
     if (!item.content.trim()) gaps.push(item.title || "未命名项");
   }
   return gaps;
+}
+
+/** True when the form already has typed content (template switch would wipe it). */
+export function planHasUserContent(fields: PlanFields | null | undefined): boolean {
+  if (!fields?.items?.length) return false;
+  return fields.items.some((item) => {
+    if (isSpecialItem(item)) return Boolean((item.content || "").trim());
+    return Boolean(item.content.trim());
+  });
 }

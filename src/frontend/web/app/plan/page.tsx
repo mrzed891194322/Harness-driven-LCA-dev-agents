@@ -8,7 +8,7 @@ import { ChevronLeft, ChevronRight, ClipboardList, Download, FileText, MessageSq
 import { PreviewBoard } from "../../components/plan/preview-board";
 import { WorkflowBoard } from "../../components/plan/workflow-board";
 import type { PlanFields } from "../../components/plan/plan-fields";
-import { emptyPlanFields, normalizePlanFields } from "../../components/plan/plan-fields";
+import { emptyPlanFields, normalizePlanFields, planHasUserContent } from "../../components/plan/plan-fields";
 import { emptyStudyWork, StudyForm, type StudyWork } from "../../components/plan/study-form";
 import { apiFetch } from "../../lib/api";
 import {
@@ -146,6 +146,7 @@ export default function PlanPage() {
   const [panel, setPanel] = useState<Panel>("fields");
   const [formToken, setFormToken] = useState(0);
   const [planTemplateId, setPlanTemplateId] = useState("full-lifecycle");
+  const [planTemplateSelectKey, setPlanTemplateSelectKey] = useState(0);
   const [planTemplates, setPlanTemplates] = useState<
     { id: string; title: string; title_en?: string; description?: string }[]
   >([]);
@@ -344,6 +345,38 @@ export default function PlanPage() {
       // Success: no bottom-bar status line (errors still use setError).
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : t("plan.templateFail"));
+    }
+  }
+
+  async function applyPlanTemplate(nextId: string) {
+    if (!nextId || nextId === planTemplateId) return;
+    if (planHasUserContent(form) && !window.confirm(t("plan.confirmTemplateSwitch"))) {
+      // Controlled <select> may already show nextId; remount to snap back.
+      setPlanTemplateSelectKey((key) => key + 1);
+      return;
+    }
+    setError("");
+    try {
+      const response = await apiFetch(`/api/plan/templates/${encodeURIComponent(nextId)}`, {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error(await errorMessage(response));
+      const data = (await response.json()) as {
+        id?: string;
+        fields?: PlanFields;
+      };
+      const tid = (data.id || nextId).trim() || nextId;
+      const next = normalizePlanFields(data.fields, tid);
+      if (!next.items.length) throw new Error(t("plan.templateApplyFail"));
+      dirty.current = true;
+      setPlanTemplateId(tid);
+      setForm(next);
+      setFormToken((token) => token + 1);
+      setPanel("fields");
+      setStatus("");
+    } catch (reason) {
+      setPlanTemplateSelectKey((key) => key + 1);
+      setError(reason instanceof Error ? reason.message : t("plan.templateApplyFail"));
     }
   }
 
@@ -629,15 +662,12 @@ export default function PlanPage() {
               <div className="plan-template-pick">
                 <label htmlFor="plan-template-select">{t("plan.templatePick")}</label>
                 <select
+                  key={planTemplateSelectKey}
                   id="plan-template-select"
                   value={planTemplateId}
                   title={t("plan.templatePickHelp")}
                   onChange={(event) => {
-                    const nextId = event.target.value;
-                    setPlanTemplateId(nextId);
-                    dirty.current = true;
-                    setForm((prev) => ({ ...prev, template_id: nextId }));
-                    setFormToken((token) => token + 1);
+                    void applyPlanTemplate(event.target.value);
                   }}
                 >
                   {(planTemplates.length

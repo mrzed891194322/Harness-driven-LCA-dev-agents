@@ -3,6 +3,8 @@
 Sources live outside the workspace:
 - fixed knowledge: ``harness/knowledge/`` → ``input/knowledge/standard/`` (toggle)
 - uploads: ``.local/input-staging/{knowledge,bom,lci}/`` → ``input/knowledge/uploads|bom|lci``
+- notes: ``.local/input-staging/reference-notes.json`` → ``input/reference-notes.json``
+  (keys are paths relative to ``input/``)
 - previous artifacts (revision workflows): ``.local/input-staging/previous/`` → ``input/previous/``
 - plan: ``.local/plan/<plan_file>`` → ``input/plan/``
 - referenced spec templates / tool skills → ``input/specs|tools/``
@@ -20,9 +22,32 @@ from backend.workflow import layout
 _SKIP_NAMES = {".git", "__pycache__", ".DS_Store"}
 # Not fixed knowledge: repo docs/.gitignore and legacy upload dirs (moved to .local/input-staging).
 FIXED_KNOWLEDGE_EXCLUDE = frozenset({".gitignore", "README.md", "inputs", "uploads"})
+_NOTE_KEY_PREFIXES = ("knowledge/", "bom/", "lci/", "previous/", "plan/")
 _HARNESS_PATH = re.compile(
     r"(?:^|[`\"'\s(])(harness/(?:specs|tools)/[A-Za-z0-9_./\-]+)"
 )
+
+
+def _normalize_reference_notes(path: Path) -> dict[str, str]:
+    """Rewrite staging notes so keys are relative to workspace/input/."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    out: dict[str, str] = {}
+    for raw_key, raw_value in payload.items():
+        if not isinstance(raw_key, str) or not isinstance(raw_value, str):
+            continue
+        text = raw_value.strip()
+        if not text:
+            continue
+        key = raw_key.replace("\\", "/").lstrip("/")
+        if not key.startswith(_NOTE_KEY_PREFIXES):
+            key = f"knowledge/uploads/{key}"
+        out[key] = text
+    return out
 
 
 def load_fixed_knowledge_enabled(root: Path) -> bool:
@@ -229,13 +254,18 @@ def copy_inputs_for_run(
         root / layout.STAGING_KNOWLEDGE,
         workspace / "input" / "knowledge" / "uploads",
     )
-    # Notes file travels with uploads
+    # Notes sit at workspace/input/reference-notes.json; keys are paths under input/
     notes_src = root / layout.INPUT_STAGING / layout.STAGING_NOTES_NAME
     if notes_src.is_file():
-        dest = workspace / "input" / "knowledge" / "uploads" / layout.STAGING_NOTES_NAME
+        dest = workspace / "input" / layout.STAGING_NOTES_NAME
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(notes_src, dest)
-        counts["knowledge_uploads"] = int(counts["knowledge_uploads"]) + 1
+        dest.write_text(
+            json.dumps(_normalize_reference_notes(notes_src), ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        counts["reference_notes"] = 1
+    else:
+        counts["reference_notes"] = 0
 
     # Fixed knowledge (toggle). Exclude documentation files (.gitignore, README.md) and the old
     # upload dirs (`inputs/`, `uploads/`) that moved to staging (plan §2.1.9 line 530, S3).
