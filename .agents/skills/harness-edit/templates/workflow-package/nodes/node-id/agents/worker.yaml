@@ -1,0 +1,5 @@
+# 子 agent（worker）：writes 填本节点 produces.slots 的槽位名；每个必需槽位至少被一个 worker 覆盖。
+# prompt（可选）写用户给出的职责要点原文；tools 只能填 harness/tools/ 下现有工具包 id，allow 可按 server 限定工具。
+id: worker
+kind: worker
+writes: [bom_json, bom_md]

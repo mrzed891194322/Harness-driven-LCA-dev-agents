@@ -1,0 +1,4 @@
+# 备用：需要 reviewer 时复制到 nodes/<node>/agents/reviewer.yaml，并把 reviewer 加进 node.yaml 的 agents。
+# reviewer 只读，不写 writes；审核结论用 send intent: review（rework / allow_submit）。
+id: reviewer
+kind: reviewer
