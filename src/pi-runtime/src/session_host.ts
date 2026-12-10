@@ -266,13 +266,13 @@ async function resolveModel(
 
 const MCP_READY_TIMEOUT_MS = 90_000;
 
-/** When settle is active, at least one handoff/submit tool must be visible (preflight exempt has no settle). */
+/** When settle is active, at least one handoff tool (send/deliver) must be visible (preflight exempt has no settle). */
 export function mcpReadyPreflight(
   toolNames: string[],
   turnContext: Record<string, unknown> | undefined,
 ): string | null {
   if (settlePolicyOf(turnContext) === null) return null;
-  return toolNames.some(isHandoffTool) ? null : "missing handoff submit tool";
+  return toolNames.some(isHandoffTool) ? null : "missing handoff send/deliver tool";
 }
 
 /** Fail session creation when a bound MCP server registered no tools (connection failed). */

@@ -86,7 +86,7 @@ test("pathless searches browse artifacts, skip denied roots and fall back to wri
   const notes = path.join(root, "workspace/runs/n/notes");
   for (const readGlobs of [[artifacts], [denied, artifacts], [denied]]) {
     const guard = new PathGuard({
-      sessionKey: "s", cwd: root, readGlobs, writeGlobs: [notes],
+      sessionKey: "s", cwd: root, readGlobs, writeGlobs: [`${notes}/**`],
       deniedReadGlobs: [path.join(artifacts, "_results/**")],
     });
     assert.equal(guard.onToolCall("read", { path: artifacts })?.block, true);
@@ -208,8 +208,8 @@ test("private read exceptions require an explicit host grant inside the deny roo
   const peer = path.join(area, "two");
   const guard = new PathGuard({
     sessionKey: "producer", cwd: root,
-    readGlobs: [art, peer], writeGlobs: [art, own],
-    deniedReadGlobs: [path.join(art, "_results/**")], resultReadGrants: [own],
+    readGlobs: [art, peer], writeGlobs: [`${art}/**`, `${own}/**`],
+    deniedReadGlobs: [path.join(art, "_results/**")], readGrants: [own],
   });
   assert.equal(guard.check("read", path.join(own, "result.json")).allowed, true);
   assert.equal(guard.check("read", path.join(peer, "result.json")).allowed, false);
@@ -242,9 +242,9 @@ test("guarded browsing prunes historical and newly created results on each execu
   put("runs/current/results/authorized.txt", "authorized needle");
   put("runs/current/work/notes.txt", "public needle");
   const guard = new PathGuard({
-    sessionKey: "resumed", cwd: root, readGlobs: [art, runs], writeGlobs: [runs],
+    sessionKey: "resumed", cwd: root, readGlobs: [art, runs], writeGlobs: [`${runs}/**`],
     deniedReadGlobs: [path.join(art, "_results/**"), path.join(runs, "*/results/**")],
-    resultReadGrants: [path.join(runs, "current/results/**")],
+    readGrants: [path.join(runs, "current/results/**")],
   });
   const tools = createGuardedReadTools(root, guard);
   const list = async (dir?: string) => resultText(await tools.ls.execute("ls", { path: dir }, undefined, undefined, undefined!));
@@ -365,4 +365,35 @@ test("ls on an ancestor of allowlisted files lists the readable files (bom-extra
   fs.mkdirSync(path.join(root, "docs"), { recursive: true });
   const other = guard.onToolCall("ls", { path: "docs" });
   assert.match(other!.reason, /读取路径不在允许范围内/);
+});
+
+test("v6 O7: a write glob without /** grants exactly that file, never its parent or siblings", () => {
+  const { root } = setup();
+  const art = path.join(root, "workspace/artifacts");
+  const file = path.join(art, "bom/bom.json");
+  const dir = path.join(art, "mapping/LCI");
+  const g = new PathGuard({ sessionKey: "s", cwd: root, readGlobs: [`${art}/**`], writeGlobs: [file, `${dir}/**`] });
+  assert.equal(g.check("write", file).allowed, true);
+  assert.equal(g.check("write", path.join(art, "bom/other.json")).allowed, false);
+  assert.equal(g.check("write", path.join(art, "bom")).allowed, false);
+  assert.equal(g.check("write", path.join(dir, "processes/a.json")).allowed, true);
+  assert.equal(g.check("write", path.join(art, "mapping/mapping.json")).allowed, false);
+});
+
+test("v6 O5: runs/<wf>/<node>/* is denied except the agent's own dir and message grants", () => {
+  const { root } = setup();
+  const ws = path.join(root, "workspace");
+  const node = path.join(ws, "runs/full-lca/lca-mapping");
+  for (const rel of ["mapper/notes.md", "reviewer/notes.md", "messages/001-orchestrator-to-mapper.json"]) {
+    fs.mkdirSync(path.dirname(path.join(node, rel)), { recursive: true });
+    fs.writeFileSync(path.join(node, rel), "x");
+  }
+  const g = new PathGuard({
+    sessionKey: "s", cwd: root, workspaceRoot: ws,
+    readGlobs: [`${node}/mapper/**`, `${node}/reviewer/notes.md`], writeGlobs: [`${node}/mapper/**`],
+    deniedReadGlobs: [`${node}/*/**`], readGrants: [`${node}/mapper/**`, `${node}/reviewer/notes.md`],
+  });
+  assert.equal(g.check("read", path.join(node, "mapper/notes.md")).allowed, true);
+  assert.equal(g.check("read", path.join(node, "reviewer/notes.md")).allowed, true);
+  assert.equal(g.check("read", path.join(node, "messages/001-orchestrator-to-mapper.json")).allowed, false);
 });

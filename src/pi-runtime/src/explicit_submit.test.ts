@@ -19,6 +19,6 @@ test("settle policy always nudges when submit missing", async () => {
   });
   const result = await guard.beforeSettle();
   assert.ok(result?.continue);
-  assert.match(String(result?.entries?.[0]?.content ?? ""), /submit/);
+  assert.match(String(result?.entries?.[0]?.content ?? ""), /send/);
   fs.rmSync(dir, { recursive: true, force: true });
 });

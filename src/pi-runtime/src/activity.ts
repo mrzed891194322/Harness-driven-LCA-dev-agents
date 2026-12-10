@@ -41,8 +41,9 @@ export function clip(text: string, limit = SUMMARY_LIMIT): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit).trimEnd()}…`;
 }
 
+/** harness-arch-v6 D20: the turn-ending system actions are harness_control ``send`` / ``deliver``. */
 export function isHandoffTool(name: string): boolean {
-  return /(^|__|\.)submit$/.test(name);
+  return /(^|__|\.)(send|deliver)$/.test(name);
 }
 
 /** Keep small scalar args; replace bulky text with its length so records stay small. */

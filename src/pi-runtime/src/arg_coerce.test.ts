@@ -109,7 +109,7 @@ test("installArgCoerceOnSession wires prepareArguments before validation shape",
     parameters: typeof submitParams;
     prepareArguments?: (args: unknown) => unknown;
   } = {
-    name: "mcp__lca_harness__submit",
+    name: "mcp__harness_control__send",
     parameters: submitParams,
   };
   const live: {
@@ -117,7 +117,7 @@ test("installArgCoerceOnSession wires prepareArguments before validation shape",
     parameters: typeof submitParams;
     prepareArguments?: (args: unknown) => unknown;
   } = {
-    name: "mcp__lca_harness__submit",
+    name: "mcp__harness_control__send",
     parameters: submitParams,
   };
   const session = {
@@ -144,7 +144,7 @@ test("SDK: submit receives parsed artifacts and write preserves JSON-looking tex
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const provider = fauxProvider();
-  const submit = "mcp__lca_harness__submit";
+  const submit = "mcp__harness_control__send";
   provider.setResponses([
     fauxAssistantMessage([
       fauxToolCall(submit, { artifacts: '["/tmp/claims.json"]' }),
