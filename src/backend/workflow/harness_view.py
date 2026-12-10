@@ -1,6 +1,6 @@
-"""Read-only view of the v5 harness YAML for the /harness page (I-21).
+"""Read-only view of the harness YAML for the /harness page (I-21, harness-arch-v6).
 
-Four sections: global rules (plus node-level rule folders), roles, specs, workflows (plus node files).
+Three sections: rules, specs, workflows (each workflow package: workflow.yaml, node.yaml, agents/*.yaml).
 Each file comes back with its parsed fields, the raw text, and the load error (message + line) if the
 real loader rejects it. Nothing is written.
 """
@@ -20,7 +20,6 @@ _LINE = re.compile(r"\.ya?ml:(\d+)(?::\d+)?")
 
 SECTIONS = (
     ("rules", "全局规则"),
-    ("agents", "agent"),
     ("specs", "规格"),
     ("workflows", "工作流"),
 )
@@ -60,69 +59,33 @@ def harness_view(root: Path) -> dict[str, Any]:
         for path in sorted((rules_root / folder).glob("*.yaml")):
             rel = path.relative_to(harness).as_posix()
             rules.append(_entry(root, path, folder, lambda rel=rel: config.load_rule(root, rel)))
-    roles = [
-        _entry(root, p, "agents", lambda p=p: config.load_agent_def(root, p.stem))
-        for p in sorted((root / layout.AGENTS).glob("*.yaml"))
-    ]
+    from harness.tools.shared.spec_runtime.package import load_message_package, load_product_package, spec_kind
+
     spec_files: list[Path] = []
     seen_specs: set[str] = set()
-    for base in layout.spec_dirs():  # product + .benchmark listing; stem de-dupe
+    for base in layout.spec_scan_dirs():  # spec packages <dir>/<id>/spec.yaml; stem de-dupe
         folder = root / base
-        if not folder.is_dir():
-            continue
-        for p in sorted(folder.glob("*.yaml")):
-            if p.stem in seen_specs:
-                continue
-            seen_specs.add(p.stem)
-            spec_files.append(p)
-        for p in sorted(folder.glob("*/spec.yaml")):
-            stem = p.parent.name
-            if stem in seen_specs:
-                continue
-            seen_specs.add(stem)
-            spec_files.append(p)
-    specs = [
-        _entry(
-            root,
-            p,
-            "specs",
-            lambda p=p: config.load_spec(
-                root,
-                (p.parent if p.name == "spec.yaml" else p).relative_to(root).as_posix(),
-            ),
-        )
-        for p in spec_files
-    ]
-    orch_files: list[Path] = []
-    seen_orch: set[str] = set()
-    for base in layout.orch_dirs():
-        folder = root / base
-        if not folder.is_dir():
-            continue
-        for p in sorted(folder.glob("*.yaml")):
-            if p.stem in seen_orch:
-                continue
-            seen_orch.add(p.stem)
-            orch_files.append(p)
-    node_files: list[Path] = []
-    seen_nodes: set[str] = set()
-    for base in layout.node_dirs():
-        folder = root / base
-        if not folder.is_dir():
-            continue
-        for p in sorted(folder.glob("*.yaml")):
-            if p.stem in seen_nodes:
-                continue
-            seen_nodes.add(p.stem)
-            node_files.append(p)
-    workflows = [
-        _entry(root, p, "workflows", lambda p=p: config.load_workflow(root, p.stem))
-        for p in orch_files
-    ] + [
-        _entry(root, p, "nodes", lambda p=p: config.load_node(root, p.relative_to(root).as_posix()))
-        for p in node_files
-    ]
-    files = {"rules": rules, "agents": roles, "specs": specs, "workflows": workflows}
+        for p in sorted(folder.glob("*/spec.yaml")) if folder.is_dir() else []:
+            if p.parent.name not in seen_specs:
+                seen_specs.add(p.parent.name)
+                spec_files.append(p)
+
+    def _spec_check(p: Path) -> object:
+        if spec_kind(p.parent) == "message":
+            return load_message_package(root, p.parent)
+        return load_product_package(root, p.parent)
+
+    specs = [_entry(root, p, "specs", lambda p=p: _spec_check(p)) for p in spec_files]
+    workflows: list[dict[str, Any]] = []
+    for wid in config.list_workflows(root):
+        pkg = next(root / b / wid for b in layout.workflow_scan_dirs() if (root / b / wid / layout.WORKFLOW_FILE).is_file())
+        check = lambda wid=wid: config.load_workflow(root, wid)  # noqa: E731 — whole-package load reports file:line
+        workflows.append(_entry(root, pkg / layout.WORKFLOW_FILE, "workflows", check))
+        for node_file in sorted(pkg.glob(f"nodes/*/{layout.NODE_FILE}")):
+            workflows.append(_entry(root, node_file, f"{wid}/nodes", check))
+            for agent_file in sorted((node_file.parent / "agents").glob("*.yaml")):
+                workflows.append(_entry(root, agent_file, f"{wid}/{node_file.parent.name}/agents", check))
+    files = {"rules": rules, "specs": specs, "workflows": workflows}
     return {
         "sections": [{"id": sid, "title": title, "files": files[sid]} for sid, title in SECTIONS],
         "errors": sum(1 for group in files.values() for f in group if f["error"]),

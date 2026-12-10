@@ -4,6 +4,10 @@ Per agent turn: build a SessionLaunchSpec (system prompt, explicit tools, MCP vi
 createMcpExtension with direct exposure + bindExtensions + readiness check, PathGuard scopes
 from v5.access), create or resume the session, run the user prompt, read the submit file.
 pi auto-load is off in the runtime (noContextFiles, no skills/templates, project agentDir).
+
+harness-arch-v6 (§4.5, D18–D20): every turn is compiled from the agent file only. File tools by role
+(orchestrator / reviewer / worker without ``writes`` -> read-only), user tool packages only for sub-agents,
+and the host-bound ``harness_control`` server with the role-filtered system actions.
 """
 from __future__ import annotations
 
@@ -17,8 +21,6 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from backend.core.contracts.session_launch_spec import (
     ModelProfile,
     PermissionPolicy,
@@ -26,35 +28,14 @@ from backend.core.contracts.session_launch_spec import (
     SystemSection,
 )
 from backend.workflow import layout
-from backend.workflow.access import compute_scope, work_tools
-from backend.workflow.config import DEFAULT_MAX_NUDGES, DEFAULT_MAX_REJECTIONS, load_spec
-from backend.workflow.submit_archive import archive_submit
+from backend.workflow.access import compute_scope, system_tools
 from backend.workflow.connection_errors import is_auth_error, is_connection_error
 from backend.workflow.events import EventLog
+from backend.workflow.submit_archive import archive_submit
 from backend.workflow.turn import TurnRequest, TurnResult
 
 FILE_TOOLS_EXEC = ["read", "ls", "grep", "find", "write", "edit"]
-FILE_TOOLS_REVIEW = ["read", "ls", "grep", "find", "write"]
 FILE_TOOLS_READ = ["read", "ls", "grep", "find"]
-
-_EXTRA_PATH_KEYS = {
-    "WORKFLOW_SPEC_BINDING_FILE": ("spec_binding_path", "spec_binding_file"),
-    "WORKFLOW_WORK_CONTEXT": ("work_context_path", "work_context_file"),
-    "WORKFLOW_SUBMIT_CONTEXT": "submit_context_file",
-    "WORKFLOW_REJECTIONS_FILE": "rejections_file",
-}
-
-
-def _extra_path(req: TurnRequest, *keys: str) -> Path | None:
-    for key in keys:
-        val = req.extra.get(key)
-        if val is None:
-            continue
-        if isinstance(val, Path):
-            return val
-        if isinstance(val, str) and val.strip():
-            return Path(val)
-    return None
 
 
 def _visible_mcp_tool_names(allowed_tools: list[str]) -> dict[str, set[str]]:
@@ -93,51 +74,48 @@ def preflight_mcp_requires(root: Path, allowed_tools: list[str], bindings=None, 
     return None
 
 
-def _plugin_server_configs(root: Path, tools) -> dict[str, dict]:
-    """Map MCP binding name -> permission/launch cfg from tool plugins (if any)."""
-    if not getattr(tools, "plugins", None):
+def _plugin_server_configs(root: Path, tools: list[str]) -> dict[str, dict]:
+    """Map MCP binding name -> permission/launch cfg from the agent's tool packages (if any)."""
+    if not tools:
         return {}
     from harness.tools._adapter import resolve_plugins
     from harness.tools._adapter.adapter import permissions_as_v5_dict
 
     out: dict[str, dict] = {}
-    for plugin in resolve_plugins(root, list(tools.plugins)):
+    for plugin in resolve_plugins(root, list(tools)):
         for server in plugin.mcp_servers:
             out[server.name] = permissions_as_v5_dict(server)
     return out
 
 
-def _permission_ids_for_server(name: str, cfg: dict, *, whitelist: list[str] | None) -> list[str]:
+def _permission_ids_for_server(name: str, cfg: dict, *, whitelist: list[str] | None, writer: bool) -> list[str]:
     deny = set(cfg.get("deny_tools") or [])
     if whitelist:
         return [f"mcp__{name}__{t}" for t in whitelist if t not in deny]
-    if cfg.get("deny_tools"):
-        ids = [f"mcp__{name}__{t}" for t in (cfg.get("readonly_tools") or []) if t not in deny]
-        ids += [f"mcp__{name}__{t}" for t in (cfg.get("write_tools") or []) if t not in deny]
-        return ids
+    readonly = [t for t in (cfg.get("readonly_tools") or []) if t not in deny]
+    write = [t for t in (cfg.get("write_tools") or []) if t not in deny]
+    if not writer and (readonly or write):
+        return [f"mcp__{name}__{t}" for t in readonly]  # §4.5 step 4: no write_tools without writes
+    if readonly or write or deny:
+        return [f"mcp__{name}__{t}" for t in readonly + write]
     return [f"mcp__{name}__*"]
 
 
 def mcp_permission_tools(root: Path, node, agent: str) -> list[str]:
-    """MCP tool ids granted to this agent, excluding submit.
+    """User-package MCP tool ids for this agent (none for the orchestrator, D19).
 
-    Verdict agents with no ``mcp_allow`` keep the server's ``readonly_tools``.
-    An explicit ``mcp_allow`` list is used as written for every role.
-
-    ``tools.plugins`` expands tool plugins under ``harness/tools/<id>/``.
-    Binding names (and ``mcp__<server>__*`` ids) stay the ``.mcp.json`` server key.
+    ``tools`` lists tool package ids under ``harness/tools/<id>/``; ``allow`` narrows per server; sub-agents
+    without ``writes`` never get a package's ``write_tools``; ``deny_tools`` are never granted.
     """
-    spec = node.agents[agent]
+    cfg = node.agent(agent)
+    if cfg.kind == "orchestrator":
+        return []
     allowed: list[str] = []
-    plugin_cfgs = _plugin_server_configs(root, spec.tools)
-    review_target = bool((node.spec_binding(root, agent).on_enter or {}).get("review_target"))
-    for name, cfg in plugin_cfgs.items():
-        if name == layout.WORK_SERVER:
+    for name, server in _plugin_server_configs(root, cfg.tools).items():
+        if name == layout.CONTROL_SERVER:
             continue
-        whitelist = spec.tools.mcp_allow.get(name)
-        if review_target and not whitelist and cfg.get("readonly_tools"):
-            whitelist = list(cfg["readonly_tools"])
-        allowed += _permission_ids_for_server(name, cfg, whitelist=whitelist)
+        allowed += _permission_ids_for_server(name, server, whitelist=cfg.allow.get(name),
+                                              writer=node.is_writer(agent))
     return allowed
 
 
@@ -150,19 +128,9 @@ def _normalize_mcp_command(root: Path, command, args: list[str]) -> tuple[str, l
     return str(command), [str(a) for a in args]
 
 
-def effective_file_tools(node, agent: str, *, root: Path) -> list[str]:
-    """File tools from access.write.produces, deliver.submit kind, and results-form agents."""
-    if node.is_writer(agent):
-        return list(FILE_TOOLS_EXEC)
-    if (node.spec_binding(root, agent).on_enter or {}).get("review_target"):
-        return list(FILE_TOOLS_REVIEW)
-    if root is not None:
-        try:
-            if node.spec_binding(root, agent).form == "results":
-                return ["read", "ls", "grep", "find", "write", "edit"]
-        except Exception:  # noqa: BLE001
-            pass
-    return list(FILE_TOOLS_READ)
+def effective_file_tools(node, agent: str, *, root: Path | None = None) -> list[str]:
+    """§4.5 step 3: only a worker with ``writes`` gets write/edit."""
+    return list(FILE_TOOLS_EXEC) if node.is_writer(agent) else list(FILE_TOOLS_READ)
 
 
 # Fast-fail connection errors only. Timeouts and 502/503/504 stay on the graph's single retry.
@@ -204,157 +172,110 @@ class PiDriver:
         for key, value in os.environ.items():
             if key.startswith("OPENLCA_") and str(value).strip():
                 openlca_env[key] = str(value).strip()
-        submit_env: dict[str, str] = {
+        storage = Path(req.extra.get("storage_dir") or
+                       (req.workspace / "tmp/pi-workflow" / req.run_id / req.session_key.replace("/", "__")))
+        storage.mkdir(parents=True, exist_ok=True)
+        context_path = Path(req.extra.get("control_context_path") or storage / "control_context.json")
+        if not context_path.is_file():
+            raise McpEnvError(f"missing control context: {context_path}")
+        control_env: dict[str, str] = {
             "WORKFLOW_REPO_ROOT": str(self.root.resolve()),
             "WORKFLOW_SUBMIT_FILE": str(submit_file),
+            "WORKFLOW_CONTROL_CONTEXT": str(context_path),
+            "WORKFLOW_REJECTIONS_FILE": str(req.extra.get("rejections_file") or
+                                            submit_file.with_name("submit_rejections.jsonl")),
+            "WORKFLOW_RENDER_EVENTS_FILE": str(storage / "render_events.jsonl"),
             "PYTHONPATH": os.pathsep.join(map(str, (self.root, self.root / "src"))),
         }
-        for env_key, extra_keys in _EXTRA_PATH_KEYS.items():
-            keys = (extra_keys,) if isinstance(extra_keys, str) else extra_keys
-            path = _extra_path(req, *keys)
-            if path is not None:
-                submit_env[env_key] = str(path)
-        bindings: dict[str, dict[str, Any]] = {}
-        allowed: list[str] = []
-        server = layout.work_server()
-        from harness.tools._adapter import load_plugin_contract
-        from harness.tools.shared.spec_runtime.binding import binding_document
-        from harness.tools.shared.spec_runtime.work_context import build_work_context
-
-        folder = self.root / layout.work_plugin_dir()
-        contract = load_plugin_contract(folder, server)
-        visible = work_tools(self.root, req.node, req.agent, contract)
-        storage = req.workspace / "tmp/pi-workflow" / req.run_id / req.session_key
-        storage.mkdir(parents=True, exist_ok=True)
-        binding_path = Path(submit_env.get("WORKFLOW_SPEC_BINDING_FILE", storage / "spec_binding.json"))
-        context_path = Path(submit_env.get("WORKFLOW_WORK_CONTEXT", storage / "work_context.json"))
-        if "WORKFLOW_SPEC_BINDING_FILE" not in submit_env:
-            doc = binding_document(self.root, req.node, req.agent)
-            binding_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
-        if "WORKFLOW_WORK_CONTEXT" in submit_env:
-            context = json.loads(context_path.read_text(encoding="utf-8"))
-        else:
-            doc = json.loads(binding_path.read_text(encoding="utf-8"))
-            context = build_work_context(self.root, req.workspace, req.node, req.agent, specs={},
-                                         round_no=req.attempt, binding_doc=doc)
-        context["visible_work_tools"] = visible
-        context_path.write_text(json.dumps(context, ensure_ascii=False), encoding="utf-8")
-        submit_env.update(WORKFLOW_SPEC_BINDING_FILE=str(binding_path), WORKFLOW_WORK_CONTEXT=str(context_path),
-                          WORKFLOW_SUBMIT_CONTEXT=str(context_path),
-                          WORKFLOW_REJECTIONS_FILE=str(_extra_path(req, "rejections_file") or
-                                                       submit_file.with_name("submit_rejections.jsonl")),
-                          WORKFLOW_RENDER_EVENTS_FILE=str(storage / "render_events.jsonl"))
-        bindings[server] = {"command": sys.executable, "args": [str(folder / "main.py")],
-                                    "env": submit_env, "timeout_ms": 60_000, "exposure": "direct"}
-        req.extra["lca_harness_bound"] = True
-        allowed.extend(f"mcp__{server}__{tool}" for tool in visible)
-        agent = req.node.agents[req.agent]
-        plugin_cfgs = _plugin_server_configs(self.root, agent.tools)
-        for name, cfg in plugin_cfgs.items():
-            if name == layout.WORK_SERVER:
-                continue
-            if name in bindings:
-                raise McpEnvError(
-                    f"MCP binding {name!r} from tools.plugins conflicts with an existing binding"
+        server = layout.CONTROL_SERVER
+        folder = self.root / layout.control_plugin_dir()
+        visible = system_tools(self.root, req.node, req.agent)
+        bindings: dict[str, dict[str, Any]] = {
+            server: {"command": sys.executable, "args": [str(folder / "main.py")], "env": control_env,
+                     "timeout_ms": 120_000, "exposure": "direct"},
+        }
+        allowed = [f"mcp__{server}__{tool}" for tool in visible]
+        cfg = req.node.agent(req.agent)
+        if cfg.kind != "orchestrator":
+            for name, pcfg in _plugin_server_configs(self.root, cfg.tools).items():
+                if name in bindings:
+                    raise McpEnvError(f"MCP binding {name!r} from tools conflicts with an existing binding")
+                command, args = _normalize_mcp_command(
+                    self.root, pcfg.get("command"), [str(a) for a in pcfg.get("args") or []]
                 )
-            command, args = _normalize_mcp_command(
-                self.root, cfg.get("command"), [str(a) for a in cfg.get("args") or []]
-            )
-            env = {
-                "PYTHONPATH": str(self.root),
-                **openlca_env,
-                **{k: str(v) for k, v in (cfg.get("env") or {}).items()},
-            }
-            bindings[name] = {
-                "command": command,
-                "args": args,
-                "env": env,
-                "timeout_ms": int(cfg.get("tool_timeout_sec", 60)) * 1000,
-                "exposure": "direct",
-            }
+                env = {
+                    "PYTHONPATH": str(self.root),
+                    **openlca_env,
+                    **{k: str(v) for k, v in (pcfg.get("env") or {}).items()},
+                }
+                bindings[name] = {
+                    "command": command,
+                    "args": args,
+                    "env": env,
+                    "timeout_ms": int(pcfg.get("tool_timeout_sec", 60)) * 1000,
+                    "exposure": "direct",
+                }
         allowed += mcp_permission_tools(self.root, req.node, req.agent)
         return bindings, allowed
 
     # ---------- launch spec ----------
     def launch_spec(self, req: TurnRequest) -> tuple[SessionLaunchSpec, Path]:
         ws = req.workspace
-        node_dir = layout.node_dir(ws, req.node.run_key)
-        agent_dir = node_dir / req.agent
-        # Agent node dirs hold submit.json / notes; never leave a file at this path (smoke: reviewer wrote "notes").
+        node, agent = req.node, req.agent
+        cfg = node.agent(agent)
+        agent_dir = layout.agent_dir(ws, node.run_path, agent)
         if agent_dir.is_file():
             agent_dir.unlink()
         agent_dir.mkdir(parents=True, exist_ok=True)
         submit_file = agent_dir / "submit.json"  # stable path: a live session keeps its MCP env
-        agent_access = req.node.agents[req.agent].definition.access
-        scope = compute_scope(self.root, req.node, req.agent, agent_access, workspace=ws)
-        # compute_scope uses root/workspace; remap if the runner uses another workspace
+        scope = compute_scope(self.root, node, agent, workspace=ws,
+                              message_grants=list(req.extra.get("message_grants") or []))
         default_ws = str(self.root / layout.WORKSPACE)
         remap = (lambda g: g.replace(default_ws, str(ws), 1)) if str(ws) != default_ws else (lambda g: g)
         bindings, mcp_allowed = self._mcp_bindings(req, submit_file)
-        storage = ws / "tmp/pi-workflow" / req.run_id / req.session_key
-        from backend.workflow.config import DEFAULT_MAX_TURNS
-        deliver = req.node.agents[req.agent].definition.deliver
-        rejections_path = _extra_path(req, "rejections_file") or (agent_dir / "submit_rejections.jsonl")
-        art_root = layout.artifacts_root_for_submit(ws, req.node)
+        storage = Path(req.extra.get("storage_dir") or
+                       (ws / "tmp/pi-workflow" / req.run_id / req.session_key.replace("/", "__")))
+        rejections_path = Path(req.extra.get("rejections_file") or (agent_dir / "submit_rejections.jsonl"))
         scope_env = {
             "WORKFLOW_WORKSPACE_ROOT": str(ws.absolute()),
             "WORKFLOW_DENIED_READ_GLOBS": json.dumps([remap(g) for g in scope.denied_read_globs]),
-            "WORKFLOW_RESULT_READ_GRANTS": json.dumps([remap(g) for g in scope.result_read_grants]),
+            "WORKFLOW_READ_GRANTS": json.dumps([remap(g) for g in scope.read_grants]),
             "WORKFLOW_READ_GLOBS": json.dumps([remap(g) for g in scope.read_globs]),
             "WORKFLOW_WRITE_GLOBS": json.dumps([remap(g) for g in scope.write_globs]),
             "WORKFLOW_DENIED_WRITE_GLOBS": json.dumps([remap(g) for g in scope.denied_write_globs]),
-            "WORKFLOW_ARTIFACTS_ROOT": str(art_root),
+            "WORKFLOW_ARTIFACTS_ROOT": str(ws / "artifacts"),
         }
         for binding in bindings.values():
             binding["env"] = {**binding["env"], **scope_env}
         if "pcfbench_ecoinvent" in bindings:
-            from backend.workflow.pcfbench_ecoinvent_env import enrich_pcfbench_ecoinvent_binding
-
-            state_file = agent_dir / "pcfbench_ecoinvent_tracker.json"
-            enrich_pcfbench_ecoinvent_binding(
-                bindings["pcfbench_ecoinvent"],
-                project_root=self.root,
-                state_file=state_file,
+            from backend.workflow.pcfbench_ecoinvent_env import (
+                enrich_pcfbench_ecoinvent_binding,
             )
+
+            enrich_pcfbench_ecoinvent_binding(bindings["pcfbench_ecoinvent"], project_root=self.root,
+                                              state_file=agent_dir / "pcfbench_ecoinvent_tracker.json")
         check_mcp_env(bindings)
-        # Writers get exec tools; verdict gets notes write; primary non-writer (orch) read-only.
-        file_tools = effective_file_tools(req.node, req.agent, root=self.root)
+        file_tools = effective_file_tools(node, agent, root=self.root)
         system = req.extra.get("system", "")
-        max_turns = req.node.agents[req.agent].max_turns or (deliver.max_turns if deliver else DEFAULT_MAX_TURNS)
-        timeout_min = deliver.timeout_min if deliver else 120.0
-        max_nudges = deliver.max_nudges if deliver else DEFAULT_MAX_NUDGES
-        max_rejections = deliver.max_rejections if deliver else DEFAULT_MAX_REJECTIONS
-        same_tool_limit = req.node.flow.same_tool_limit
-        settle = {"node": req.node.id, "agent": req.agent, "submit_file": str(submit_file),
-                  "max_nudges": max_nudges, "max_turns": max_turns, "timeout_min": timeout_min,
-                  "max_rejections": max_rejections,
+        settle = {"node": node.id, "workflow": node.workflow, "agent": agent, "submit_file": str(submit_file),
+                  "max_nudges": cfg.max_nudges, "max_turns": cfg.max_turns, "timeout_min": cfg.timeout_min,
+                  "max_rejections": cfg.max_rejections,
                   "rejections_file": str(rejections_path),
                   "model_retry_delays_s": model_retry_delays_s(),
                   "require_submit": True,
-                  "same_tool_limit": 0 if same_tool_limit is None else int(same_tool_limit)}
-        # T2/T3 01 and 04 only. Turn 100 may end on a natural stop; toolUse still aborts.
-        # T1 keeps the inclusive max_turns abort.
-        if req.node.id in _T2_T3_TERMINAL_TURN_NODES:
-            settle["max_turns_allow_terminal_turn"] = True
-        if req.attempt > 1 and (req.node.spec_binding(self.root, req.agent).on_enter or {}).get("review_target"):
-            settle["nudge_text"] = (
-                f"复审回合：上轮 verdict 不算本回合交付；请重读当前产物后再次调用 {layout.submit_tool()}。"
-            )
-        read_globs = [remap(g) for g in scope.read_globs]
-        if not layout.node_uses_run_deliverables(req.node):
-            read_globs.append(str(self.root / layout.RULES_GLOBAL) + "/**")
+                  "same_tool_limit": 0 if node.budget.same_tool_limit is None else int(node.budget.same_tool_limit)}
         spec = SessionLaunchSpec(
             run_id=req.run_id,
-            node=req.node.id,
-            rev=req.node.rev,
-            agent=req.agent,
+            workflow=node.workflow,
+            node=node.id,
+            rev=node.rev,
+            agent=agent,
             attempt=req.attempt,
             session_key=f"wf:{req.run_id}:{req.session_key}",
             model_profile=self.model,
             system_sections=[SystemSection(id="workflow_system", content=system, source_hash=_sha(system))],
-            turn_context={"engine": "workflow", "node": req.node.id, "rev": req.node.rev, "attempt": req.attempt,
-                          "workspace_root": str(ws.absolute()),
-                          "settle": settle},
+            turn_context={"engine": "workflow", "workflow": node.workflow, "node": node.id, "rev": node.rev,
+                          "attempt": req.attempt, "workspace_root": str(ws.absolute()), "settle": settle},
             knowledge_bindings=[],
             resource_bindings={
                 "project_root": str(self.root.resolve()),
@@ -363,10 +284,10 @@ class PiDriver:
             mcp_bindings=bindings,
             permission_policy=PermissionPolicy(
                 allowed_tools=file_tools + mcp_allowed,
-                allowed_read_globs=read_globs,
+                allowed_read_globs=[remap(g) for g in scope.read_globs],
                 allowed_write_globs=[remap(g) for g in scope.write_globs],
                 denied_read_globs=[remap(g) for g in scope.denied_read_globs],
-                result_read_grants=[remap(g) for g in scope.result_read_grants],
+                read_grants=[remap(g) for g in scope.read_grants],
                 denied_write_globs=[remap(g) for g in scope.denied_write_globs],
                 deny_shell=True,
             ),
@@ -375,16 +296,15 @@ class PiDriver:
                 "session_file": str((storage / "session.jsonl").resolve()),
             },
         )
-        agent = req.node.agents[req.agent]
         base = self.model
-        if agent.model and agent.model != getattr(self.model, "profile_id", None):
+        if cfg.model and cfg.model != getattr(self.model, "profile_id", None):
             from backend.core.runtime.model_profiles import resolve_model_profile
 
-            base = resolve_model_profile(agent.model, project_root=self.root)  # per-agent model (/plan)
+            base = resolve_model_profile(cfg.model, project_root=self.root)  # per-agent model (/plan)
             spec.model_profile = base
         from backend.core.agents.assignment_models import load_default_thinking
 
-        chosen = agent.thinking or load_default_thinking(self.root) or str(base.parameters.get("thinking") or "")
+        chosen = cfg.thinking or load_default_thinking(self.root) or str(base.parameters.get("thinking") or "")
         if chosen:
             spec.model_profile = ModelProfile(**{**base.__dict__, "parameters": {
                 **base.parameters, "thinking": chosen}})
@@ -410,7 +330,8 @@ class PiDriver:
         force_recovered = False
         connection_attempt = 0
         while True:
-            events = EventLog(req.workspace).bind(node=req.node.id, rev=req.node.rev, agent=req.agent,
+            events = EventLog(req.workspace).bind(workflow=req.node.workflow, node=req.node.id, rev=req.node.rev,
+                                                  agent=req.agent,
                                                   attempt=req.attempt, step=req.step or None)
             spec, submit_file = self.launch_spec(req)
             requires = []
@@ -420,11 +341,11 @@ class PiDriver:
             recovered = (was_live or force_recovered) and submit_file.is_file()
             if not recovered:
                 submit_file.unlink(missing_ok=True)
-                work_env = spec.mcp_bindings.get(layout.WORK_SERVER, {}).get("env", {})
-                if bind_file := work_env.get("WORKFLOW_SPEC_BINDING_FILE"):
-                    from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+                control_env = spec.mcp_bindings.get(layout.CONTROL_SERVER, {}).get("env", {})
+                if ctx_file := control_env.get("WORKFLOW_CONTROL_CONTEXT"):
+                    from harness.tools.harness_control.control import accepted_record
 
-                    accepted_record(Path(bind_file), req.attempt).unlink(missing_ok=True)
+                    accepted_record(Path(ctx_file), req.attempt).unlink(missing_ok=True)
             rejections = submit_file.with_name("submit_rejections.jsonl")
             seen_rejections = _count_lines(rejections)
             payload = {"launch_spec": spec.to_dict()}
@@ -442,18 +363,15 @@ class PiDriver:
                     path = self.root / layout.TOOLS / name / "harness.yaml"
                     if path.is_file():
                         hashes[name] = hashlib.sha256(path.read_bytes()).hexdigest()
-                work = spec.mcp_bindings.get(layout.WORK_SERVER) or {}
-                path = work.get("env", {}).get("WORKFLOW_SPEC_BINDING_FILE")
-                if path:
-                    doc = json.loads(Path(path).read_text(encoding="utf-8"))
-                else:
-                    from harness.tools.shared.spec_runtime.binding import binding_document
-
-                    doc = binding_document(self.root, req.node, req.agent)
+                control_ctx = {}
+                ctx_file = (spec.mcp_bindings.get(layout.CONTROL_SERVER) or {}).get("env", {}).get(
+                    "WORKFLOW_CONTROL_CONTEXT")
+                if ctx_file and Path(ctx_file).is_file():
+                    control_ctx = json.loads(Path(ctx_file).read_text(encoding="utf-8"))
                 events.emit("session_ready", requires=requires, mcp_v5_sha256=hashes,
-                            spec_id=doc.get("spec", {}).get("id"), form=doc.get("spec", {}).get("form"),
-                            binding_hash=doc.get("binding_hash"), session_key=spec.session_key, tools=spec.permission_policy.allowed_tools,
-                            mcp=sorted(spec.mcp_bindings))
+                            spec_id=req.node.produces.spec, agent_kind=req.node.kind(req.agent),
+                            binding_hash=control_ctx.get("tools_hash"), session_key=spec.session_key,
+                            tools=spec.permission_policy.allowed_tools, mcp=sorted(spec.mcp_bindings))
                 self.active = spec.session_key
                 streamed = self._stream_settle(spec.session_key, req, events)
                 try:
@@ -563,7 +481,9 @@ class PiDriver:
         for ref in models or []:
             if ref and ref != getattr(self.model, "profile_id", None) and ref not in [t.profile_id for t in targets]:
                 try:
-                    from backend.core.runtime.model_profiles import resolve_model_profile
+                    from backend.core.runtime.model_profiles import (
+                        resolve_model_profile,
+                    )
 
                     targets.append(resolve_model_profile(ref, project_root=self.root))
                 except Exception as exc:  # noqa: BLE001
@@ -585,7 +505,8 @@ class PiDriver:
         key = f"wf:preflight:{uuid.uuid4().hex[:8]}"
         storage = workspace / "tmp" / "pi-workflow" / "preflight"
         spec = SessionLaunchSpec(
-            run_id="preflight", node="preflight", rev=0, agent="executor", attempt=1, session_key=key,
+            run_id="preflight", workflow="preflight", node="preflight", rev=0, agent="preflight", attempt=1,
+            session_key=key,
             model_profile=model or self.model,
             system_sections=[SystemSection(id="workflow_system", content="只回复 OK。", source_hash="")],
             turn_context={}, knowledge_bindings=[],
@@ -617,14 +538,6 @@ class PiDriver:
 # "MCP 服务未就绪" error (node reason mcp_not_ready) arrives instead of a client timeout (I-30).
 CREATE_TIMEOUT_S = 240.0
 
-
-# Per dispatch, not shared across nodes. T1 is intentionally absent.
-_T2_T3_TERMINAL_TURN_NODES = frozenset({
-    "lci-triage-01",
-    "lci-triage-04",
-    "lci-mapping-01",
-    "lci-mapping-04",
-})
 
 SETTLE_KINDS = {"nudge": "nudge", "rejected_retry": "rejected_retry", "no_submit": "no_submit",
                 "abort": "turn_aborted", "model_retry": "model_retry"}

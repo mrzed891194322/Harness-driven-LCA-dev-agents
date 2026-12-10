@@ -1,35 +1,51 @@
-"""v5 configuration: workflows, nodes, agents, flow graph, specs.
+"""v6 workflow package loader (harness-arch-v6 §4, D15–D18, D22).
 
-An orchestration lists nodes in order (outer queue). Orch files may live under
-``harness/workflows/orchestrations/`` or ``.benchmark/{bom,lci}/harness/workflows/orchestrations/``.
-API start still uses the file stem (``workflow: bom-extract-03``); ``list_workflows`` scans
-both orch folders. Inside YAML, ``nodes:`` and ``produces.spec`` must be
-**repo-root-relative paths** (e.g. ``harness/specs/lca-bom``); no short-name
-lookup and no extras-first fallback. Absolute paths and ``..`` are rejected.
+A workflow package is ``harness/workflows/<id>/``::
 
-Each node YAML declares requires / produces / inject / agents / flow / accept.
-``flow`` is the inner LangGraph: edges ``{from, when?, to, max?}`` over the node's agents
-and the terminals done / failed / blocked / redo_upstream (WORKFLOW_DESIGN §2); omitted = default_flow.
+    workflow.yaml                       # level 1: id, format, title, plan_file, start_rev, max_redos, nodes
+    nodes/<node>/node.yaml              # level 2: requires, produces{spec, slots}, inject, redo, budget,
+                                        #          orchestrator: <id>, agents: [<id>...]
+    nodes/<node>/agents/<agent>.yaml    # level 3: kind orchestrator|worker|reviewer, prompt, tools, allow,
+                                        #          writes (worker only), access, model, turn budget
+
+Each level references the next by name only (D17); permissions live only in agent files (D18). Errors carry
+``file:line``. The same rules back ``src/scripts/dev/lint_workflow_packages.py``.
 """
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 from backend.workflow import layout
-
+from backend.workflow.errors import ConfigError
 from backend.workflow.node_exits import TERMINALS
-from backend.workflow.outcome_effects import OutcomeFlag
 
-_FLOWS_DIR = Path(__file__).resolve().parents[3] / "harness" / "workflows" / "flows"
+WORKFLOW_FORMAT = "workflow-package/v1"
+DEFAULT_MAX_TURNS = 30
+DEFAULT_MAX_NUDGES = 2
+DEFAULT_MAX_REJECTIONS = 5
+DEFAULT_TIMEOUT_MIN = 120.0
+KINDS = ("orchestrator", "worker", "reviewer")
+# D22 (O7): agent ids that collide with host-owned names under runs/<workflow>/<node>/ or terminal states.
+RESERVED_AGENT_IDS = frozenset({"messages", "results", "_run", "status", "host", *TERMINALS})
+RESERVED_AGENT_PREFIXES = ("attempt_",)
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+
+WORKFLOW_KEYS = {"id", "format", "title", "plan_file", "start_rev", "max_redos", "nodes"}
+NODE_KEYS = {"id", "title", "requires", "produces", "inject", "rules_skip", "rules_trim", "user_inject", "redo",
+             "budget", "orchestrator", "agents"}
+ORCHESTRATOR_KEYS = {"id", "kind", "prompt", "model", "access", "max_turns", "max_nudges", "timeout_min",
+                     "max_rejections"}
+SUBAGENT_KEYS = ORCHESTRATOR_KEYS | {"tools", "allow", "writes"}
+AGENT_LEVEL_KEYS = {"kind", "prompt", "tools", "allow", "writes", "access", "model"}
 
 
-class ConfigError(ValueError):
-    """Invalid v5 configuration."""
+def reserved_agent_id(agent_id: str) -> bool:
+    return agent_id in RESERVED_AGENT_IDS or agent_id.startswith(RESERVED_AGENT_PREFIXES)
 
 
 class _Strict(BaseModel):
@@ -37,89 +53,45 @@ class _Strict(BaseModel):
 
 
 class Access(_Strict):
+    """Read toggles only (write rights are ``writes`` on a worker file)."""
+
     read: dict[str, bool] = Field(default_factory=dict)
-    write: dict[str, bool] = Field(default_factory=dict)
 
 
-class Tools(_Strict):
-    plugins: list[str] = Field(default_factory=list)  # tool plugins under harness/tools/<id>/
-    skills: list[str] = Field(default_factory=list)
-    mcp_allow: dict[str, list[str]] = Field(default_factory=dict)  # keys = MCP server names
-
-
-    @field_validator("mcp_allow")
-    @classmethod
-    def lifecycle_is_host_bound(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
-        if any("submit" in names for names in value.values()):
-            raise ValueError("submit is host-bound and cannot appear in mcp_allow")
-        return value
-
-
-class Agent(_Strict):
-    agent: str = ""  # template short name or repo-rel path; "" = inline definition
-    spec: str | dict[str, Any] | None = None
+class AgentCfg(_Strict):
+    id: str
+    kind: Literal["orchestrator", "worker", "reviewer"]
+    prompt: str = ""
     model: str = ""
-    thinking: str = ""
-    max_turns: int | None = Field(default=None, ge=1)  # per-node override of the template's deliver.max_turns (Q1)
-    tools: Tools = Field(default_factory=Tools)
-    rules: list[str] = Field(default_factory=list)
-    rules_skip: list[str] = Field(default_factory=list)
-    rules_trim: dict[str, list[str]] = Field(default_factory=dict)
+    tools: list[str] = Field(default_factory=list)
+    allow: dict[str, list[str]] = Field(default_factory=dict)  # keys = MCP server names (现 mcp_allow)
+    writes: list[str] = Field(default_factory=list)  # slot names of node.yaml produces.slots
     access: Access = Field(default_factory=Access)
-    _definition: "AgentDef | None" = PrivateAttr(default=None)
-
-    @property
-    def definition(self) -> "AgentDef":
-        """The resolved agent template (prompt / access / deliver); set by load_node."""
-        if self._definition is None:
-            raise ConfigError(f"agent {self.agent!r} is not resolved (load nodes with load_node / load_workflow)")
-        return self._definition
+    max_turns: int = Field(default=DEFAULT_MAX_TURNS, ge=1)
+    max_nudges: int = Field(default=DEFAULT_MAX_NUDGES, ge=0)
+    timeout_min: float = Field(default=DEFAULT_TIMEOUT_MIN, gt=0)
+    max_rejections: int = Field(default=DEFAULT_MAX_REJECTIONS, ge=1)
+    thinking: str = ""  # host-only: GUI per-agent thinking (agent_models); never in YAML (not in the key sets)
 
 
-class Edge(_Strict):
-    from_: str = Field(alias="from")
-    when: str | None = None  # submit enum value of the `from` agent; None = unconditional
-    to: str
-    max: int | None = Field(default=None, ge=1)  # required on back edges (edges inside a cycle)
-
-    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+class Produces(_Strict):
+    spec: str
+    slots: dict[str, str]
 
 
-class Flow(_Strict):
-    start: str = "executor"
-    # Node-wide agent-turn cap removed (was max_steps). Use per-agent max_turns + fuses below.
-    recursion_limit: int | None = Field(default=None, ge=1)  # LangGraph fuse; None = derive from agent budgets
-    same_tool_limit: int | None = Field(default=3, ge=0)  # consecutive identical tool calls; 0/None = off
-    max_check_retries: int = Field(default=3, ge=0, le=20)  # host-check failures sent back to the writer
+class Redo(_Strict):
+    may_redo: list[str] | None = None  # None = any earlier node of this workflow
+    criteria: list[str] = Field(default_factory=list)
+    not_upstream: list[str] = Field(default_factory=list)
+
+
+class Budget(_Strict):
+    max_dispatches: int = Field(default=12, ge=1)  # orchestrator sends
+    max_rework: int = Field(default=3, ge=0)  # reviewer rework verdicts forwarded
+    max_check_retries: int = Field(default=3, ge=0, le=20)  # deliver submit rejected by product checks
     on_exhausted: Literal["failed", "blocked"] = "failed"
-    edges: list[Edge]
-
-
-DEFAULT_MAX_TURNS = 30  # per-agent turn budget default (Deliver.max_turns / assistant fallback)
-DEFAULT_MAX_NUDGES = 2
-DEFAULT_MAX_REJECTIONS = 5
-DEFAULT_TIMEOUT_MIN = 120.0
-
-
-def default_flow(agents: dict) -> dict:
-    """Flow when a node omits ``flow`` — loaded from ``harness/workflows/flows/default-*.yaml``."""
-    keys = set(agents)
-    if {"orchestrator", "executor", "reviewer"} <= keys:
-        path = _FLOWS_DIR / "default-trio.yaml"
-    elif "reviewer" in agents:
-        path = _FLOWS_DIR / "default-pair.yaml"
-    else:
-        path = _FLOWS_DIR / "default-thin.yaml"
-    data = _load_yaml(path)
-    if not isinstance(data.get("edges"), list):
-        raise ConfigError(f"{path}: default flow needs edges")
-    return data
-
-
-class Produce(_Strict):
-    spec: str = ""  # empty: the executor agent's deliver.spec
-    path: str  # relative to workspace/artifacts, e.g. "bom" or "bom/bom.json"
-    output: str = ""  # package output slot; legacy uses implicit ``main``
+    recursion_limit: int | None = Field(default=None, ge=1)  # LangGraph fuse; None = derive from turn budgets
+    same_tool_limit: int | None = Field(default=3, ge=0)  # consecutive identical tool calls; 0/None = off
 
 
 class UserInject(_Strict):
@@ -127,247 +99,85 @@ class UserInject(_Strict):
 
 
 class Node(_Strict):
+    workflow: str
     id: str
     title: str = ""
-    requires: list[str] = Field(default_factory=list)  # paths relative to workspace/artifacts
-    produces: list[Produce] = Field(default_factory=list)
-    inject: list[str] = Field(default_factory=list)  # extra rules files (harness-relative)
+    requires: list[str] = Field(default_factory=list)  # relative to workspace/artifacts
+    produces: Produces
+    inject: list[str] = Field(default_factory=list)  # harness-relative rule files
     rules_skip: list[str] = Field(default_factory=list)
     rules_trim: dict[str, list[str]] = Field(default_factory=dict)
     user_inject: UserInject = Field(default_factory=UserInject)
-    agents: dict[str, Agent]
-    flow: Flow
-    accept: list[str] = Field(default_factory=list)  # spec ids whose checks gate the reviewer
-    rev: int = 0  # host-set queue revision: rev k writes <name>.rev<k>.<ext>, runs/<id>@rev<k>/; never in YAML
+    redo: Redo = Field(default_factory=Redo)
+    budget: Budget = Field(default_factory=Budget)
+    orchestrator: str
+    agents: list[str]
+    rev: int = 0  # host-set queue revision; never in YAML
+    _cfgs: dict[str, AgentCfg] = PrivateAttr(default_factory=dict)
 
     @property
     def run_key(self) -> str:
         return self.id if not self.rev else f"{self.id}@rev{self.rev}"
 
-    def is_writer(self, agent: str) -> bool:
-        """产物写权：``access.write.produces``（模板 + 节点 override 合并）。"""
-        from backend.workflow.access import produces_write_enabled
+    @property
+    def run_path(self) -> str:
+        """``<workflow>/<node>[@rev<k>]`` under ``workspace/runs/`` (D22, O6)."""
+        return layout.run_key(self.workflow, self.run_key)
 
-        return produces_write_enabled(self, agent)
+    @property
+    def all_agents(self) -> list[str]:
+        return [self.orchestrator, *self.agents]
 
-    def outgoing(self, agent: str) -> list[Edge]:
-        return [e for e in self.flow.edges if e.from_ == agent]
-
-    def spec_binding_ref(self, agent: str) -> str | dict[str, Any]:
-        from backend.workflow.legacy_binding_adapter import infer_spec_ref
-
-        ag = self.agents[agent]
-        ref = ag.spec if ag.spec is not None else ag.definition.spec
-        if ref is not None:
-            return ref
-        ref, _implicit = infer_spec_ref(self, agent)
-        if ref is None:
-            raise ConfigError(f"node {self.id!r} agent {agent!r}: spec_binding_missing")
-        return ref
-
-    def spec_binding(self, root: Path, agent: str, *, implicit_warnings: list[str] | None = None) -> Spec:
-        from backend.workflow.legacy_binding_adapter import infer_spec_ref, resolve_spec_ref
-
-        ag = self.agents[agent]
-        ref = ag.spec if ag.spec is not None else ag.definition.spec
-        implicit = False
-        if ref is None:
-            ref, implicit = infer_spec_ref(self, agent)
-            if implicit and implicit_warnings is not None:
-                implicit_warnings.append("legacy_implicit_spec_binding")
-        if ref is None:
-            raise ConfigError(f"node {self.id!r} agent {agent!r}: spec_binding_missing")
-        path = resolve_spec_ref(self, agent, ref, root=root)
-        return load_spec(root, path)
-
-
-def validate_flow(node: Node, path: Path, root: Path) -> None:
-    """Graph checks that need resolved agents; every error carries ``file:line``."""
-    def where(pattern: str) -> str:
-        return _line_of(path, pattern)
-
-    def edge_loc(edge: Edge) -> str:
-        """Line of the i-th ``from:`` key = the i-th edge (inline or block YAML)."""
-        i = next(k for k, e in enumerate(node.flow.edges) if e is edge)
+    def agent(self, agent_id: str) -> AgentCfg:
         try:
-            hits = [n for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-                    if re.search(r"(^|[{,\s-])[\"']?from[\"']?\s*:", line)]
-        except OSError:
-            hits = []
-        return f"{path}:{hits[i]}" if i < len(hits) else where(r"^\s*edges:")
+            return self._cfgs[agent_id]
+        except KeyError:
+            raise ConfigError(f"node {self.id!r}: unknown agent {agent_id!r}") from None
 
-    flow, agents = node.flow, node.agents
-    if flow.start not in agents:
-        raise ConfigError(f"{where(r'^\s*start:')}: flow.start {flow.start!r} is not an agent of the node")
-    states = set(agents) | set(TERMINALS)
-    graph: dict[str, set[str]] = {}
-    seen: set[tuple[str, str | None]] = set()
-    for edge in flow.edges:
-        loc = edge_loc(edge)
-        if edge.from_ not in agents:
-            raise ConfigError(f"{loc}: edge from unknown agent {edge.from_!r} (agents: {', '.join(agents)})")
-        if edge.to not in states:
-            raise ConfigError(f"{loc}: edge to unknown state {edge.to!r} (agents or {', '.join(TERMINALS)})")
-        if edge.when is not None:
-            from harness.tools.shared.spec_runtime.binding import compile_binding
+    def kind(self, agent_id: str) -> str:
+        return self.agent(agent_id).kind
 
-            spec = node.spec_binding(root, edge.from_)
-            binding = compile_binding(spec, [edge.when], root=root)
-            if edge.when not in binding.outcomes:
-                raise ConfigError(f"{loc}: when {edge.when!r} is not a {spec.id} submit value")
-            if edge.to == "redo_upstream" and binding.outcomes[edge.when].get("redo_request"):
-                raise ConfigError(f"{loc}: redo_needs_reviewer")
-        if (edge.from_, edge.when) in seen:
-            raise ConfigError(f"{loc}: duplicate edge {edge.from_}/{edge.when or '(unconditional)'}")
-        seen.add((edge.from_, edge.when))
-        graph.setdefault(edge.from_, set()).add(edge.to)
-    for agent in agents:
-        whens = [e.when for e in node.outgoing(agent)]
-        if None in whens and len(whens) > 1:
-            raise ConfigError(f"{where(rf'from:\s*{re.escape(agent)}\b')}: {agent!r} mixes an unconditional edge with `when` edges")
+    def agents_of(self, kind: str) -> list[str]:
+        return [a for a in self.agents if self.kind(a) == kind]
 
-    def reach(src: str) -> set[str]:
-        out, stack = set(), [src]
-        while stack:
-            cur = stack.pop()
-            for nxt in graph.get(cur, ()):
-                if nxt not in out:
-                    out.add(nxt)
-                    stack.append(nxt)
-        return out
+    def is_writer(self, agent_id: str) -> bool:
+        cfg = self.agent(agent_id)
+        return cfg.kind == "worker" and bool(cfg.writes)
 
-    reachable = reach(flow.start) | {flow.start}
-    if not reachable & {"done"}:
-        raise ConfigError(f"{where(r'^\s*(flow|edges):')}: flow cannot reach done")
-    if not any(e.to == "done" for e in flow.edges):
-        raise ConfigError(f"{where(r'^\s*(flow|edges):')}: flow needs at least one edge to done")
-    for state in reachable - set(TERMINALS):
-        if not graph.get(state):
-            raise ConfigError(f"{where(rf'^\s*{re.escape(state)}:')}: agent {state!r} has no outgoing edge")
-    # back edges = edges into an agent on the current DFS path from start (edge order), incl. self-loops
-    back: list[Edge] = []
-    on_path: list[str] = []
-    done_states: set[str] = set()
+    def slot_path(self, slot: str) -> str:
+        return self.produces.slots[slot]
 
-    def dfs(state: str) -> None:
-        on_path.append(state)
-        for edge in node.outgoing(state):
-            if edge.to in on_path:
-                back.append(edge)
-            elif edge.to in agents and edge.to not in done_states:
-                dfs(edge.to)
-        on_path.pop()
-        done_states.add(state)
-
-    dfs(flow.start)
-    for edge in back:
-        if edge.max is None:
-            loc = edge_loc(edge)
-            raise ConfigError(f"{loc}: back edge {edge.from_} -> {edge.to} needs `max: <n>`")
-    _validate_results_terminal_edges(root, node, path)
-
-
-def _validate_results_terminal_edges(root: Path, node: Node, path: Path) -> None:
-    """I2: results-form agents must not route directly to workflow terminals."""
-    for agent in node.agents:
-        try:
-            bound = node.spec_binding(root, agent)
-        except ConfigError:
-            continue
-        if bound.form != "results":
-            continue
-        for edge in node.outgoing(agent):
-            if edge.to in TERMINALS:
-                raise ConfigError(
-                    f"{path}: I2 results agent {agent!r} cannot have terminal edge when={edge.when!r} to={edge.to!r}"
-                )
-
-
-def back_edge_rounds(node: Node) -> int:
-    """GUI "最多 N 轮": 1 + the largest back-edge max into the start agent."""
-    maxes = [e.max or 0 for e in node.flow.edges if e.to == node.flow.start and e.max]
-    return 1 + max(maxes, default=0)
+    def writes_paths(self, agent_id: str) -> list[str]:
+        """Artifacts-relative paths of the slots this agent may write (rev already applied)."""
+        cfg = self.agent(agent_id)
+        return [self.produces.slots[s] for s in cfg.writes] if cfg.kind == "worker" else []
 
 
 class Workflow(_Strict):
     id: str
+    format: Literal["workflow-package/v1"] = WORKFLOW_FORMAT
     title: str = ""
-    nodes: list[str]
-    # Plan file the GUI/API writes under artifacts/plan/ (revise workflows use revise_plan.md).
     plan_file: str = "main_plan.yaml"
-    # Approved redo_upstream requests per run (0 = never redo).
-    max_redos: int = Field(default=2, ge=0, le=20)
-    # "next": every node starts at rev = 1 + its highest existing rev and keeps all artifacts (revise-lca).
     start_rev: Literal["zero", "next"] = "zero"
+    max_redos: int = Field(default=2, ge=0, le=20)
+    nodes: list[str]
 
-    @field_validator("nodes")
-    @classmethod
-    def _unique(cls, value: list[str]) -> list[str]:
-        if not value:
+    @model_validator(mode="after")
+    def _nodes(self) -> Workflow:
+        if not self.nodes:
             raise ValueError("workflow has no nodes")
-        if len(set(value)) != len(value):
-            raise ValueError("duplicate node in workflow")
-        return value
+        return self
 
 
-class Upstream(_Strict):
-    may_redo: list[str] | None = None  # allowed redo targets (None = any earlier node)
-    criteria: list[str] = Field(default_factory=list)
-    not_upstream: list[str] = Field(default_factory=list)
+# ---------------------------------------------------------------- spec / rule models
+from harness.tools.shared.spec_runtime.package import ProductSpec as Spec  # noqa: E402
 
 
 class InjectWhen(_Strict):
-    spec: str | None = None
-    delivery_form: DeliveryForm | None = None
-    outcome_enabled: list[str] | None = None
-    outcome_flag: OutcomeFlag | None = None
+    spec: str | None = None  # node produces.spec id
+    kind: Literal["orchestrator", "worker", "reviewer"] | None = None
     is_writer: bool | None = None
     node_rev_gt: int | None = Field(default=None, ge=0)
-
-
-class Spec(_Strict):
-    id: str
-    path: str = ""  # repo-root-relative path of the YAML file or package dir
-    format: Literal["legacy", "package"] = "legacy"
-    version: str = ""
-    form: DeliveryForm = "workspace"
-    prompt: str = ""  # legacy: rendered description; package: empty (use templates)
-    prompt_template: str = ""
-    usage_template: str = ""
-    prompt_status: str | None = None
-    schema_: dict | None = None
-    checks: list[dict] = Field(default_factory=list)
-    upstream: Upstream = Field(default_factory=Upstream)
-    outputs: dict[str, dict] = Field(default_factory=dict)
-    result: dict | None = None
-    submit: dict | None = None
-    render: dict | None = None
-    shared_rules: list[str] = Field(default_factory=list)
-    on_enter: dict[str, Any] | None = None
-
-
-# The spec runtime facade imports Spec. Resolve its form type after Spec exists.
-from harness.tools.shared.spec_runtime.forms import DeliveryForm  # noqa: E402
-
-Spec.model_rebuild()
-InjectWhen.model_rebuild()
-
-
-class Deliver(_Strict):
-    submit: Literal["artifact", "verdict"]
-    spec: str | None = None
-    max_nudges: int = Field(default=DEFAULT_MAX_NUDGES, ge=0)
-    max_turns: int = Field(default=DEFAULT_MAX_TURNS, ge=1)
-    timeout_min: float = Field(default=DEFAULT_TIMEOUT_MIN, gt=0)
-    max_rejections: int = Field(default=DEFAULT_MAX_REJECTIONS, ge=1)
-
-
-class AgentDef(_Strict):
-    title: str = ""
-    prompt: str
-    access: Access = Field(default_factory=Access)
-    deliver: Deliver | None = None  # None = assistant (in-flow, no submit)
-    spec: str | dict[str, Any] | None = None
 
 
 class PromptItem(_Strict):
@@ -387,24 +197,13 @@ class Rule(_Strict):
     _source_path: str = PrivateAttr(default="")
 
     @model_validator(mode="after")
-    def _prompt_source(self) -> "Rule":
+    def _prompt_source(self) -> Rule:
         if not self.prompt_items and not (self.prompt or "").strip():
             raise ValueError("rule needs 'prompt' or 'prompt_items'")
         return self
 
 
-class UsageRule(Rule):
-    audience: Literal["bound", "observer", "all"] = "bound"
-
-
-class SpecFile(_Strict):
-    description: str
-    schema_: dict | None = Field(default=None, alias="schema")
-    checks: list[dict] = Field(default_factory=list)
-    upstream: Upstream = Field(default_factory=Upstream)
-
-
-# {{var}} values come from config.toml (Q4): template variable -> flat key. A missing key fails at load.
+# {{var}} values come from config.toml: template variable -> flat key. A missing key fails at load.
 ENV_FILE = Path(__file__).resolve().parents[3] / "config.toml"  # tests point this at a temp file
 TEMPLATE_ENV_KEYS: dict[str, str] = {"language": "HARNESS_LANGUAGE", "project_category": "OPENLCA_PROJECT_CATEGORY"}
 
@@ -425,7 +224,8 @@ def template_vars(env_file: Path | None = None) -> dict[str, str]:
         out[var] = value
     if out["project_category"] != OPENLCA_PROJECT_CATEGORY:
         raise ConfigError(f"OPENLCA_PROJECT_CATEGORY must equal the locked category {OPENLCA_PROJECT_CATEGORY!r}")
-    out["submit_tool"] = layout.submit_tool()
+    out["send_tool"] = layout.control_tool("send")
+    out["deliver_tool"] = layout.control_tool("deliver")
     return out
 
 
@@ -446,7 +246,7 @@ def render(text: str, source: Path | str, variables: dict[str, str] | None = Non
 
 
 def render_package_text(text: str, source: Path | str, variables: dict[str, str]) -> str:
-    """Delayed rendering for package prompt/usage only (§3.4)."""
+    """Delayed rendering for spec prompt templates."""
 
     def sub(match: re.Match) -> str:
         name = match.group(1)
@@ -460,12 +260,14 @@ def render_package_text(text: str, source: Path | str, variables: dict[str, str]
 def package_template_vars(node: Node) -> dict[str, str]:
     out = dict(template_vars())
     out["node_id"] = node.id
-    for prod in node.produces:
-        slot = (prod.output or "main").strip() or "main"
-        out[f"outputs.{slot}"] = prod.path
+    out["workflow_id"] = node.workflow
+    out["for_spec"] = node.produces.spec
+    for slot, rel in node.produces.slots.items():
+        out[f"outputs.{slot}"] = rel
     return out
 
 
+# ---------------------------------------------------------------- YAML helpers
 def _load_yaml(path: Path) -> dict:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -492,332 +294,8 @@ def _line_of(path: Path, pattern: str) -> str:
     return str(path)
 
 
-def _normalize_agents(data: dict, path: Path) -> dict[str, "AgentDef"]:
-    """I-50: ``executor: executor`` (template name), ``{agent: <name>, ...overrides}`` or an inline agent object.
-
-    Returns the inline definitions by agent key.
-    """
-    inline_defs: dict[str, AgentDef] = {}
-    agents = data.get("agents")
-    if not isinstance(agents, dict):
-        return inline_defs
-    for key, value in list(agents.items()):
-        if isinstance(value, str):
-            agents[key] = {"agent": value}
-        elif isinstance(value, dict) and "agent" not in value:
-            # inline agent: the template fields (prompt / access / deliver / title) live right here
-            where = _line_of(path, rf'^\s*{key}:')
-            if "prompt" not in value:
-                raise ConfigError(f"{where}: inline agent {key!r} needs 'prompt' "
-                                  f"(omit deliver for assistant; or give a template name: `{key}: executor`)")
-            tpl = {k: value[k] for k in ("title", "prompt", "access", "deliver", "spec") if k in value}
-            try:
-                definition = AgentDef.model_validate(tpl)
-            except ValueError as exc:
-                raise ConfigError(f"{where}: inline agent {key!r}: {exc}") from exc
-            definition.prompt = render(definition.prompt, path)
-            rest = {k: v for k, v in value.items() if k not in tpl}
-            rest["agent"] = ""
-            agents[key] = rest
-            inline_defs[key] = definition
-    return inline_defs
-
-
-def _resolve_agents(root: Path, node: Node, path: Path, inline_defs: dict[str, "AgentDef"]) -> None:
-    for key, agent in node.agents.items():
-        if key in inline_defs:
-            agent._definition = inline_defs[key]
-            continue
-        if not agent.agent:
-            raise ConfigError(f"{_line_of(path, rf'^\s*{key}:')}: agent {key!r} needs a template name")
-        try:
-            agent._definition = load_agent_def(root, agent.agent)
-        except ConfigError as exc:
-            # Prefer node-YAML line for short-name misses (compat with prior error shape).
-            if _is_path_ref(agent.agent):
-                raise
-            known = sorted(p.stem for p in (root / layout.AGENTS).glob("*.yaml"))
-            raise ConfigError(
-                f"{_line_of(path, rf'^\s*{key}:')}: unknown agent {agent.agent!r} "
-                f"(no {(root / layout.AGENTS / f'{agent.agent}.yaml').relative_to(root)}; "
-                f"known: {', '.join(known) or 'none'})"
-            ) from exc
-
-
-def _build_node(root: Path, data: dict, path: Path) -> Node:
-    if "rev" in data:
-        raise ConfigError(f"{_line_of(path, r'^\s*rev:')}: rev is host-set (queue), not a YAML key")
-    inline_defs = _normalize_agents(data, path)
-    flow_in = data.get("flow")
-    if isinstance(data.get("agents"), dict):
-        agents = data["agents"]
-        if flow_in is None:
-            data = {**data, "flow": default_flow(agents)}
-        elif isinstance(flow_in, dict) and not flow_in.get("edges"):
-            data = {**data, "flow": {**default_flow(agents), **flow_in}}
-    try:
-        node = Node.model_validate(data)
-    except ValueError as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
-    _resolve_agents(root, node, path, inline_defs)
-    from harness.tools._adapter import PluginAdapterError, resolve_plugins
-
-    for agent_key, agent in node.agents.items():
-        plugin_servers: dict[str, object] = {}
-        if agent.tools.plugins:
-            try:
-                resolved = resolve_plugins(root, list(agent.tools.plugins))
-            except PluginAdapterError as exc:
-                raise ConfigError(f"{path}: agent {agent_key}: {exc}") from exc
-            for plugin in resolved:
-                for server in plugin.mcp_servers:
-                    plugin_servers[server.name] = server
-                    if set(server.permissions.lifecycle_tools).intersection(
-                        agent.tools.mcp_allow.get(server.name, [])
-                    ):
-                        raise ConfigError(
-                            f"{path}: mcp_allow includes a lifecycle tool for {server.name}"
-                        )
-        for name in agent.tools.mcp_allow.keys():
-            if name not in plugin_servers and name != layout.WORK_SERVER:
-                raise ConfigError(
-                    f"{path}: agent {agent_key}: mcp_allow key {name!r} has no tools.plugins server"
-                )
-    for produce in node.produces:
-        if not produce.spec:
-            default = next((a.definition.deliver.spec for a in node.agents.values()
-                            if a.definition.deliver and a.definition.deliver.spec), None)
-            if not default:
-                raise ConfigError(
-                    f"{path}: produces {produce.path!r} has no spec and the artifact agent has no deliver.spec"
-                )
-            produce.spec = default
-    if not flow_in or not flow_in.get("edges"):
-        from harness.tools.shared.spec_runtime.binding import compile_binding
-
-        enabled = {}
-        for agent in node.agents:
-            whens = [edge.when for edge in node.outgoing(agent) if edge.when]
-            enabled[agent] = compile_binding(node.spec_binding(root, agent), whens, root=root).outcomes
-        node.flow.edges = [edge for edge in node.flow.edges
-                           if edge.when is None or edge.when in enabled.get(edge.from_, {})]
-    validate_flow(node, path, root)
-    return node
-
-
-def _is_path_ref(name: str) -> bool:
-    """Repo-root-relative path ref (contains ``/`` or starts with ``.``)."""
-    return "/" in name or name.startswith(".")
-
-
-def _resolve_repo_rel(root: Path, name: str, kind: str) -> Path:
-    """Resolve a repo-root-relative path to an existing ``.yaml`` (optional suffix).
-
-    Short ids are rejected. Absolute paths and ``..`` are rejected.
-    """
-    if not _is_path_ref(name):
-        raise ConfigError(
-            f"{kind} {name!r}: use a repo-root-relative path "
-            f"(e.g. harness/specs/{name}.yaml), not a short name"
-        )
-    rel = Path(name)
-    if rel.is_absolute() or ".." in rel.parts:
-        raise ConfigError(f"{kind} {name!r}: path must stay under the repo root")
-    candidates = [root / rel]
-    if not str(name).endswith(".yaml"):
-        candidates.append(root / f"{name}.yaml")
-    for path in candidates:
-        if path.is_file():
-            return path
-    raise ConfigError(f"{kind} {name!r}: missing {root / name}")
-
-
-def resolve_orchestration(root: Path, name: str) -> Path:
-    """Orch by API stem (scan product + ``.benchmark`` orch dirs) or by repo-relative path."""
-    if _is_path_ref(name):
-        return _resolve_repo_rel(root, name, "orchestration")
-    for base in layout.orch_dirs():
-        path = root / base / f"{name}.yaml"
-        if path.is_file():
-            return path
-    searched = ", ".join(str(d / f"{name}.yaml") for d in layout.orch_dirs())
-    raise ConfigError(f"orchestration {name!r}: not found (looked in {searched})")
-
-
-def resolve_node_path(root: Path, node_id: str) -> Path:
-    return _resolve_repo_rel(root, node_id, "node")
-
-
-def resolve_spec_path(root: Path, spec_id: str) -> Path:
-    if not _is_path_ref(spec_id):
-        raise ConfigError(
-            f"spec {spec_id!r}: use a repo-root-relative path (e.g. harness/specs/foo.yaml), not a short name"
-        )
-    from harness.tools.shared.spec_runtime.package import resolve_package_dir
-
-    pkg = resolve_package_dir(root, spec_id)
-    if pkg is not None:
-        return pkg / "spec.yaml"
-    return _resolve_repo_rel(root, spec_id, "spec")
-
-
-def _legacy_spec(spec_id: str, path: Path, root: Path, raw: SpecFile) -> Spec:
-    short = path.stem
-    rel = path.relative_to(root).as_posix()
-    checks = [{**c, "severity": c.get("severity", "block")} if isinstance(c, dict) else c for c in raw.checks]
-    schema = raw.schema_
-    outputs: dict[str, dict] = {"main": {"role": "authority"}}
-    if schema is not None:
-        outputs["main"]["schema"] = rel
-    return Spec(
-        id=short,
-        path=rel,
-        format="legacy",
-        version="0.0.0-legacy",
-        form="workspace",
-        prompt=render(raw.description, path),
-        prompt_template=raw.description,
-        schema_=schema,
-        checks=checks,
-        upstream=raw.upstream,
-        outputs=outputs,
-    )
-
-
-def validate_spec_bindings(root: Path, node: Node, node_path: Path) -> None:
-    """I6: writer produces spec match; non-writers cannot bind workspace delivery."""
-    for agent in node.agents:
-        bound = node.spec_binding(root, agent)
-        if node.is_writer(agent):
-            prod_specs = {load_spec(root, p.spec).id for p in node.produces if p.spec}
-            if bound.form == "workspace" and bound.id not in prod_specs and prod_specs:
-                raise ConfigError(
-                    f"{node_path}: produces_spec_mismatch for writer {agent!r}: "
-                    f"bound {bound.id!r} vs produces {sorted(prod_specs)}"
-                )
-        elif bound.form == "workspace":
-            raise ConfigError(f"{node_path}: workspace_spec_without_write: agent {agent!r} bound {bound.id!r}")
-        explicit = node.agents[agent].spec
-        if isinstance(explicit, dict) and explicit.get("from") == "produces" and not node.is_writer(agent):
-            raise ConfigError(f"{node_path}: from_produces_non_writer: agent {agent!r}")
-
-
-def validate_produces_slots(root: Path, node: Node, node_path: Path) -> None:
-    """Package specs: produces[].output must cover every delivery.outputs slot."""
-    by_spec: dict[str, set[str]] = {}
-    for prod in node.produces:
-        if not prod.spec:
-            continue
-        spec = load_spec(root, prod.spec)
-        if spec.format != "package":
-            continue
-        slot = (prod.output or "").strip()
-        if not slot:
-            raise ConfigError(
-                f"{node_path}: produce {prod.path!r} needs output slot for package spec {spec.id!r}"
-            )
-        by_spec.setdefault(spec.id, set()).add(slot)
-    for prod in node.produces:
-        if not prod.spec:
-            continue
-        spec = load_spec(root, prod.spec)
-        if spec.format != "package":
-            continue
-        needed = set(spec.outputs.keys())
-        have = by_spec.get(spec.id, set())
-        if have != needed:
-            raise ConfigError(
-                f"{node_path}: produces_slots_incomplete for spec {spec.id!r}: "
-                f"need {sorted(needed)}, have {sorted(have)}"
-            )
-
-
-def bound_spec_for_agent(node: Node, agent: str, specs: dict[str, Spec]) -> Spec | None:
-    """P2 hook: writers bind their produces spec; observers bind None (§3.4)."""
-    if not node.is_writer(agent):
-        return None
-    for prod in node.produces:
-        spec = specs.get(prod.spec)
-        if spec is not None:
-            return spec
-    return None
-
-
-def load_node(root: Path, node_id: str) -> Node:
-    path = resolve_node_path(root, node_id)
-    data = _load_yaml(path)
-    short = path.stem
-    data.setdefault("id", short)
-    if data["id"] != short:
-        raise ConfigError(f"{path}: id {data['id']!r} != file name {short!r}")
-    node = _build_node(root, data, path)
-    validate_produces_slots(root, node, path)
-    validate_spec_bindings(root, node, path)
-    return node
-
-
-def load_workflow(root: Path, name: str) -> tuple[Workflow, list[Node]]:
-    path = resolve_orchestration(root, name)
-    data = _load_yaml(path)
-    short = path.stem
-    data.setdefault("id", short)
-    # I-50: `nodes:` mixes repo-relative node paths and inline node objects (need an `id`).
-    inline_objs: dict[int, dict] = {}
-    path_refs: dict[int, str] = {}
-    if isinstance(data.get("nodes"), list):
-        ids = []
-        for i, item in enumerate(data["nodes"]):
-            if isinstance(item, dict):
-                if not isinstance(item.get("id"), str) or not item["id"]:
-                    raise ConfigError(f"{_line_of(path, r'^\s*nodes:')}: inline node #{i + 1} needs an 'id'")
-                inline_objs[i] = dict(item)
-                ids.append(item["id"])
-            elif isinstance(item, str):
-                try:
-                    node_path = resolve_node_path(root, item)
-                except ConfigError as exc:
-                    raise ConfigError(
-                        f"{_line_of(path, re.escape(item))}: unknown node {item!r} ({exc})"
-                    ) from exc
-                path_refs[i] = item
-                ids.append(node_path.stem)  # runtime id = file stem
-            else:
-                raise ConfigError(f"{path}: nodes[{i}] must be a repo-relative node path or an inline node object")
-        data = {**data, "nodes": ids}
-    try:
-        workflow = Workflow.model_validate(data)
-    except ValueError as exc:
-        raise ConfigError(f"{path}: {exc}") from exc
-    nodes: list[Node] = []
-    for i, _node_id in enumerate(workflow.nodes):
-        if i in inline_objs:
-            built = _build_node(root, inline_objs[i], path)
-            validate_produces_slots(root, built, path)
-            validate_spec_bindings(root, built, path)
-            nodes.append(built)
-        else:
-            nodes.append(load_node(root, path_refs[i]))
-    for node in nodes:
-        for produce in node.produces:
-            load_spec(root, produce.spec)
-    return workflow, nodes
-
-
-def list_workflows(root: Path) -> list[str]:
-    """Orch file stems from product and ``.benchmark`` orch dirs (union by stem)."""
-    found: dict[str, None] = {}
-    for base in layout.orch_dirs():
-        folder = root / base
-        if not folder.is_dir():
-            continue
-        for path in sorted(folder.glob("*.yaml")):
-            try:
-                data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-            except yaml.YAMLError:
-                continue
-            if isinstance(data, dict) and isinstance(data.get("nodes"), list):
-                found[path.stem] = None
-    return sorted(found)
+def _key_at(path: Path, key: str) -> str:
+    return _line_of(path, rf"^\s*{re.escape(key)}\s*:")
 
 
 def _validate(model, data: dict, path: Path):
@@ -827,33 +305,223 @@ def _validate(model, data: dict, path: Path):
         raise ConfigError(f"{path}: {exc}") from exc
 
 
-def load_spec(root: Path, spec_id: str) -> Spec:
-    from harness.tools.shared.spec_runtime.package import load_spec_package, resolve_package_dir
-
-    pkg_dir = resolve_package_dir(root, spec_id)
-    if pkg_dir is not None:
-        return load_spec_package(root, pkg_dir)
-    path = resolve_spec_path(root, spec_id)
-    raw = _validate(SpecFile, _load_yaml(path), path)
-    return _legacy_spec(spec_id, path, root, raw)
+def _strict_keys(data: dict, allowed: set[str], path: Path, level: str) -> None:
+    for key in data:
+        if key not in allowed:
+            raise ConfigError(f"{_key_at(path, str(key))}: {level} 不允许键 {key!r}（允许：{sorted(allowed)}）")
 
 
-def load_agent_def(root: Path, name: str) -> AgentDef:
-    """Load agent template by short name or repo-root-relative path.
+def _check_id(agent_or_node: str, path: Path, what: str) -> None:
+    if not isinstance(agent_or_node, str) or not _ID.match(agent_or_node):
+        raise ConfigError(f"{path}: invalid {what} id {agent_or_node!r}")
 
-    Short name → ``harness/workflows/agents/<name>.yaml``.
-    Path ref (contains ``/`` or starts with ``.``) → that ``.yaml`` under the repo
-    (used by ``.benchmark/.../agents/`` dedicated extract agents).
-    """
-    if _is_path_ref(name):
-        path = _resolve_repo_rel(root, name, "agent")
+
+# ---------------------------------------------------------------- package loading
+def _package_layout_errors(pkg: Path) -> None:
+    """I9: a package holds only workflow.yaml and nodes/<node>/{node.yaml, agents/<id>.yaml}."""
+    if not pkg.is_dir():
+        raise ConfigError(f"missing workflow package directory: {pkg}")
+    for entry in sorted(pkg.iterdir()):
+        if entry.name == "__pycache__":
+            continue
+        if entry.name == layout.WORKFLOW_FILE and entry.is_file():
+            continue
+        if entry.name == "nodes" and entry.is_dir():
+            continue
+        raise ConfigError(f"{entry}: 工作流包内只允许 workflow.yaml 和 nodes/（I9）")
+    nodes = pkg / "nodes"
+    if not nodes.is_dir():
+        raise ConfigError(f"{pkg}: missing nodes/ directory")
+    for node_dir in sorted(nodes.iterdir()):
+        if not node_dir.is_dir():
+            raise ConfigError(f"{node_dir}: nodes/ 下只允许节点目录（旧 nodes/<node>.yaml 单文件布局已废弃，I9）")
+        for entry in sorted(node_dir.iterdir()):
+            if entry.name == layout.NODE_FILE and entry.is_file():
+                continue
+            if entry.name == "agents" and entry.is_dir():
+                continue
+            raise ConfigError(f"{entry}: 节点目录内只允许 node.yaml 和 agents/（I9）")
+        agents = node_dir / "agents"
+        if not agents.is_dir():
+            raise ConfigError(f"{node_dir}: missing agents/ directory")
+        for entry in sorted(agents.iterdir()):
+            if not (entry.is_file() and entry.suffix == ".yaml"):
+                raise ConfigError(f"{entry}: agents/ 内只允许 <agent>.yaml（I9）")
+
+
+def _load_agent(pkg: Path, node_id: str, agent_id: str, node_path: Path, slot: str) -> AgentCfg:
+    path = pkg / "nodes" / node_id / "agents" / f"{agent_id}.yaml"
+    if not path.is_file():
+        raise ConfigError(f"{_key_at(node_path, slot)}: 引用的 agent 文件不存在：{path}")
+    data = _load_yaml(path)
+    kind = data.get("kind")
+    if kind not in KINDS:
+        raise ConfigError(f"{_key_at(path, 'kind')}: kind 必须是 {list(KINDS)} 之一")
+    if kind == "orchestrator":
+        _strict_keys(data, ORCHESTRATOR_KEYS, path, "编排者文件")
     else:
-        path = root / layout.AGENTS / f"{name}.yaml"
-        if not path.is_file():
-            raise ConfigError(f"agent {name!r}: missing {path.relative_to(root)}")
-    agent_def = _validate(AgentDef, _load_yaml(path), path)
-    agent_def.prompt = render(agent_def.prompt, path)
-    return agent_def
+        _strict_keys(data, SUBAGENT_KEYS, path, "子 agent 文件")
+        if kind == "reviewer" and "writes" in data:
+            raise ConfigError(f"{_key_at(path, 'writes')}: reviewer 不得声明 writes（D3）")
+    if "id" in data and data["id"] != agent_id:
+        raise ConfigError(f"{_key_at(path, 'id')}: id {data['id']!r} 必须等于文件名 {agent_id!r}")
+    data = {**data, "id": agent_id}
+    if data.get("prompt") is None:
+        data.pop("prompt", None)
+    cfg = _validate(AgentCfg, data, path)
+    if slot == "orchestrator" and cfg.kind != "orchestrator":
+        raise ConfigError(f"{_key_at(node_path, 'orchestrator')}: orchestrator: 引用的 {path.name} 必须是 kind: orchestrator")
+    if slot == "agents" and cfg.kind == "orchestrator":
+        raise ConfigError(f"{_key_at(node_path, 'agents')}: agents: 不得引用 kind: orchestrator 的 {path.name}")
+    if cfg.prompt:
+        cfg.prompt = render(cfg.prompt, path)
+    object.__setattr__(cfg, "__source__", path)
+    return cfg
+
+
+def _validate_tools(root: Path, node_path: Path, path: Path, cfg: AgentCfg) -> None:
+    if not cfg.tools and not cfg.allow:
+        return
+    from harness.tools._adapter import PluginAdapterError, resolve_plugins
+
+    for tool in cfg.tools:
+        if tool == layout.CONTROL_SERVER:
+            raise ConfigError(f"{_key_at(path, 'tools')}: {tool} 是宿主绑定的系统工具 server，不能写进 tools（D20）")
+    try:
+        plugins = resolve_plugins(root, list(cfg.tools))
+    except (PluginAdapterError, ValueError) as exc:
+        raise ConfigError(f"{_key_at(path, 'tools')}: {exc}") from exc
+    servers = {s.name for p in plugins for s in p.mcp_servers}
+    for server in cfg.allow:
+        if server not in servers:
+            raise ConfigError(f"{_key_at(path, 'allow')}: allow.{server} 不是该 agent tools 的 MCP server（{sorted(servers)}）")
+        if any(name in layout.CONTROL_TOOLS for name in cfg.allow[server]):
+            raise ConfigError(f"{_key_at(path, 'allow')}: 系统动作不能出现在 allow")
+
+
+def _validate_node(root: Path, workflow: Workflow, node: Node, path: Path, spec: Spec) -> None:
+    slots = node.produces.slots
+    unknown = sorted(set(slots) - set(spec.outputs))
+    if unknown:
+        raise ConfigError(f"{_key_at(path, 'slots')}: 槽位 {unknown} 不在产物 spec {spec.id!r} 的 outputs 中")
+    missing = sorted(set(spec.required_slots()) - set(slots))
+    if missing:
+        raise ConfigError(f"{_key_at(path, 'slots')}: produces.slots 缺少产物 spec {spec.id!r} 的必需槽位 {missing}")
+    for slot, rel in slots.items():
+        p = Path(rel)
+        if not rel or p.is_absolute() or ".." in p.parts or p.parts[0] == "plan" or len(p.parts) < 2:
+            raise ConfigError(f"{_key_at(path, slot)}: 槽位路径必须是 artifacts 下 <dir>/<entry> 形式：{rel!r}")
+    covered: set[str] = set()
+    for agent_id in node.agents:
+        cfg = node.agent(agent_id)
+        apath = getattr(cfg, "__source__", path)
+        bad = sorted(set(cfg.writes) - set(slots))
+        if bad:
+            raise ConfigError(f"{_key_at(apath, 'writes')}: writes 槽位 {bad} 不在本节点 produces.slots 中")
+        covered.update(cfg.writes)
+        _validate_tools(root, path, apath, cfg)
+    uncovered = sorted(set(spec.required_slots()) - covered)
+    if uncovered:
+        raise ConfigError(f"{_key_at(path, 'agents')}: 必需槽位 {uncovered} 没有被任何 worker 的 writes 覆盖（I4）")
+    if node.redo.may_redo is not None:
+        for target in node.redo.may_redo:
+            if target not in workflow.nodes or workflow.nodes.index(target) >= workflow.nodes.index(node.id):
+                raise ConfigError(f"{_key_at(path, 'may_redo')}: may_redo 目标 {target!r} 不是本工作流中更早的节点")
+    for rel in node.inject:
+        if not (root / "harness" / rel).is_file():
+            raise ConfigError(f"{_line_of(path, re.escape(rel))}: inject 规则不存在：harness/{rel}")
+
+
+def load_node_package(root: Path, pkg: Path, workflow: Workflow, node_id: str) -> Node:
+    path = pkg / "nodes" / node_id / layout.NODE_FILE
+    if not path.is_file():
+        raise ConfigError(f"{_line_of(pkg / layout.WORKFLOW_FILE, re.escape(node_id))}: 节点 {node_id!r} 缺少 {path}")
+    data = _load_yaml(path)
+    _strict_keys(data, NODE_KEYS, path, "node.yaml")
+    if "id" in data and data["id"] != node_id:
+        raise ConfigError(f"{_key_at(path, 'id')}: id {data['id']!r} 必须等于节点目录名 {node_id!r}")
+    orch = data.get("orchestrator")
+    if not isinstance(orch, str) or not orch:
+        raise ConfigError(f"{_key_at(path, 'orchestrator')}: orchestrator: 必填，且是单个 agent id 字符串（D17）")
+    agents = data.get("agents")
+    if not isinstance(agents, list) or not agents or not all(isinstance(a, str) and a for a in agents):
+        raise ConfigError(f"{_key_at(path, 'agents')}: agents: 必填，且是至少 1 个子 agent id 的列表（D17）")
+    if len(set(agents)) != len(agents):
+        raise ConfigError(f"{_key_at(path, 'agents')}: agents: 有重复 id")
+    if orch in agents:
+        raise ConfigError(f"{_key_at(path, 'agents')}: agents: 不得包含编排者 {orch!r}")
+    for agent_id in (orch, *agents):
+        _check_id(agent_id, path, "agent")
+        if reserved_agent_id(agent_id):
+            raise ConfigError(f"{_line_of(path, re.escape(agent_id))}: agent id {agent_id!r} 是保留名（D22）")
+    files = {p.stem for p in (pkg / "nodes" / node_id / "agents").glob("*.yaml")}
+    extra = sorted(files - {orch, *agents})
+    if extra:
+        raise ConfigError(f"{pkg / 'nodes' / node_id / 'agents' / (extra[0] + '.yaml')}: agent 文件未被 node.yaml 引用（D17）")
+    cfgs = {orch: _load_agent(pkg, node_id, orch, path, "orchestrator")}
+    for agent_id in agents:
+        cfgs[agent_id] = _load_agent(pkg, node_id, agent_id, path, "agents")
+    node = _validate(Node, {**data, "id": node_id, "workflow": workflow.id}, path)
+    node._cfgs = cfgs
+    spec = load_spec(root, node.produces.spec)
+    _validate_node(root, workflow, node, path, spec)
+    return node
+
+
+def load_workflow_package(root: Path, pkg: Path) -> tuple[Workflow, list[Node]]:
+    """Load + validate one package directory (the official location or a staging copy)."""
+    _package_layout_errors(pkg)
+    path = pkg / layout.WORKFLOW_FILE
+    data = _load_yaml(path)
+    _strict_keys(data, WORKFLOW_KEYS, path, "workflow.yaml")
+    if "id" in data and data["id"] != pkg.name:
+        raise ConfigError(f"{_key_at(path, 'id')}: id {data['id']!r} 必须等于目录名 {pkg.name!r}")
+    if data.get("format", WORKFLOW_FORMAT) != WORKFLOW_FORMAT:
+        raise ConfigError(f"{_key_at(path, 'format')}: format 必须是 {WORKFLOW_FORMAT!r}")
+    nodes = data.get("nodes")
+    if not isinstance(nodes, list) or not all(isinstance(n, str) and n for n in nodes):
+        raise ConfigError(f"{_key_at(path, 'nodes')}: nodes 必须是节点短名列表（D17）")
+    if len(set(nodes)) != len(nodes):
+        raise ConfigError(f"{_key_at(path, 'nodes')}: nodes 有重复")
+    for n in nodes:
+        _check_id(n, path, "node")
+    workflow = _validate(Workflow, {**data, "id": pkg.name}, path)
+    present = {p.name for p in (pkg / "nodes").iterdir() if p.is_dir()}
+    extra = sorted(present - set(nodes))
+    if extra:
+        raise ConfigError(f"{pkg / 'nodes' / extra[0]}: 节点目录未被 workflow.yaml 引用（D17）")
+    return workflow, [load_node_package(root, pkg, workflow, n) for n in nodes]
+
+
+def load_workflow(root: Path, name: str) -> tuple[Workflow, list[Node]]:
+    for base in layout.workflow_scan_dirs():
+        pkg = root / base / name
+        if (pkg / layout.WORKFLOW_FILE).is_file():
+            return load_workflow_package(root, pkg)
+    raise ConfigError(f"workflow {name!r}: missing harness/workflows/{name}/workflow.yaml")
+
+
+def load_node(root: Path, workflow: str, node_id: str) -> Node:
+    wf, nodes = load_workflow(root, workflow)
+    for node in nodes:
+        if node.id == node_id:
+            return node
+    raise ConfigError(f"workflow {workflow!r} has no node {node_id!r}")
+
+
+def list_workflows(root: Path) -> list[str]:
+    found: set[str] = set()
+    for base in layout.workflow_scan_dirs():
+        folder = root / base
+        if folder.is_dir():
+            found.update(p.parent.name for p in folder.glob(f"*/{layout.WORKFLOW_FILE}"))
+    return sorted(found)
+
+
+def load_spec(root: Path, spec_id: str) -> Spec:
+    from harness.tools.shared.spec_runtime.package import load_product_spec
+
+    return load_product_spec(root, spec_id)
 
 
 def load_rule(root: Path, rel: str) -> Rule:
@@ -871,40 +539,10 @@ def load_rule(root: Path, rel: str) -> Rule:
     return rule
 
 
-def parse_usage_rules(raw_yaml: str, *, spec_id: str, source: Path | str,
-                      variables: dict[str, str] | None = None) -> list[UsageRule]:
-    try:
-        data = yaml.safe_load(raw_yaml)
-    except yaml.YAMLError as exc:
-        raise ConfigError(f"{source}: invalid usage YAML: {exc}") from exc
-    if isinstance(data, dict) and set(data) == {"id", "title", "items"} and data["items"] == []:
-        return []
-    if not isinstance(data, list):
-        raise ConfigError(f"{source}: usage must be a list of rules")
-    rules = []
-    for entry in data:
-        rule = _validate(UsageRule, entry, Path(source))
-        if not rule.id.strip() or any(not item.text.strip() for item in rule.prompt_items):
-            raise ConfigError(f"{source}: usage rule needs a nonempty id and text")
-        rule.id = f"spec:{spec_id}/{rule.id}"
-        if variables is not None:
-            for item in rule.prompt_items:
-                item.text = render_package_text(item.text, source, variables)
-            rule.prompt = render_package_text(rule.prompt, source, variables)
-            rule.prompt = assemble_rule_prompt(rule)
-        rules.append(rule)
-    return sorted(rules, key=lambda rule: (rule.order, rule.id))
-
-
 def assemble_rule_prompt(rule: Rule, *, skip_item_ids: set[str] | None = None) -> str:
     skip = skip_item_ids or set()
     if rule.prompt_items:
-        lines = [
-            f"- {item.text.strip()}"
-            for item in rule.prompt_items
-            if item.id not in skip
-        ]
-        return "\n".join(lines)
+        return "\n".join(f"- {item.text.strip()}" for item in rule.prompt_items if item.id not in skip)
     return rule.prompt.strip()
 
 
@@ -920,11 +558,10 @@ def _rule_ref_match(rule_rel: str, entry: str) -> bool:
     return norm.endswith("/" + entry) or norm.endswith(entry)
 
 
-def merged_rules_policy(node: Node, agent: str) -> tuple[set[str], dict[str, set[str]]]:
-    ag = node.agents[agent]
-    skip_files = {e.strip() for e in node.rules_skip + ag.rules_skip if e.strip()}
+def merged_rules_policy(node: Node, agent: str | None = None) -> tuple[set[str], dict[str, set[str]]]:
+    skip_files = {e.strip() for e in node.rules_skip if e.strip()}
     trim: dict[str, set[str]] = {}
-    for src, ids in {**node.rules_trim, **ag.rules_trim}.items():
+    for src, ids in node.rules_trim.items():
         trim.setdefault(src, set()).update(ids)
     return skip_files, trim
 
@@ -941,84 +578,26 @@ def rule_trim_ids(rule_rel: str, trim: dict[str, set[str]]) -> set[str]:
     return out
 
 
-def _spec_outcome_flags(spec: Spec) -> set[str]:
-    flags: set[str] = set()
-    if spec.form == "workspace":
-        flags.add("delivers")
-    for oc in ((spec.submit or {}).get("outcomes") or {}).values():
-        if not isinstance(oc, dict):
-            continue
-        if oc.get("escape"):
-            flags.add("escape")
-        if oc.get("review"):
-            flags.add("review")
-        if oc.get("redo_request"):
-            flags.add("redo_request")
-        if oc.get("forward"):
-            flags.add("forward")
-    return flags
-
-
-def inject_when_matches(
-    node: Node,
-    agent: str,
-    gate: InjectWhen | None,
-    *,
-    bound: Spec | None = None,
-) -> bool:
-    """Match declarative predicates against the active binding and node."""
+def inject_when_matches(node: Node, agent: str, gate: InjectWhen | None) -> bool:
     if gate is None:
         return True
+    if gate.kind is not None and node.kind(agent) != gate.kind:
+        return False
     if gate.is_writer is not None and gate.is_writer != node.is_writer(agent):
         return False
-    if gate.spec and (bound is None or bound.id != gate.spec):
+    if gate.spec and node.produces.spec != gate.spec:
         return False
-    if gate.delivery_form and (bound is None or bound.form != gate.delivery_form):
-        return False
-    if gate.outcome_flag and (
-        bound is None or gate.outcome_flag not in _spec_outcome_flags(bound)
-    ):
-        return False
-    if gate.outcome_enabled:
-        from harness.tools.shared.spec_runtime.binding import binding_out_edges, compile_binding
-
-        if bound is None:
-            return False
-        binding = compile_binding(bound, binding_out_edges(node, agent, bound))
-        if not set(gate.outcome_enabled) <= binding.outcomes.keys():
-            return False
     if gate.node_rev_gt is not None and node.rev <= gate.node_rev_gt:
         return False
     return True
 
 
-def agent_bound_spec(root: Path, node: Node, agent: str, specs: dict[str, Spec] | None = None) -> Spec | None:
-    """Resolve the agent's declared (or inferred) binding for injection."""
-    from backend.workflow.legacy_binding_adapter import resolve_spec_ref
-
-    try:
-        path = resolve_spec_ref(node, agent, node.spec_binding_ref(agent), root=root)
-        if specs and path in specs:
-            return specs[path]
-        return load_spec(root, path)
-    except ConfigError:
-        return bound_spec_for_agent(node, agent, specs) if specs else None
-
-
-def load_global_rules(
-    root: Path,
-    *,
-    node: Node | None = None,
-    agent: str | None = None,
-    specs: dict[str, Spec] | None = None,
-) -> list[Rule]:
-    """Load enabled global rules matching the current binding."""
+def load_global_rules(root: Path, *, node: Node | None = None, agent: str | None = None) -> list[Rule]:
     folder = root / layout.RULES_GLOBAL
     rules = [load_rule(root, str(p.relative_to(root / "harness"))) for p in sorted(folder.glob("*.yaml"))]
     rules = [r for r in rules if r.enabled]
     if node is not None and agent is not None:
-        bound = agent_bound_spec(root, node, agent, specs)
-        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when, bound=bound)]
+        rules = [r for r in rules if inject_when_matches(node, agent, r.inject_when)]
     else:
         rules = [r for r in rules if r.inject_when is None]
     return sorted(rules, key=lambda r: (r.order, r.id))

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import re
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -133,7 +132,7 @@ def _list_deliverable_artifacts(root: Path) -> list[dict[str, Any]]:
         except ValueError:
             continue
         rel = relative.as_posix()
-        if rel.startswith("plan/") or rel.startswith("_results/"):
+        if rel.startswith("plan/"):
             continue  # plan inputs (main_plan.md, revise_plan.md) are not deliverables
         items.append(
             {
@@ -148,48 +147,30 @@ def _list_deliverable_artifacts(root: Path) -> list[dict[str, Any]]:
     return items
 
 
-_SUBMIT_RE = re.compile(r"^submit_round_(\d+)\.json$")
-
-
 def _node_verdicts(runs_root: Path, manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    """Per-node verdict rows (old 'handoffs' shape) from runs/<node>/status.json and <agent>/submit_round_N.json."""
-    if not runs_root.is_dir():
+    """Per-node message rows (old 'handoffs' shape) from runs/<workflow>/<node>/messages/*.json (v6 §5.3)."""
+    workflow = str(manifest.get("workflow") or "")
+    wf_root = runs_root / workflow if workflow else None
+    if wf_root is None or not wf_root.is_dir():
         return []
-    order = [str(n.get("id") or n.get("node")) for n in manifest.get("nodes") or [] if isinstance(n, dict)]
-    dirs = [d.name for d in runs_root.iterdir() if d.is_dir() and d.name != "_run" and not d.name.startswith(".")]
+    order = [str(n.get("key") or n.get("id") or n.get("node")) for n in manifest.get("nodes") or [] if isinstance(n, dict)]
+    dirs = [d.name for d in wf_root.iterdir() if d.is_dir() and not d.is_symlink() and not d.name.startswith(".")]
     dirs.sort(key=lambda name: (order.index(name) if name in order else len(order), name))
     rows: list[dict[str, Any]] = []
     for node in dirs:
-        status_path = runs_root / node / "status.json"
+        status_path = wf_root / node / "status.json"
         node_status = _read_json(status_path) if _public_file(runs_root.parent, status_path) else {}
-        found: list[tuple[int, int, dict[str, Any]]] = []
-        for agent_dir in (runs_root / node).iterdir():
-            if not agent_dir.is_dir() or agent_dir.name == "results" or agent_dir.is_symlink():
+        folder = wf_root / node / "messages"
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            if not _public_file(runs_root.parent, path):
                 continue
-            for path in agent_dir.iterdir():
-                m = _SUBMIT_RE.match(path.name)
-                if not m or not _public_file(runs_root.parent, path):
-                    continue
-                data = _read_json(path)
-                agent = str(data.get("agent") or agent_dir.name)
-                status = str(data.get("verdict") or data.get("status") or "")
-                text = str(data.get("feedback") or data.get("summary") or "")
-                found.append(
-                    (
-                        int(m.group(1)),
-                        0 if agent == "executor" else 1,
-                        {
-                            "name": f"runs/{node}/{agent_dir.name}/{path.name}",
-                            "node": node,
-                            "agent": agent,
-                            "attempt": int(m.group(1)),
-                            "status": status,
-                            "status_reason": text[:200],
-                            "node_status": str(node_status.get("status") or ""),
-                        },
-                    )
-                )
-        rows.extend(row for _, _, row in sorted(found, key=lambda t: (t[0], t[1])))
+            data = _read_json(path)
+            rows.append({"name": f"runs/{workflow}/{node}/messages/{path.name}", "node": node,
+                         "agent": str(data.get("from") or ""), "to": str(data.get("to") or ""),
+                         "attempt": int(data.get("seq") or 0),
+                         "status": str((data.get("verdict") or {}).get("decision") or data.get("intent") or ""),
+                         "status_reason": str(data.get("reason") or data.get("body") or "")[:200],
+                         "node_status": str(node_status.get("status") or "")})
     return rows
 
 

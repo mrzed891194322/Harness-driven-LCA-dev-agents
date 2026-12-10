@@ -1,6 +1,7 @@
-"""Outer queue (WORKFLOW_DESIGN §1): a plain Python deque of (node, rev) items; each item runs its inner graph.
+"""Outer queue (WORKFLOW_DESIGN §1; harness-arch-v6 §5.5): a plain Python deque of (node, rev) items; each item
+runs its inner star graph (``node_graph``). Runs live under ``runs/<workflow>/<node>[@rev<k>]/`` (D22, O6).
 
-The only non-linearity is an approved ``redo_upstream``: the segment target..requester is inserted right
+The only non-linearity is an orchestrator ``deliver exit=redo_upstream`` (no reviewer approval, D10): the segment target..requester is inserted right
 after the requester at rev = 1 + highest existing rev (decision Q1), counted against ``max_redos``.
 ``runs/_run/queue.json`` is written at every item boundary; resume restarts the first unfinished item
 (its runs dir and its rev outputs are cleared first). Items never resume mid-node.
@@ -20,12 +21,12 @@ from pathlib import Path
 from typing import Any
 
 from backend.workflow import layout, revisions
-from backend.workflow.checks import host_produce_errors, requires_errors
+from backend.workflow.checks import product_gate, requires_errors
 from backend.workflow.config import Node, Spec, Workflow, load_spec
 from backend.workflow.events import EventLog
-from backend.workflow.work_record import write_work_record
 from backend.workflow.node_graph import NodeContext, NodeGraph, NodeOutcome
 from backend.workflow.turn import AgentDriver, PromptBuilder, TurnRequest, TurnResult
+from backend.workflow.work_record import write_work_record
 
 log = logging.getLogger("harness.workflow")
 
@@ -55,24 +56,13 @@ class RunStopped(RunFailed):
 
 def _default_prompt(node: Node, agent: str, attempt: int, feedback: str | None, specs: dict[str, Spec],
                     context: dict | None = None) -> str:
-    text = f"节点 {node.run_key}，agent {agent}，第 {attempt} 轮。"
-    from backend.workflow.inject import read_feedback
-
+    text = f"节点 {node.run_path}，agent {agent}，第 {attempt} 轮。"
     ctx = context or {}
-    review = ctx.get("review_target")
-    for block in reversed(ctx.get("host_blocks") or []):
-        if block.get("node_run_key") != node.run_key or block.get("status") != "open":
-            continue
-        if block.get("kind") not in ("rework", "check_failure"):
-            continue
-        if block.get("target_agent") != agent and not (review and block["kind"] == "rework"):
-            continue
-        if ref := block.get("payload_ref"):
-            feedback = read_feedback(Path(ref))
-            break
-    if feedback:
-        tag = "re_review" if review else "rework"
-        text += f"\n<{tag}>\n{feedback}\n</{tag}>"
+    if ctx.get("check_failure"):
+        text += f"\n<check_failure>\n{ctx['check_failure']}\n</check_failure>"
+    if ctx.get("message"):
+        m = ctx["message"]
+        text += f"\n<message from={m['from']} intent={m['intent']}>\n{m.get('body', '')}\n</message>"
     return text
 
 
@@ -88,11 +78,11 @@ class Runner:
         self.ws = workspace or (root / layout.WORKSPACE)
         self.art = self.ws / "artifacts"
         self.run_dir = self.ws / "runs" / "_run"
-        self.events = EventLog(self.ws)
+        self.events = EventLog(self.ws, workflow=workflow.id)
         self.prompt_builder = prompt_builder or _default_prompt
         self.stop_requested = stop_requested
         self.retry_interval = retry_interval
-        self.specs = {p.spec: load_spec(root, p.spec) for n in nodes for p in n.produces}
+        self.specs = {n.produces.spec: load_spec(root, n.produces.spec) for n in nodes}
         self.run_id = ""
         self.queue: deque[QueueItem] = deque()
         self.done: list[dict[str, Any]] = []
@@ -141,8 +131,11 @@ class Runner:
                 revisions.clear(self.art, node, int(d["rev"]))
 
     # ---------- state files ----------
+    def _run_path(self, key: str) -> str:
+        return layout.run_key(self.workflow.id, key)
+
     def _status_path(self, key: str) -> Path:
-        return layout.node_dir(self.ws, key) / "status.json"
+        return layout.node_dir(self.ws, self._run_path(key)) / "status.json"
 
     def item_status(self, item: QueueItem) -> dict[str, Any]:
         path = self._status_path(item.key)
@@ -151,7 +144,8 @@ class Runner:
     def _set_item(self, item: QueueItem, status: str, **extra: Any) -> None:
         path = self._status_path(item.key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"node": item.node, "rev": item.rev, "status": status, "updated_at": time.time(), **extra}
+        data = {"workflow": self.workflow.id, "node": item.node, "rev": item.rev, "status": status,
+                "updated_at": time.time(), **extra}
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
         self._manifest(current_node=item.node if status == "running" else None,
                        current_rev=item.rev if status == "running" else None)
@@ -218,7 +212,7 @@ class Runner:
                 self.prepare_fresh(plans or {})
                 self.run_id = uuid.uuid4().hex
                 self.queue = self._initial_queue()
-            self.events = EventLog(self.ws, run_id=self.run_id)
+            self.events = EventLog(self.ws, run_id=self.run_id, workflow=self.workflow.id)
             self._save_queue()
             self.events.emit("lock_acquired", path=str(lock_path))
             self.events.emit("run_start", workflow=self.workflow.id, nodes=[it.key for it in self.queue],
@@ -294,23 +288,36 @@ class Runner:
             return None
         import inspect
 
-        models = sorted({a.model for n in self.nodes.values() for a in n.agents.values() if a.model})
+        models = sorted({n.agent(a).model for n in self.nodes.values() for a in n.all_agents if n.agent(a).model})
         return pre(self.ws, models=models) if "models" in inspect.signature(pre).parameters else pre(self.ws)
 
     # ---------- redo ----------
     def _redo_targets(self, item: QueueItem) -> dict[str, list[str]]:
-        """Earlier nodes this item may ask to redo: {node: [produce rel paths]} (spec upstream.may_redo narrows)."""
+        """Earlier nodes this item may ask to redo: {node: [slot paths]} (``node.yaml redo.may_redo`` narrows)."""
         if self.workflow.max_redos == 0:
             return {}
         node = self.nodes[item.node]
         earlier = self.order[: self.order.index(item.node)]
-        allowed: set[str] | None = None
-        for prod in node.produces:
-            may = self.specs[prod.spec].upstream.may_redo
-            if may is not None:
-                allowed = (allowed or set()) | set(may)
-        return {n: [p.path for p in self.nodes[n].produces] for n in earlier
-                if self.nodes[n].produces and (allowed is None or n in allowed)}
+        allowed = node.redo.may_redo
+        return {n: list(self.nodes[n].produces.slots.values()) for n in earlier
+                if allowed is None or n in allowed}
+
+    def _inputs(self, node: Node) -> dict[str, Path | None]:
+        """Resolve the product spec ``inputs`` to the latest slot files of the nearest earlier node (§7.1)."""
+        spec = self.specs[node.produces.spec]
+        earlier = self.order[: self.order.index(node.id)]
+        out: dict[str, Path | None] = {}
+        for slot, ref in spec.inputs.items():
+            src = next((self.nodes[n] for n in reversed(earlier) if self.nodes[n].produces.spec == ref["spec"]), None)
+            rel = src.produces.slots.get(ref["slot"]) if src is not None else None
+            path = self.art / revisions.latest(self.art, rel) if rel else None
+            out[slot] = path if path is not None and path.exists() else None
+        return out
+
+    def _input_errors(self, node: Node, inputs: dict[str, Path | None]) -> list[str]:
+        spec = self.specs[node.produces.spec]
+        return [f"inputs {slot}: 上游 {ref['spec']}.{ref['slot']} 不可用" for slot, ref in spec.inputs.items()
+                if not ref.get("optional") and inputs.get(slot) is None]
 
     def _insert_redo(self, item: QueueItem, out: NodeOutcome) -> None:
         redo = out.redo or {}
@@ -341,30 +348,30 @@ class Runner:
         prev = self.item_status(item)
         if prev.get("status") != "pending":
             ev.emit("node_clear", previous=prev.get("status"))
-        shutil.rmtree(layout.node_dir(self.ws, item.key), ignore_errors=True)
+        shutil.rmtree(layout.node_dir(self.ws, self._run_path(item.key)), ignore_errors=True)
         revisions.clear(self.art, base, item.rev)
-        res_parent = layout.artifacts_root_for_submit(self.ws, base) / "_results" / item.key
-        if res_parent.is_dir():
-            shutil.rmtree(res_parent, ignore_errors=True)
         node = revisions.at_rev(self.art, base, item.rev)
-        errors = requires_errors(self.art, node)
+        inputs = self._inputs(node)
+        errors = requires_errors(self.art, node) + self._input_errors(node, inputs)
         if errors:
             ev.emit("requires_failed", errors=errors)
             self._set_item(item, "error", error="; ".join(errors))
             raise RunFailed(f"{item.key} 前置产物不可用：" + "; ".join(errors))
         ev.emit("node_start", title=node.title, requires_resolved=node.requires,
-                produces=[p.path for p in node.produces], redo=item.reason)
+                produces=list(node.produces.slots.values()), inputs={k: (str(v) if v else None) for k, v in inputs.items()},
+                redo=item.reason)
         self._set_item(item, "running", round=1)
         ctx = NodeContext(workspace=self.ws, run_id=self.run_id, driver=self.driver,
-                          prompt_builder=self.prompt_builder, specs=self.specs, events=ev,
-                          host_checks=lambda n: host_produce_errors(self.ws, n, self.specs),
+                          prompt_builder=self.prompt_builder, events=ev,
+                          gate=lambda n: product_gate(self.root, self.ws, n, inputs),
                           stop_requested=self.stop_requested, redo_targets=self._redo_targets(item),
-                          redo=item.reason, retry_interval=self.retry_interval, repo_root=self.root)
+                          redo=item.reason, inputs=inputs, redos_used=self.redos, max_redos=self.workflow.max_redos,
+                          retry_interval=self.retry_interval, repo_root=self.root)
         out = NodeGraph(node, ctx).run()
-        rounds = out.attempts.get(node.flow.start, 0)
+        rounds = out.attempts.get(node.orchestrator, 0)
         ev.emit("node_end", outcome=out.kind, reason=out.code, detail=out.reason, steps=out.steps, attempts=out.attempts)
         if out.kind == "passed":
-            self._set_item(item, "passed", round=rounds)
+            self._set_item(item, "passed", round=rounds, audit=out.audit)
         elif out.kind == "redo_upstream":
             self._set_item(item, "redo_upstream", round=rounds, redo=out.redo)
         elif out.kind == "stopped":

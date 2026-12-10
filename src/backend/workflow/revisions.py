@@ -1,17 +1,18 @@
 """Artifact revisions (WORKFLOW_DESIGN §1): rev 0 writes the original path, rev k writes ``<name>.rev<k>.<ext>``.
 
 Unit of revision = one entry directly inside a produce dir (``bom/bom.json``, ``mapping/LCI`` ...); all older
-versions stay. A queue item's rev is 0 on a normal first run, else 1 + the highest existing rev of its produces
-(redo, revise-lca ``start_rev: next``). ``requires`` resolve to the latest existing version at node start.
+versions stay. A queue item's rev is 0 on a normal first run, else 1 + the highest existing rev of its
+``produces.slots`` (redo, revise-lca ``start_rev: next``). ``requires`` resolve to the latest existing version.
 """
 from __future__ import annotations
 
 import re
 import shutil
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
-from backend.workflow.access import produce_dir
-from backend.workflow.config import Node, Produce
+if TYPE_CHECKING:  # pragma: no cover
+    from backend.workflow.config import Node
 
 _REV = re.compile(r"\.rev(\d+)$")
 
@@ -60,20 +61,26 @@ def latest(art: Path, rel: str) -> str:
     return rev_path(rel, max(revs)) if revs else rel
 
 
+def produce_dir(rel: str) -> str:
+    """Top-level artifacts dir a slot path lives in (``bom/bom.json`` -> ``bom``)."""
+    return PurePosixPath(rel).parts[0]
+
+
 def next_rev(art: Path, node: Node) -> int:
-    return 1 + max((r for p in node.produces for r in versions(art, p.path)), default=0)
+    return 1 + max((r for p in node.produces.slots.values() for r in versions(art, p)), default=0)
 
 
 def at_rev(art: Path, node: Node, rev: int) -> Node:
-    """Node copy for one queue item: produces at rev ``rev``, requires at their latest existing version."""
+    """Node copy for one queue item: slots at rev ``rev``, requires at their latest existing version."""
     requires = [latest(art, r) for r in node.requires]
-    produces = [p.model_copy(update={"path": rev_path(p.path, rev)}) for p in node.produces]
+    slots = {s: rev_path(p, rev) for s, p in node.produces.slots.items()}
+    produces = node.produces.model_copy(update={"slots": slots})
     return node.model_copy(update={"requires": requires, "produces": produces, "rev": rev})
 
 
 def clear(art: Path, node: Node, rev: int) -> None:
     """Remove a queue item's outputs: rev 0 = its whole produce dirs; rev k = only the rev-k entries in them."""
-    for d in {produce_dir(p.path) for p in node.produces}:
+    for d in {produce_dir(p) for p in node.produces.slots.values()}:
         parent = art / d
         if not rev:
             shutil.rmtree(parent, ignore_errors=True)
