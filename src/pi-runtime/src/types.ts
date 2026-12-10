@@ -1,4 +1,4 @@
-// SessionLaunchSpec and its parts are generated from the Python contract (schema_version 2).
+// SessionLaunchSpec and its parts are generated from the Python contract (schema_version 3).
 export type {
   KnowledgeBinding,
   McpBinding,

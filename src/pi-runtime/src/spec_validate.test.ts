@@ -3,8 +3,9 @@ import test from "node:test";
 import { checkedLaunchSpec, launchSpecErrors } from "./spec_validate.js";
 
 const spec = {
-  schema_version: 2,
+  schema_version: 3,
   run_id: "r1",
+  workflow: "full-lca",
   node: "lca-bom",
   rev: 1,
   agent: "executor",
@@ -20,13 +21,13 @@ const spec = {
   session_storage: { agent_dir: "/a", session_file: "/a/s.jsonl" },
 };
 
-test("a v2 launch spec passes", () => {
+test("a v3 launch spec passes", () => {
   assert.deepEqual(launchSpecErrors(spec), []);
   assert.equal(checkedLaunchSpec(spec).node, "lca-bom");
 });
 
 test("old or malformed specs are rejected", () => {
-  assert.match(launchSpecErrors({ ...spec, schema_version: 1 }).join(), /schema_version: must be 2/);
+  assert.match(launchSpecErrors({ ...spec, schema_version: 1 }).join(), /schema_version: must be 3/);
   assert.match(launchSpecErrors({ ...spec, stage_id: "x" }).join(), /stage_id: unknown field/);
   const { node: _node, ...noNode } = spec;
   assert.match(launchSpecErrors(noNode).join(), /node: required/);

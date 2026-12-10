@@ -9,6 +9,9 @@
  *
  * Scopes come only from the launch spec (core computes Scope in src/backend/workflow/access.py).
  * deniedWriteGlobs (host-protected paths) beat writeGlobs.
+ * harness-arch-v6 (D22, O7): a write glob "<dir>/**" grants the dir's contents; a glob without "/**" grants
+ * exactly that file (never its parent). readGrants (own agent dir + message ``files``, D12 O5) pierce
+ * deniedReadGlobs.
  * Empty scopes deny everything (fail closed).
  */
 import type { SessionLaunchSpec } from "./spec.generated.js";
@@ -41,7 +44,7 @@ export interface PathGuardOptions {
   /** Write-denied even inside writeGlobs (host-protected paths). */
   deniedWriteGlobs?: string[];
   deniedReadGlobs?: string[];
-  resultReadGrants?: string[];
+  readGrants?: string[];
   /** Where denial / bash records are appended (JSONL). */
   logFile?: string;
   /** Extra live sink (e.g. turn.event to the host). */
@@ -119,7 +122,9 @@ export class PathGuard {
   readonly readRoots: string[];
   readonly writeRoots: string[];
   readonly deniedReadRoots: string[];
-  readonly resultReadRoots: string[];
+  readonly readGrantRoots: string[];
+  /** Exact-file write grants (O7). */
+  readonly writeFiles: string[];
   readonly deniedWriteRoots: string[];
   private readonly workspaceBase: string;
   private readonly realBase: string;
@@ -134,7 +139,7 @@ export class PathGuard {
       writeGlobs: policy.allowed_write_globs,
       deniedWriteGlobs: policy.denied_write_globs,
       deniedReadGlobs: policy.denied_read_globs,
-      resultReadGrants: policy.result_read_grants,
+      readGrants: policy.read_grants,
       ...sinks,
     });
   }
@@ -145,19 +150,21 @@ export class PathGuard {
     this.workspaceBase = base;
     this.realBase = realBase;
     const invalidGrants = new Set<string>();
-    this.resultReadRoots = [];
-    for (const glob of opts.resultReadGrants ?? []) {
+    this.readGrantRoots = [];
+    for (const glob of opts.readGrants ?? []) {
       const root = path.resolve(base, glob.replace(/\/\*\*$/, ""));
       const resolved = realResolve(root);
       const expected = isInside(root, [base]) ? path.join(realBase, path.relative(base, root)) : root;
-      if (resolved === expected) this.resultReadRoots.push(resolved);
+      if (resolved === expected) this.readGrantRoots.push(resolved);
       else invalidGrants.add(root);
     }
     // A redirected grant may also occur verbatim in the ordinary read/write policy.
     const validRoot = (glob: string) => !invalidGrants.has(path.resolve(base, glob.replace(/\/\*\*$/, "")));
     this.readRoots = rootsFromGlobs(opts.readGlobs.filter(validRoot));
     // Anything writable is also readable.
-    this.writeRoots = rootsFromGlobs(opts.writeGlobs.filter(validRoot));
+    const writeGlobs = opts.writeGlobs.filter(validRoot);
+    this.writeRoots = rootsFromGlobs(writeGlobs.filter((g) => g.endsWith("/**")));
+    this.writeFiles = rootsFromGlobs(writeGlobs.filter((g) => !g.endsWith("/**")));
     const denies = opts.deniedReadGlobs ?? [];
     this.deniedReadRoots = [...new Set([...rootsFromGlobs(denies),
       ...denies.map(glob => this.workspacePath(path.resolve(base, glob.replace(/\/\*\*$/, ""))))])];
@@ -180,7 +187,7 @@ export class PathGuard {
         return false;
       }
       const deny = requested.slice(0, parts.length).join(path.sep);
-      const granted = this.resultReadRoots.some(root => isInside(target, [root]) &&
+      const granted = this.readGrantRoots.some(root => isInside(target, [root]) &&
         (isStrictlyInside(root, [deny]) || (parts.includes("*") && root === deny)));
       if (!granted) return false;
     }
@@ -188,11 +195,13 @@ export class PathGuard {
   }
 
   canRead(target: string): boolean {
-    return isInside(target, [...this.readRoots, ...this.writeRoots]) && this.allowedByDenies(target, false);
+    return isInside(target, [...this.readRoots, ...this.writeRoots, ...this.writeFiles]) &&
+      this.allowedByDenies(target, false);
   }
 
   canBrowse(target: string): boolean {
-    return isInside(target, [...this.readRoots, ...this.writeRoots]) && this.allowedByDenies(target, true);
+    return isInside(target, [...this.readRoots, ...this.writeRoots, ...this.writeFiles]) &&
+      this.allowedByDenies(target, true);
   }
 
   hasDeniedDescendant(dirPath: string): boolean {
@@ -261,7 +270,7 @@ export class PathGuard {
           reason: "这是宿主受保护路径，禁止通过文件工具直接写入",
         };
       }
-      if (isStrictlyInside(resolved, this.writeRoots)) {
+      if (isStrictlyInside(resolved, this.writeRoots) || this.writeFiles.includes(resolved)) {
         return { allowed: true, requested, resolved };
       }
       if (isInside(resolved, this.writeRoots)) {
@@ -276,7 +285,7 @@ export class PathGuard {
         allowed: false,
         requested,
         resolved,
-        reason: `写入路径不在允许范围内（允许：${this.writeRoots.join(", ") || "无"}）`,
+        reason: `写入路径不在允许范围内（允许：${[...this.writeRoots, ...this.writeFiles].join(", ") || "无"}）`,
       };
     }
     const traversesParent = this.deniedReadRoots.length > 0 && requested.split(path.sep).includes("..");

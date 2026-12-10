@@ -1,5 +1,6 @@
 /**
- * v5 end-of-node guard. Only an accepted submit (the submit tool wrote submit_file) ends an agent turn
+ * End-of-turn guard. Only an accepted system action (harness_control ``send`` / ``deliver`` wrote submit_file,
+ * harness-arch-v6 D20) ends an agent turn
  * normally. pi 1.3.0: `agent_before_settle` handlers return BoundaryResult `{ entries?, continue? }`;
  * returning `continue: true` with a custom_message entry makes pi run one more provider request.
  */
@@ -257,7 +258,7 @@ export class SettleGuard {
       // Cancellation/commit may arrive while waiting; never revive an aborted segment.
       if (this.abortReason || this.submitted()) return undefined;
       return {
-        entries: [{ type: "custom_message", customType: "workflow_nudge", content: `上一次模型请求失败（${err}）。从中断处继续完成任务，完成后调用 submit。`, display: true }],
+        entries: [{ type: "custom_message", customType: "workflow_nudge", content: `上一次模型请求失败（${err}）。从中断处继续完成任务，完成后调用 send（编排者结束节点用 deliver）。`, display: true }],
         continue: true,
       };
     }
@@ -281,7 +282,7 @@ export class SettleGuard {
       this.seenRejections = now;
       this.note("rejected_retry", `rejections=${now}/${this.policy.max_rejections}`);
       return {
-        entries: [{ type: "custom_message", customType: "workflow_nudge", content: `submit 被拒绝（${now}/${this.policy.max_rejections} 次）。按返回的错误修正交付物后再调用 submit；达到上限节点会失败。`, display: true }],
+        entries: [{ type: "custom_message", customType: "workflow_nudge", content: `send/deliver 被拒绝（${now}/${this.policy.max_rejections} 次）。按返回的错误修正后再调用；达到上限节点会失败。`, display: true }],
         continue: true,
       };
     }
@@ -293,7 +294,7 @@ export class SettleGuard {
     this.note("nudge", String(this.nudges));
     const text =
       this.policy.nudge_text ||
-      `你还没有成功调用 submit（第 ${this.nudges}/${this.policy.max_nudges} 次提醒）。完成交付物后调用 submit；未用到的可选参数请省略（不要传 null）。若 submit 返回校验错误，先修正再重新提交。`;
+      `你还没有成功调用 send 或 deliver（第 ${this.nudges}/${this.policy.max_nudges} 次提醒）。本回合必须以一次被接受的 send（编排者也可用 deliver）结束；未用到的可选参数请省略（不要传 null）。若返回校验错误，先修正再重新调用。`;
     return {
       entries: [{ type: "custom_message", customType: "workflow_nudge", content: text, display: true }],
       continue: true,

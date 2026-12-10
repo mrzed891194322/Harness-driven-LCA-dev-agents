@@ -8,6 +8,6 @@ test("mcpReadyPreflight skips when no settle", () => {
 
 test("mcpReadyPreflight requires handoff tool when settle present", () => {
   const ctx = { settle: { submit_file: "/tmp/submit.json", max_nudges: 1 } };
-  assert.equal(mcpReadyPreflight(["read", "write"], ctx), "missing handoff submit tool");
-  assert.equal(mcpReadyPreflight(["mcp__lca_harness__submit"], ctx), null);
+  assert.equal(mcpReadyPreflight(["read", "write"], ctx), "missing handoff send/deliver tool");
+  assert.equal(mcpReadyPreflight(["mcp__harness_control__send"], ctx), null);
 });

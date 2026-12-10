@@ -14,7 +14,7 @@ const policy = {
   same_tool_limit: 3,
 };
 
-for (const submitTool of ["mcp__custom_ext__submit", "mcp__lca_harness__submit"]) {
+for (const submitTool of ["mcp__harness_control__deliver", "mcp__harness_control__send"]) {
   test(`${submitTool} clears same-tool streak`, () => {
     const g = new SettleGuard(policy);
     g.begin(() => {});
