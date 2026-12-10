@@ -66,6 +66,7 @@ from backend.services.plan_form import (
     save_reference_type,
     save_references,
     apply_reference_types,
+    snapshot_previous_artifacts,
     template_download_filename,
     template_yaml,
 )
@@ -701,7 +702,7 @@ _workflow_service: Any = None
 
 @app.post("/api/workflow/start")
 def start_workflow(body: WorkflowStart) -> dict[str, Any]:
-    """one whole workflow; the plan (form or imported text) becomes artifacts/plan/main_plan.yaml."""
+    """one whole workflow; the plan (form or imported text) is written to .local/plan/<plan_file> then copied to workspace/input/plan/."""
     from backend.services.plan_form import parse_items, render_plan
     from backend.workflow.config import ConfigError
     from backend.workflow.config import load_workflow as load_workflow_def
@@ -744,6 +745,14 @@ def start_workflow(body: WorkflowStart) -> dict[str, Any]:
     try:
         if body.references:
             apply_reference_types(PROJECT_ROOT, body.references)
+        # Persist plan to workspace-external source before fresh copy (D24).
+        from backend.workflow import layout
+        from backend.workflow.config import load_workflow as _lw
+
+        plan_file = _lw(PROJECT_ROOT, workflow)[0].plan_file
+        dest = PROJECT_ROOT / layout.PLAN_SOURCE / plan_file
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(plan, encoding="utf-8")
         return _workflow().start(workflow, plan_text=plan)
     except PlanFormError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1045,6 +1054,38 @@ def remove_reference(name: str, ref_type: str = "") -> dict[str, Any]:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="file not found") from exc
     return {"status": "deleted", "files": list_references(PROJECT_ROOT)}
+
+
+
+class FixedKnowledgeUpdate(BaseModel):
+    enabled: bool = True
+
+
+@app.get("/api/input/fixed-knowledge")
+def read_fixed_knowledge() -> dict[str, Any]:
+    from backend.workflow.input_copy import load_fixed_knowledge_enabled
+
+    return {"enabled": load_fixed_knowledge_enabled(PROJECT_ROOT)}
+
+
+@app.put("/api/input/fixed-knowledge")
+def write_fixed_knowledge(body: FixedKnowledgeUpdate) -> dict[str, Any]:
+    from backend.workflow.input_copy import save_fixed_knowledge_enabled
+
+    enabled = save_fixed_knowledge_enabled(PROJECT_ROOT, body.enabled)
+    return {"status": "saved", "enabled": enabled}
+
+
+@app.post("/api/revise/previous")
+def revise_previous_snapshot() -> dict[str, Any]:
+    """Copy workspace/artifacts (excluding plan/) into staging previous/ (D25)."""
+    if _workflow().running:
+        raise HTTPException(status_code=409, detail="运行进行中，不能保存上一轮产物")
+    try:
+        result = snapshot_previous_artifacts(PROJECT_ROOT, PROJECT_ROOT / "workspace")
+    except PlanFormError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "saved", **result, "files": list_references(PROJECT_ROOT)}
 
 
 @app.get("/api/settings/env")

@@ -102,7 +102,7 @@ class Node(_Strict):
     workflow: str
     id: str
     title: str = ""
-    requires: list[str] = Field(default_factory=list)  # relative to workspace/artifacts
+    requires: list[str] = Field(default_factory=list)  # artifacts/; plan/→input/plan/; previous/→input/previous/
     produces: Produces
     inject: list[str] = Field(default_factory=list)  # harness-relative rule files
     rules_skip: list[str] = Field(default_factory=list)

@@ -74,18 +74,23 @@ def _nonempty_error(path: Path) -> str | None:
     return None
 
 
-def requires_errors(artifacts: Path, node: Node, plan_required: bool = True) -> list[str]:
-    """Plan under artifacts/plan may be NL query or form YAML; inject reads it as text.
-    Do not yaml.safe_load plan files here — ASCII ': ' in freeform NL (e.g. PCFBench
-    query.md) is valid plan text but invalid YAML and would false-fail requires.
+def requires_errors(artifacts: Path, node: Node, plan_required: bool = True,
+                    workspace: Path | None = None) -> list[str]:
+    """Plan under input/plan may be NL query or form YAML; inject reads it as text.
+
+    ``plan/...`` and ``previous/...`` resolve under ``workspace/input/``; other requires
+    stay under ``artifacts/`` (D23/D24). Do not yaml.safe_load plan files here.
     """
+    from backend.workflow import layout
+
+    ws = workspace or artifacts.parent
     errors = []
     if plan_required:
-        reason = _nonempty_error(artifacts / "plan")
+        reason = _nonempty_error(ws / "input" / "plan")
         if reason:
             errors.append(f"requires plan: {reason}")
     for rel in node.requires:
-        reason = check_path(artifacts / rel)
+        reason = check_path(layout.resolve_require(ws, rel))
         if reason:
             errors.append(f"requires {rel}: {reason}")
     return errors

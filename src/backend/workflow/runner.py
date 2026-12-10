@@ -90,45 +90,106 @@ class Runner:
 
     # ---------- workspace ----------
     def prepare_fresh(self, plans: dict[str, str]) -> None:
-        """Clear runs/ and tmp/ (keep the lock file); clear artifacts/ unless ``start_rev: next``; write plans."""
-        keep_artifacts = self.workflow.start_rev == "next"
-        if keep_artifacts:
-            self._drop_unfinished_revs()
-        for child in ("artifacts", "runs", "tmp"):
-            target = self.ws / child
-            if not target.exists() or (keep_artifacts and child == "artifacts"):
+        """Wipe the whole workspace (D24), then copy inputs into ``workspace/input/`` (D23/D25).
+
+        Keeps only ``runs/_run/orchestrator.lock`` and git-tracked placeholders. Resume must not call this.
+        """
+        from backend.workflow.input_copy import copy_inputs_for_run, ensure_staging_dirs
+
+        ensure_staging_dirs(self.root)
+        # Write plan text to workspace-external source first (API may already have done this).
+        plan_source = self.root / layout.PLAN_SOURCE
+        plan_source.mkdir(parents=True, exist_ok=True)
+        for name, body in plans.items():
+            (plan_source / name).write_text(body, encoding="utf-8")
+        if plans:
+            self.events.emit(
+                "plan_written",
+                files=sorted(plans),
+                bytes={k: len(v.encode()) for k, v in plans.items()},
+                dest="local_plan",
+            )
+
+        tracked = self._tracked_workspace_paths()
+        cleared: list[str] = []
+        if self.ws.is_dir():
+            for item in list(self.ws.iterdir()):
+                if item.name in tracked.get(".", set()):
+                    continue
+                if item.name == "runs" and item.is_dir():
+                    self._clear_runs_tree(item, tracked)
+                    cleared.append("runs")
+                    continue
+                if item.name == "tmp" and item.is_dir():
+                    keep = tracked.get("tmp", set())
+                    for sub in list(item.iterdir()):
+                        if sub.name in keep:
+                            continue
+                        shutil.rmtree(sub) if sub.is_dir() and not sub.is_symlink() else sub.unlink(missing_ok=True)
+                    cleared.append("tmp")
+                    continue
+                rel = item.name
+                shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
+                cleared.append(rel)
+        for rel in ("runs", "tmp"):
+            (self.ws / rel).mkdir(parents=True, exist_ok=True)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.events.emit("workspace_cleared", tops=sorted(set(cleared)))
+
+        copied = copy_inputs_for_run(
+            self.root,
+            self.ws,
+            workflow_id=self.workflow.id,
+            plan_file=self.workflow.plan_file,
+        )
+        self.events.emit("input_copied", **copied)
+
+
+    def _clear_runs_tree(self, runs: Path, tracked: dict[str, set[str]]) -> None:
+        """Clear ``workspace/runs`` while keeping orchestrator.lock and tracked placeholders."""
+        keep_top = tracked.get("runs", set())
+        for item in list(runs.iterdir()):
+            if item.name in keep_top:
                 continue
-            for item in target.iterdir():
-                if item.name == "README.md":  # tracked placeholder
-                    continue
-                if item == self.run_dir:
-                    for sub in item.iterdir():
-                        if sub.name != "orchestrator.lock":
-                            shutil.rmtree(sub) if sub.is_dir() else sub.unlink()
-                    continue
-                shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink()
-        plan_dir = self.art / "plan"
-        plan_dir.mkdir(parents=True, exist_ok=True)
-        for name, text in plans.items():
-            (plan_dir / name).write_text(text, encoding="utf-8")
-        self.events.emit("plan_written", files=sorted(plans), bytes={k: len(v.encode()) for k, v in plans.items()})
-        from backend.services.plan_form import stage_references_for_run
+            if item == self.run_dir or item.name == "_run":
+                keep_meta = tracked.get("runs/_run", set())
+                for sub in list(item.iterdir()):
+                    if sub.name == "orchestrator.lock" or sub.name in keep_meta:
+                        continue
+                    shutil.rmtree(sub) if sub.is_dir() and not sub.is_symlink() else sub.unlink(missing_ok=True)
+                continue
+            shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink(missing_ok=True)
 
-        staged = stage_references_for_run(self.root, self.ws)
-        if staged["bom"] or staged["lci"]:
-            self.events.emit("references_staged", **staged)
+    def _tracked_workspace_paths(self) -> dict[str, set[str]]:
+        """Git-tracked paths under workspace/, grouped by parent relative to workspace."""
+        import subprocess
 
-    def _drop_unfinished_revs(self) -> None:
-        """A fresh ``start_rev: next`` run must not build on the previous run's unfinished revs (failed/stopped)."""
-        path = self.run_dir / QUEUE_FILE
-        if not path.is_file():
-            return
-        data = json.loads(path.read_text(encoding="utf-8"))
-        items = [d for d in data.get("done") or [] if d.get("outcome") != "passed"] + list(data.get("queue") or [])
-        for d in items:
-            node = self.nodes.get(d.get("node", ""))
-            if node is not None and int(d.get("rev") or 0) > 0:
-                revisions.clear(self.art, node, int(d["rev"]))
+        grouped: dict[str, set[str]] = {".": set()}
+        try:
+            out = subprocess.check_output(
+                ["git", "ls-files", "workspace"],
+                cwd=self.root,
+                text=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            # Fallback to known placeholders when git is unavailable.
+            return {
+                ".": {".gitignore"},
+                "runs": {"README.md"},
+                "tmp": {"README.md"},
+            }
+        for line in out.splitlines():
+            rel = line.strip()
+            if not rel.startswith("workspace/"):
+                continue
+            parts = Path(rel).parts  # workspace / ...
+            if len(parts) == 2:
+                grouped.setdefault(".", set()).add(parts[1])
+            elif len(parts) >= 3:
+                parent = "/".join(parts[1:-1])
+                grouped.setdefault(parent, set()).add(parts[-1])
+                grouped.setdefault(".", set())  # keep top-level key
+        return grouped
 
     # ---------- state files ----------
     def _run_path(self, key: str) -> str:
@@ -350,9 +411,9 @@ class Runner:
             ev.emit("node_clear", previous=prev.get("status"))
         shutil.rmtree(layout.node_dir(self.ws, self._run_path(item.key)), ignore_errors=True)
         revisions.clear(self.art, base, item.rev)
-        node = revisions.at_rev(self.art, base, item.rev)
+        node = revisions.at_rev(self.art, base, item.rev, workspace=self.ws)
         inputs = self._inputs(node)
-        errors = requires_errors(self.art, node) + self._input_errors(node, inputs)
+        errors = requires_errors(self.art, node, workspace=self.ws) + self._input_errors(node, inputs)
         if errors:
             ev.emit("requires_failed", errors=errors)
             self._set_item(item, "error", error="; ".join(errors))

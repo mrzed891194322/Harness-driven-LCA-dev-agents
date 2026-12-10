@@ -29,7 +29,7 @@ mcp = MCPServer(
 )
 
 DEFAULT_REL = "workspace/runs/_run/artifacts/bom/claims.json"
-KNOWLEDGE_REL = "harness/knowledge/inputs"
+KNOWLEDGE_REL = "workspace/input/knowledge"
 _TEXT_SUFFIXES = {".md", ".txt", ".csv", ".json", ".html", ".htm", ".xml", ".tsv"}
 
 

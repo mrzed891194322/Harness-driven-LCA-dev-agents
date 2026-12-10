@@ -155,7 +155,7 @@ def build_context(spec: ProductSpec, outputs: dict[str, Path], inputs: dict[str,
         rev=rev_of(outputs),
         workspace=Path(workspace) if workspace else None,
         repo_root=repo,
-        knowledge=(repo / "harness" / "knowledge") if repo else None,
+        knowledge=(Path(workspace) / "input" / "knowledge") if workspace else None,
     )
 
 

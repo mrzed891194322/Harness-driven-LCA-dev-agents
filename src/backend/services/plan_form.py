@@ -19,24 +19,23 @@ import yaml
 
 from backend.services.plan_templates import PlanTemplateError, get_plan_template
 
-PLAN_RELATIVE = Path("workspace/artifacts/plan/main_plan.yaml")
-REVISE_PLAN_RELATIVE = Path("workspace/artifacts/plan/revise_plan.yaml")
-INPUTS_RELATIVE = Path("harness/knowledge/inputs")
+PLAN_RELATIVE = Path(".local/plan/main_plan.yaml")
+REVISE_PLAN_RELATIVE = Path(".local/plan/revise_plan.yaml")
+STAGING_ROOT = Path(".local/input-staging")
+INPUTS_RELATIVE = STAGING_ROOT / "knowledge"  # uploaded knowledge staging (D25)
 TEMPLATE_NAME = "lca-plan-template.yaml"
 PLAN_KIND = "lca_execution_plan"
 PLAN_VERSION = 2
 DEFAULT_TEMPLATE_ID = "full-lifecycle"
 NOTES_NAME = "reference-notes.json"
 REFERENCE_TYPES = frozenset({"knowledge", "bom", "lci"})
+PREVIOUS_REFERENCE_TYPE = "previous"
 DEFAULT_REFERENCE_TYPE = "knowledge"
 REFERENCE_STORAGE: dict[str, Path] = {
-    "knowledge": INPUTS_RELATIVE,
-    "bom": Path("harness/knowledge/uploads/bom"),
-    "lci": Path("harness/knowledge/uploads/lci"),
-}
-RUN_REFERENCE_DEST: dict[str, Path] = {
-    "bom": Path("bom/references"),
-    "lci": Path("mapping/references"),
+    "knowledge": STAGING_ROOT / "knowledge",
+    "bom": STAGING_ROOT / "bom",
+    "lci": STAGING_ROOT / "lci",
+    "previous": STAGING_ROOT / "previous",
 }
 DEFAULT_WORKFLOW_NAME = "full-lca"
 PLAN_BY_WORKFLOW = {"full-lca": PLAN_RELATIVE, "revise-lca": REVISE_PLAN_RELATIVE}
@@ -279,7 +278,7 @@ def render_plan(
     template_id: str | None = None,
 ) -> str:
     """Serialize plan YAML. Main structure is items only (no references key)."""
-    del reference_names  # references live under harness/knowledge/inputs, not in plan YAML
+    del reference_names  # references live under .local/input-staging/, not in plan YAML
     doc = _coerce_document(document, template_id=template_id)
     payload: dict[str, Any] = {
         "kind": PLAN_KIND,
@@ -516,10 +515,11 @@ def normalize_reference_type(value: str | None) -> str:
 
 
 def list_references(root: Path) -> list[dict[str, object]]:
+    """List staging uploads; include previous-round artifacts as a separate group (D25 S5)."""
     notes = _read_notes(root)
     rows: list[dict[str, object]] = []
-    for ref_type in sorted(REFERENCE_TYPES):
-        folder = _storage_dir(root, ref_type)
+    for ref_type in (*sorted(REFERENCE_TYPES), PREVIOUS_REFERENCE_TYPE):
+        folder = _storage_dir_raw(root, ref_type)
         if not folder.is_dir():
             continue
         for path in sorted(folder.rglob("*"), key=lambda item: item.as_posix().lower()):
@@ -639,33 +639,18 @@ def apply_reference_types(root: Path, items: list[dict[str, Any]]) -> None:
             save_reference_type(root, name, target, current_type=current)
 
 
-def stage_references_for_run(root: Path, workspace: Path) -> dict[str, list[str]]:
-    """After workspace artifacts reset: copy BOM/LCI uploads into artifact reference dirs."""
-    staged: dict[str, list[str]] = {"bom": [], "lci": []}
-    art = workspace / "artifacts"
-    for ref_type in ("bom", "lci"):
-        src_root = _storage_dir(root, ref_type)
-        dest_root = art / RUN_REFERENCE_DEST[ref_type]
-        if not src_root.is_dir():
-            continue
-        for path in sorted(src_root.rglob("*"), key=lambda item: item.as_posix().lower()):
-            if not _is_reference_file(src_root, path):
-                continue
-            relative = path.relative_to(src_root)
-            target = dest_root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
-            staged[ref_type].append(relative.as_posix())
-    return staged
-
 
 def delete_reference(root: Path, filename: str, *, ref_type: str | None = None) -> None:
     located = _locate_reference(root, filename, ref_type=ref_type)
     if located is None:
         raise FileNotFoundError(filename)
     ref_type, path, relative = located
-    folder = _storage_dir(root, ref_type).resolve()
-    path.unlink()
+    folder = _storage_dir_raw(root, ref_type).resolve()
+    if path.is_dir():
+        import shutil
+        shutil.rmtree(path)
+    else:
+        path.unlink()
     _prune_empty_dirs(folder, path.parent)
     notes = _read_notes(root)
     note_key = _note_key(ref_type, relative)
@@ -724,9 +709,16 @@ def _note_key(ref_type: str, relative: str) -> str:
     return f"{ref_type}/{relative}"
 
 
-def _storage_dir(root: Path, ref_type: str) -> Path:
+def _storage_dir_raw(root: Path, ref_type: str) -> Path:
+    key = (ref_type or "").strip().lower()
+    if key == PREVIOUS_REFERENCE_TYPE:
+        return root / REFERENCE_STORAGE[PREVIOUS_REFERENCE_TYPE]
     rel = REFERENCE_STORAGE.get(normalize_reference_type(ref_type), INPUTS_RELATIVE)
     return root / rel
+
+
+def _storage_dir(root: Path, ref_type: str) -> Path:
+    return _storage_dir_raw(root, ref_type)
 
 
 def _reference_exists(root: Path, relative: str, *, exclude_type: str | None) -> bool:
@@ -741,14 +733,24 @@ def _reference_exists(root: Path, relative: str, *, exclude_type: str | None) ->
 
 def _locate_reference(root: Path, filename: str, *, ref_type: str | None = None) -> tuple[str, Path, str] | None:
     if ref_type:
+        key = (ref_type or "").strip().lower()
+        if key == PREVIOUS_REFERENCE_TYPE:
+            folder = _storage_dir_raw(root, PREVIOUS_REFERENCE_TYPE).resolve()
+            relative = _reference_relative(filename)
+            path = (folder / relative).resolve()
+            if not path.exists():
+                return None
+            if folder not in path.parents and path != folder:
+                return None
+            return PREVIOUS_REFERENCE_TYPE, path, path.relative_to(folder).as_posix()
         path = _reference_path(root, filename, ref_type=normalize_reference_type(ref_type))
         if not path.is_file():
             return None
         folder = _storage_dir(root, normalize_reference_type(ref_type)).resolve()
         return normalize_reference_type(ref_type), path, path.relative_to(folder).as_posix()
     relative = _reference_relative(filename)
-    for candidate in REFERENCE_TYPES:
-        folder = _storage_dir(root, candidate).resolve()
+    for candidate in (*REFERENCE_TYPES, PREVIOUS_REFERENCE_TYPE):
+        folder = _storage_dir_raw(root, candidate).resolve()
         path = folder / relative
         if path.is_file():
             return candidate, path.resolve(), relative
@@ -756,7 +758,7 @@ def _locate_reference(root: Path, filename: str, *, ref_type: str | None = None)
 
 
 def _notes_path(root: Path) -> Path:
-    return inputs_dir(root) / NOTES_NAME
+    return root / STAGING_ROOT / NOTES_NAME
 
 
 def _parse_notes(path: Path) -> dict[str, str] | None:
@@ -780,7 +782,7 @@ def _read_notes(root: Path) -> dict[str, str]:
 
 
 def _write_notes(root: Path, notes: dict[str, str]) -> None:
-    folder = inputs_dir(root)
+    folder = root / STAGING_ROOT
     folder.mkdir(parents=True, exist_ok=True)
     _notes_path(root).write_text(
         json.dumps(notes, ensure_ascii=False, indent=2) + "\n",
@@ -834,3 +836,38 @@ def _prune_empty_dirs(folder: Path, directory: Path) -> None:
         except OSError:
             break
         current = current.parent
+
+def snapshot_previous_artifacts(root: Path, workspace: Path) -> dict[str, object]:
+    """Copy workspace/artifacts (excluding plan/) into staging previous/ (D25).
+
+    Clears the previous staging dir first. Raises PlanFormError when there is nothing
+    to copy; caller handles in-progress runs (409).
+    """
+    import shutil
+
+    art = Path(workspace) / "artifacts"
+    if not art.is_dir():
+        raise PlanFormError("没有上一轮产物可保存")
+    keep_dirs = ("bom", "mapping", "report")
+    present = [name for name in keep_dirs if (art / name).exists()]
+    if not present:
+        raise PlanFormError("没有上一轮产物可保存")
+    dest = root / REFERENCE_STORAGE[PREVIOUS_REFERENCE_TYPE]
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for name in keep_dirs:
+        src = art / name
+        if not src.exists() or src.is_symlink():
+            continue
+        target = dest / name
+        if src.is_dir():
+            shutil.copytree(src, target, symlinks=False, ignore=lambda *_: {".git", "__pycache__"})
+        elif src.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
+        copied.append(name)
+    if not copied:
+        raise PlanFormError("没有上一轮产物可保存")
+    return {"copied": copied, "path": REFERENCE_STORAGE[PREVIOUS_REFERENCE_TYPE].as_posix()}
