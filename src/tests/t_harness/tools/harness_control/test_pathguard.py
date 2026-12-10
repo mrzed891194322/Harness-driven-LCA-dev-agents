@@ -50,9 +50,10 @@ def test_escapes_are_rejected(ws, tmp_path):
     outside.mkdir()
     (art / "link").symlink_to(outside)
     (art / "dangling").symlink_to(outside / "missing")
+    (ws / "input/plan").mkdir(parents=True, exist_ok=True)
     g = policy(ws, ws.parent, reads=[f"{art}/**"], writes=[f"{art}/**"])
     for path in [art / "link/x", art / "dangling", art / "../outside", ws / "runs/n/x", ws / "tmp/pi-workflow/x",
-                 ws / "private/x", art / "plan/x"]:
+                 ws / "private/x", ws / "input/plan/x"]:
         with pytest.raises((ValueError, OSError)):
             g.write_target(path)
     assert not g.can_read(art / "link/x") and not g.can_read(ws / "runs")

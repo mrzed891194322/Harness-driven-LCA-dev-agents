@@ -41,13 +41,14 @@ def test_product_check_context_locates_workspace_repo_and_knowledge(wf_root):
     out = ws / "artifacts/x/note.rev2.md"
     out.parent.mkdir(parents=True)
     out.write_text("ok\n", encoding="utf-8")
-    inp = ws / "artifacts/plan/p.rev1.md"
+    inp = ws / "input/plan/p.rev1.md"
+    inp.parent.mkdir(parents=True, exist_ok=True)
     inp.write_text("plan\n", encoding="utf-8")
     gate = check_product(wf_root, spec, outputs={"note_md": out}, inputs={"src_md": inp},
                          workspace=ws, repo_root=wf_root)
     seen = _seen(gate)
     assert seen["workspace"] == str(ws) and seen["repo_root"] == str(wf_root)
-    assert seen["knowledge"] == str(wf_root / "harness/knowledge")
+    assert seen["knowledge"] == str(ws / "input/knowledge")
     assert seen["rev"] == 2 and seen["inputs"]["src_md"] == str(inp)  # refs read the resolved rev path
 
 
@@ -71,14 +72,16 @@ def test_spec_cli_workspace_and_repo_root_flags(wf_root):
             assert res.returncode == 0, res.stdout + res.stderr
             f = next(x for x in json.loads(res.stdout)["findings"] if x["code"] == "ctx")
             seen = json.loads(f["msg"])
-            assert seen["workspace"] == str(ws) and seen["knowledge"] == str(wf_root / "harness/knowledge"), how
+            assert seen["workspace"] == str(ws) and seen["knowledge"] == str(ws / "input/knowledge"), how
 
 
 def test_user_message_sections_per_role(wf_root):
     make_workflow(wf_root, "t-wf", {"a": {}, "b": {"slots": {"note_md": "b/n.md"}, "requires": ["a"],
                                               "redo": {"may_redo": ["a"]}}})
     node = load_node(wf_root, "t-wf", "b")
-    (wf_root / "workspace/artifacts/plan/main_plan.yaml").write_text("计划正文\n", encoding="utf-8")
+    (wf_root / "workspace/input/plan").mkdir(parents=True, exist_ok=True)
+    (wf_root / "workspace/input/plan/main_plan.yaml").write_text("计划正文\n", encoding="utf-8")
+    (wf_root / ".local/plan/main_plan.yaml").write_text("计划正文\n", encoding="utf-8")
     inj = Injector(wf_root, wf_root / "workspace")
     msg = {"from": "orchestrator", "to": "writer", "intent": "dispatch", "body": "请写", "files": [], "seq": 1}
     orch = inj(node, "orchestrator", 1, None, {}, {"redo_targets": {"a": ["a/note.md"]}, "inputs": {}})

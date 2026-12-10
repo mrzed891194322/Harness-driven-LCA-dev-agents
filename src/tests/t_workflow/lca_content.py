@@ -46,7 +46,15 @@ def lca_content(root: Path):
         valid = root / SPECS / spec / "tests/valid"
         if spec == "lca-report":
             art = req.workspace / "artifacts"
-            files = report_files(root, req.node.rev)
+            rev = req.node.rev
+            # revise-lca at rev 0 still needs a revision block when input/previous exists (R3).
+            if rev == 0 and (req.workspace / "input" / "previous").exists():
+                files = {
+                    key.replace(".rev1", ""): text.replace(".rev1", "")
+                    for key, text in report_files(root, 1).items()
+                }
+            else:
+                files = report_files(root, rev)
             rel = target.relative_to(art).as_posix()
             for key, text in files.items():
                 if key == rel or key.startswith(rel + "/"):

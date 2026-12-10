@@ -37,8 +37,15 @@ def _canonical_json(data: object) -> str:
 def _workspace(tmp: Path) -> Path:
     ws = tmp / "workspace"
     shutil.copytree(SNAPSHOT_WS / "artifacts", ws / "artifacts")
-    plan = ws / "artifacts/plan/main_plan.md"
-    plan.rename(plan.with_suffix(".yaml"))
+    # D23/D24: plans live under input/plan for injection
+    plan_src = ws / "artifacts/plan"
+    plan_dst = ws / "input" / "plan"
+    if plan_src.exists():
+        plan_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(plan_src), str(plan_dst))
+    plan = plan_dst / "main_plan.md"
+    if plan.is_file():
+        plan.rename(plan.with_suffix(".yaml"))
     return ws
 
 

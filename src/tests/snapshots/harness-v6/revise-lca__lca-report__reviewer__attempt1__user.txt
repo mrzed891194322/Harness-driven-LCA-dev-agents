@@ -7,14 +7,14 @@ fixture
 </plan>
 
 <inputs>
-- `<workspace>/artifacts/plan/revise_plan.yaml`（文件，上游产物，只读）
+- `<workspace>/input/plan/revise_plan.yaml`（文件，计划，只读）
 - `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
 - `<workspace>/artifacts/mapping/mapping.json`（文件，上游产物，只读）
 - `<workspace>/artifacts/mapping/LCI`（文件，上游产物，只读）
-- `<workspace>/artifacts/report/lca_report.json`（文件，上游产物，只读）
-- `<workspace>/artifacts/report/results.json`（文件，上游产物，只读）
-- `<workspace>/artifacts/report/lca_report.md`（文件，上游产物，只读）
-- `<workspace>/artifacts/report/raw`（文件，上游产物，只读）
+- `<workspace>/input/previous/report/lca_report.json`（文件，上一轮产物，只读）
+- `<workspace>/input/previous/report/results.json`（文件，上一轮产物，只读）
+- `<workspace>/input/previous/report/lca_report.md`（文件，上一轮产物，只读）
+- `<workspace>/input/previous/report/raw`（文件，上一轮产物，只读）
 </inputs>
 
 <deliverable_lca-report>
@@ -29,7 +29,7 @@ fixture
 
 交付说明见系统提示词中的 `<spec id=lca-report>`。
 
-结构摘要（完整 schema：`harness/specs/lca-report` 的 schema）：
+结构摘要（完整 schema：`workspace/input/specs/lca-report` 的 schema）：
 - (根): object
 - schema_version（必填）: 
 - meta（必填）: object

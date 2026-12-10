@@ -36,7 +36,7 @@ def test_start_status_feedback_and_old_resume(monkeypatch, wf_root):
 def test_gui_start_of_revise_uses_saved_revise_plan(monkeypatch, wf_root):
     client, svc = _client(monkeypatch, wf_root)
     make_workflow(wf_root, "revise-lca", {"r": {"slots": {"note_md": "r/p.md"}}},
-                  plan_file="revise_plan.md", start_rev="next")
+                  plan_file="revise_plan.md", start_rev="zero")
     saved = {"content": ""}
     monkeypatch.setattr(app_module, "read_plan_document", lambda root, workflow=None: dict(saved))
     gui = {"workflow": "revise-lca", "subject": "原研究对象", "functional_unit": "1 L"}
@@ -46,7 +46,7 @@ def test_gui_start_of_revise_uses_saved_revise_plan(monkeypatch, wf_root):
     r = client.post("/api/workflow/start", json=gui)
     assert r.status_code == 200, r.text
     svc.wait(10)
-    plan = wf_root / "workspace/artifacts/plan/revise_plan.md"
+    plan = wf_root / ".local/plan/revise_plan.md"
     assert plan.read_text(encoding="utf-8") == "# 修订\n- 改运输\n"
     wf = next(w for w in client.get("/api/workflow/workflows").json()["workflows"] if w["id"] == "revise-lca")
     assert wf["plan_file"] == "revise_plan.md"
