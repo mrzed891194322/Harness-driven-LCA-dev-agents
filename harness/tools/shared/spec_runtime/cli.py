@@ -1,3 +1,4 @@
+# ruff: noqa: E402
 """Run a product spec's checks on files (harness-arch-v6 §7.4).
 
     uv run python -m harness.tools.shared.spec_runtime.cli check lca-mapping \\
@@ -14,7 +15,16 @@ import sys
 from dataclasses import asdict
 from pathlib import Path
 
-from harness.tools.shared.spec_runtime.package import load_product_package, load_product_spec
+# File-path invocation (`python harness/tools/shared/spec_runtime/cli.py`) puts the script dir, not the repo root,
+# first on sys.path; add the repo root (4 levels up: spec_runtime/shared/tools/harness/<repo>) so ``harness`` imports.
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from harness.tools.shared.spec_runtime.package import (
+    load_product_package,
+    load_product_spec,
+)
 from harness.tools.shared.spec_runtime.product import check_product
 
 

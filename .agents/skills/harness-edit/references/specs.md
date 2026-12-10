@@ -7,7 +7,7 @@ harness-edit 不新建、不修改 spec；用户要新 spec 或改 spec 时需�
 字段：`id`、`version`、`title`、`prompt`（`prompt.md`）、`outputs`（槽位 → `role: authority | derived | dir`，可带 `schema` / `skeleton` / `derived_from` / `render`）、`inputs`（`{spec, slot, optional}`，引用上游产物）、`checks`（`checks/x.py:fn`，`severity: block | warn`）、`render`（派生槽位渲染脚本，`sha256` 锁定）。
 
 - 校验只看文件：check 只能读 `ProductCheckContext` 的 `outputs` / `inputs` / `rev` / `workspace` / `repo_root` / `knowledge`（及 `read_json` 等读取助手），不得访问角色、轮次、出口、审核状态，也不得读环境变量（I8，`lint_spec_checks.py` 强制）。
-- 独立 CLI：`uv run --no-sync python harness/tools/shared/spec_runtime/cli.py check <spec> --slot name=path … [--input name=path] [--workspace <ws>] [--repo-root <repo>]`。
+- 独立 CLI：`uv run --no-sync python -m harness.tools.shared.spec_runtime.cli check <spec> --slot name=path … [--input name=path] [--workspace <ws>] [--repo-root <repo>]`。
 - 工作流节点只能从现有产物 spec 中选（`produces.spec`），槽位名必须是该 spec 的 `outputs` 名。
 
 ## 通讯 spec（全仓唯一 `harness/specs/message/`，`kind: message`）

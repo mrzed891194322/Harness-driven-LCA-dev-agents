@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 
@@ -57,13 +58,20 @@ def test_spec_cli_workspace_and_repo_root_flags(wf_root):
     out.parent.mkdir(parents=True)
     out.write_text("ok\n", encoding="utf-8")
     cli = REPO / "harness/tools/shared/spec_runtime/cli.py"
-    base = [sys.executable, str(cli), "check", "t-ctx", "--slot", f"note_md={out}", "--repo-root", str(wf_root)]
-    for extra in (["--workspace", str(ws)], []):  # explicit, then inferred from the artifacts/ ancestor
-        res = subprocess.run(base + extra, capture_output=True, text=True, cwd=REPO)
-        assert res.returncode == 0, res.stdout + res.stderr
-        f = next(x for x in json.loads(res.stdout)["findings"] if x["code"] == "ctx")
-        seen = json.loads(f["msg"])
-        assert seen["workspace"] == str(ws) and seen["knowledge"] == str(wf_root / "harness/knowledge")
+    # file-path entry and ``-m`` module entry, each with explicit and inferred workspace
+    entries = {
+        "file": [sys.executable, str(cli)],
+        "module": [sys.executable, "-m", "harness.tools.shared.spec_runtime.cli"],
+    }
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}  # clean env: no inherited PYTHONPATH
+    for how, entry in entries.items():
+        for extra in (["--workspace", str(ws)], []):  # explicit, then inferred from the artifacts/ ancestor
+            res = subprocess.run(entry + ["check", "t-ctx", "--slot", f"note_md={out}", "--repo-root", str(wf_root)] + extra,
+                                 capture_output=True, text=True, cwd=REPO, env=env)
+            assert res.returncode == 0, res.stdout + res.stderr
+            f = next(x for x in json.loads(res.stdout)["findings"] if x["code"] == "ctx")
+            seen = json.loads(f["msg"])
+            assert seen["workspace"] == str(ws) and seen["knowledge"] == str(wf_root / "harness/knowledge"), how
 
 
 def test_user_message_sections_per_role(wf_root):
