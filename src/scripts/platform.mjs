@@ -4,7 +4,8 @@ import path from "node:path";
 export const REPO_PROCESS_PATTERNS = [
   { kind: "pi-runtime", re: /pi-runtime[\\/](dist[\\/]main\.js|src[\\/]main\.ts)/ },
   { kind: "orchestrator", re: /src[\\/]scripts[\\/]workflow\.py/ },
-  { kind: "mcp", re: /harness[\\/]tools[\\/]mcp[\\/]/ },
+  // v6 tool packages: harness/tools/<id>/main.py (incl. harness_control); shared/ and _adapter/ are not servers.
+  { kind: "mcp", re: /harness[\\/]tools[\\/](?!shared[\\/]|_adapter[\\/])[^\\/]+[\\/]main\.py(?=$|\s)/ },
   { kind: "backend", re: /backend\.api\.app:app/ },
   { kind: "web", re: /node_modules[\\/]\.bin[\\/]next dev|next[\\/]dist[\\/]bin[\\/]next dev|^next-server\b/ },
 ];
