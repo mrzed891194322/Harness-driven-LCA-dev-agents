@@ -1,8 +1,0 @@
-{
-  "status": "redo_upstream",
-  "target_node": "demo-write",
-  "artifact": "wrong/path.json",
-  "field": "x",
-  "evidence": "aaaaaaaaaaaaaaaaaaaa",
-  "requested_change": "yyyyyyyyyy"
-}

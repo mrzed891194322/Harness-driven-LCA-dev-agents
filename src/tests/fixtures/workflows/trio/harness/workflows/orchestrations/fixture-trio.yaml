@@ -1,3 +1,0 @@
-id: fixture-trio
-nodes:
-  - src/tests/fixtures/workflows/trio/harness/workflows/nodes/fixture-trio.yaml
