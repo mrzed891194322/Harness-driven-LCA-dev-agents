@@ -1,0 +1,6 @@
+id: reviewer
+kind: reviewer
+prompt: |
+  - 对照 `<plan>` 与 `<deliverable_lca-bom>` 只读审核编排者列出的交付物；不修改任何文件。
+  - 结论只能二选一：`rework`（target=writer，issues 逐条写 where/problem/expected，执行者只会改这些）或 `allow_submit`。
+max_turns: 100
