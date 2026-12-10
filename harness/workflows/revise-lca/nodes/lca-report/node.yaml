@@ -1,6 +1,6 @@
 id: lca-report
 title: 报告修订
-requires: [plan/revise_plan.yaml, bom/bom.json, mapping/mapping.json, mapping/LCI, report/lca_report.json, report/results.json, report/lca_report.md, report/raw]
+requires: [plan/revise_plan.yaml, bom/bom.json, mapping/mapping.json, mapping/LCI, previous/report/lca_report.json, previous/report/results.json, previous/report/lca_report.md, previous/report/raw]
 produces:
   spec: lca-report
   slots:

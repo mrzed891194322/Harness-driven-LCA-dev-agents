@@ -4,7 +4,7 @@
 
 ## 步骤
 
-1. **R1 核对计划与模型。** 对照 `workspace/artifacts/plan/main_plan.yaml` 及适用修订，核对全部必做情景和分析；缺模型时如实回报。首次访问 IPC 调 `health_check`。
+1. **R1 核对计划与模型。** 对照 `workspace/input/plan/` 及适用修订，核对全部必做情景和分析；缺模型时如实回报。首次访问 IPC 调 `health_check`。
 2. `preflight_import_lci`：`lci_dir` = `workspace/artifacts/mapping/LCI`，`operation_dir` = 你自己的 runs 目录下的 `import-operations`（`workspace/runs/<工作流 id>/<节点 id>/<你的 agent id>/import-operations`，如 `workspace/runs/full-lca/lca-report/writer/import-operations`），`scope_id` 用本次运行固定值。
 3. `import_lci`（稳定 `request_id` + 本次 `preflight_id`）。超时用 `get_import_operation` 查询，不盲目重导；`partial_failure` 时 `import_lci(resume_operation_id=...)`。模型或范围变化必须停止。
 4. 导入后用 `get_model_graph` 核对每个 Product System、新建前景实体及连接；按需回读参考过程与流，核实数量基准。有实际读回依据时，可在计算计划或计算项的 `source_trace` 记录 `based_on_plan_locator`、`based_on_mapping_items` 和 `model_graph_checked`。

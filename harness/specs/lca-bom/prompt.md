@@ -4,7 +4,7 @@
 
 ## 方法
 
-1. **B1 核对范围与情景。** 从 `workspace/artifacts/plan/main_plan.yaml` 及适用修订核对系统边界和必做情景，可用 `raw_basis.plan_ref` 标明计划定位。
+1. **B1 核对范围与情景。** 从 `workspace/input/plan/` 及适用修订核对系统边界和必做情景，可用 `raw_basis.plan_ref` 标明计划定位。
 2. **B2 提取原始记录。** 在 `source_locations` 保留资料的路径和定位，可在条目的 `source_trace.raw_basis` 记录原文或原值与单位。受限离线脚本可辅助提取；真实工具记录可写入 `tool_ref`，无外部文献不填 `citation`。
 3. **B3 复算清单量。** 依据原始记录或 `based_on_items` 所引同表条目，折算到参考流基准。可写 `data_nature`，并用 `derivation_note` 说明公式、单位和系数。
 4. **B4 检查覆盖与缺口。** 逐项核对已量化、已知零、未知、截断排除或不适用，可在 `completeness_class` 记录分类，并在台账中解释依据。
@@ -26,7 +26,7 @@
 
 ## 交付物（本节点产出目录 `workspace/artifacts/bom/`）
 
-- `bom.json`：权威结构化清单，符合 `harness/specs/lca-bom/template/bom.schema.json`（宿主做 schema 检查）。
+- `bom.json`：权威结构化清单，符合 `workspace/input/specs/lca-bom/template/bom.schema.json`（宿主做 schema 检查）。
 - `bom.md`：同批 Markdown（清单表 + 上述三部分说明）。
 
 返工时保持稳定 item_id，修正指出的问题及其关联行、合计和说明，重新写完整产物。

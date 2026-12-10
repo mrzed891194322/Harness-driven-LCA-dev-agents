@@ -32,7 +32,7 @@ JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Proces
 
 ## 交付物（本节点产出目录 `workspace/artifacts/mapping/`）
 
-- `mapping.json`：符合 `harness/specs/lca-mapping/template/mapping.schema.json`（宿主做 schema 检查）。
+- `mapping.json`：符合 `workspace/input/specs/lca-mapping/template/mapping.schema.json`（宿主做 schema 检查）。
 - `LCI/`：JSON-LD 实体目录（flows/、processes/、product_systems/）及 `LCI/human_readable_mapping.md`。
 
 上游 BOM 在 `workspace/artifacts/bom/`（只读）。查询结果带 `project_scope`：只有 `background` 能当 provider 证据；`uncategorized` 和非本 run 的 `project` 实体都不能。本节点关键输入或能力不足时提交 `blocked`；需要修改已审上游 BOM/计划时按契约提交 `redo_upstream` 并定位问题。

@@ -38,8 +38,8 @@ def test_report_source_schema(name, template, case):
 def test_report_source_trace(project, case, code):
     turn = Stage(project, "lca-report")
     if case != "legacy":
-        source = project / "harness/knowledge/inputs/meter.md"
-        source.parent.mkdir(parents=True)
+        source = project / "workspace/input/knowledge/uploads/meter.md"
+        source.parent.mkdir(parents=True, exist_ok=True)
         source.write_text("批量 2 件\n2000 g，合成系数 10.1234/fixture")
         fixture = PACKAGE / "tests/source_trace/valid"
         calc = json.loads((fixture / "calculation-plan.json").read_bytes())
@@ -59,7 +59,7 @@ def test_report_source_trace(project, case, code):
         if case in ("line_zero", "line_reversed", "lines"):
             evidence["locator"] = {"line_zero": "#L0", "line_reversed": "#L2-L1", "lines": "#L1-L3"}[case]
         if case == "missing_file":
-            evidence["path"] = "workspace/artifacts/bom/references/absent.md"
+            evidence["path"] = "workspace/input/bom/absent.md"
         if case == "calc":
             claim["based_on_plan_calc_id"] = "absent"
         if case == "conflict":

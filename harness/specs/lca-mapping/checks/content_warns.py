@@ -118,9 +118,9 @@ def _unverified_dois(ctx, dois):
     if not missing:
         return malformed
 
-    knowledge = (ctx.repo_root or ctx.workspace.parent) / "harness/knowledge"
-    roots = (knowledge / "inputs", knowledge / "uploads", ctx.workspace / "knowledge/inputs",
-             ctx.artifacts_root / "bom/references", ctx.artifacts_root / "mapping/references")
+    knowledge = ctx.knowledge
+    roots = ((knowledge,) if knowledge else ()) + (
+             (ctx.workspace / "input/bom", ctx.workspace / "input/lci") if ctx.workspace else ())
     paths = (
         path for root in roots if root.is_dir() and root.resolve() == root
         for path in root.rglob("*")

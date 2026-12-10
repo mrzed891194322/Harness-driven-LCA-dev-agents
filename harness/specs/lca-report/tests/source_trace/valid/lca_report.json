@@ -81,7 +81,7 @@
     {
       "id": "E2",
       "kind": "literature",
-      "path": "harness/knowledge/inputs/meter.md",
+      "path": "workspace/input/knowledge/uploads/meter.md",
       "locator": "#L1-L2",
       "title": "合成系数说明",
       "doi": "10.1234/fixture",
