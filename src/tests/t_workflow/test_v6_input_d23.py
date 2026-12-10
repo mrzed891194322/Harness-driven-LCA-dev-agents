@@ -235,3 +235,44 @@ def test_product_knowledge_is_input(tmp_path: Path):
     ctx = build_context(spec, {}, {}, workspace=ws, repo_root=tmp_path)
     assert ctx.knowledge == ws / "input/knowledge"
     assert ProductCheckContext(outputs={}, workspace=ws, knowledge=ws / "input/knowledge").knowledge == ws / "input/knowledge"
+
+
+def test_fixed_knowledge_excludes_docs_and_legacy_uploads(wf_root: Path):
+    """Plan §2.1.9 line 530: fixed-knowledge copy excludes documentation files and old uploads."""
+    root = wf_root
+    make_workflow(root, "full-lca", nodes={"n1": {}})
+    _seed_sources(root)
+    k = root / "harness/knowledge"
+    (k / ".gitignore").write_text("*\n", encoding="utf-8")
+    (k / "README.md").write_text("doc\n", encoding="utf-8")
+    (k / "inputs").mkdir(parents=True, exist_ok=True)
+    (k / "inputs/README.md").write_text("doc\n", encoding="utf-8")
+    (k / "inputs/reference.md").write_text("ASM\n", encoding="utf-8")
+    (k / "inputs/reference-notes.json").write_text("{}\n", encoding="utf-8")
+    # real fixed knowledge, including one nested in a subdir
+    (k / "iso-14040.md").write_text("ISO\n", encoding="utf-8")
+    (k / "standards").mkdir(parents=True, exist_ok=True)
+    (k / "standards/iso-14044.md").write_text("ISO2\n", encoding="utf-8")
+    # the same handbook already lives in staging → uploads/
+    (root / ".local/input-staging/knowledge/reference.md").write_text("ASM\n", encoding="utf-8")
+
+    _prepare(root)
+    standard = root / "workspace/input/knowledge/standard"
+    files = sorted(str(p.relative_to(standard)) for p in standard.rglob("*") if p.is_file())
+    for excluded in (
+        ".gitignore",
+        "README.md",
+        "inputs/README.md",
+        "inputs/reference.md",
+        "inputs/reference-notes.json",
+        "uploads/skip-me.md",
+    ):
+        assert excluded not in files, excluded
+    assert not (standard / "inputs").exists()
+    assert not (standard / "uploads").exists()
+    assert "fixed.md" in files
+    assert "iso-14040.md" in files
+    assert "standards/iso-14044.md" in files
+    assert (root / "workspace/input/knowledge/uploads/reference.md").read_text(encoding="utf-8") == "ASM\n"
+    # sources untouched
+    assert (k / "inputs/reference.md").is_file()

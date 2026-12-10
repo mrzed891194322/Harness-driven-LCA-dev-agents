@@ -146,42 +146,6 @@ def knowledge_upload_notes(root: Path) -> dict[str, str]:
         return {}
     return {str(k): str(v).strip() for k, v in data.items() if str(v).strip()}
 
-from harness.tools.shared.control_openlca.category import (  # noqa: E402
-    OPENLCA_PROJECT_CATEGORY,  # noqa: E402,F401
-)
-
-_EXTRA_SPEC_SCAN_DIRS: list[Path] = []
-
-
-def append_spec_scan_dirs(rel: Path | str) -> None:
-    """Test-only hook: extra directories scanned for spec packages (repo-root-relative)."""
-    _EXTRA_SPEC_SCAN_DIRS.append(Path(rel))
-
-
-def reset_extra_spec_scan_dirs() -> None:
-    _EXTRA_SPEC_SCAN_DIRS.clear()
-
-
-def spec_scan_dirs() -> tuple[Path, ...]:
-    return SPEC_SCAN_DIRS + tuple(_EXTRA_SPEC_SCAN_DIRS)
-
-
-_EXTRA_WORKFLOW_DIRS: list[Path] = []
-
-
-def append_workflow_dirs(rel: Path | str) -> None:
-    """Test-only hook: extra directories holding workflow packages (repo-root-relative)."""
-    _EXTRA_WORKFLOW_DIRS.append(Path(rel))
-
-
-def reset_extra_workflow_dirs() -> None:
-    _EXTRA_WORKFLOW_DIRS.clear()
-
-
-def workflow_scan_dirs() -> tuple[Path, ...]:
-    return (WORKFLOWS,) + tuple(_EXTRA_WORKFLOW_DIRS)
-
-
 # Host lock: openLCA writes only inside this category (single definition).
 from harness.tools.shared.control_openlca.category import (  # noqa: E402
     OPENLCA_PROJECT_CATEGORY,  # noqa: E402,F401
