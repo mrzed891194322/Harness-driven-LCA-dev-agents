@@ -1,0 +1,19 @@
+# 节点级：只引用 agent（orchestrator: 恰好 1 个编排者；agents: ≥1 个子 agent），不写 tools / allow / writes / prompt。
+id: node-id
+title: node-id
+requires: []
+produces:
+  spec: lca-bom            # 只能从 harness/specs/ 下现有 kind: product 中选
+  slots:                   # 槽位名 = 该产物 spec 的 outputs 名；路径相对 workspace/artifacts/
+    bom_json: bom/bom.json
+    bom_md: bom/bom.md
+inject: []
+redo:
+  may_redo: []
+budget:
+  max_dispatches: 10
+  max_rework: 3
+  max_check_retries: 3
+  on_exhausted: failed
+orchestrator: orchestrator
+agents: [worker]

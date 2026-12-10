@@ -1,0 +1,4 @@
+# 编排者：保持模板原样（harness-edit 不写 prompt，只用共用的 harness/specs/message/prompts/orchestrator.md）。
+# 系统工具固定为 harness_control 的 send / deliver / node_status + 文件只读，不挂用户工具包，不写 tools / allow / writes。
+id: orchestrator
+kind: orchestrator

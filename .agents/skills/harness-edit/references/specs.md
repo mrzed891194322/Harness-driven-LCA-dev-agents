@@ -1,17 +1,29 @@
-# 新建 spec-package/v1
+# spec（只读说明，固定不可定制）
 
-在受控 `harness/specs/<id>/` 中建 `spec.yaml`，声明 id、version、format、delivery、submit 与 checks；在 `prompt.md` 说明工作要求，`usage.yaml` 给出演示。引用 `template/submit.schema.json` 和各产物的 schema、可选 skeleton。每个 outcome 的必填、可选、逃生与转发字段在 manifest 中声明。用 `tests/valid/`、`tests/invalid/` 验证回执和交付边界。
+harness-edit 不新建、不修改 spec；用户要新 spec 或改 spec 时需要单独授权。
 
-`workspace` 交节点产物，参照 lca-bom、lca-mapping、lca-report；`receipt` 只交回执，参照 orchestrate、review-verdict、exec-handoff；`results` 写专属中间结果供指定消费者读取。包级 `checks/*.py` 入口只读 CheckContext，声明触发出口与 severity；结构、路径或篡改可 block，业务内容覆盖用 warn。派生槽位引用 `render/*.py` 的确定性入口并锁单脚本 SHA-256。
+## 产物 spec（`harness/specs/<id>/spec.yaml`，`kind: product`，`format: spec-package/v2`）
 
-| 不变式 | 核对项 |
-| --- | --- |
-| I1 完成守卫 | 转入 done 前，在出口效果投影后核验全部输出的门禁和当前批准摘要。 |
-| I2 结果隔离 | results 不能覆盖节点交付，也不能有终态边；仅向授权消费者转发。 |
-| I3 回执 | receipt 无 delivers、无额外业务写权限；声明 artifacts 时应覆盖节点交付。 |
-| I4 可交卷 | 规格出口与本角色出边相交后至少一个启用。 |
-| I5 可退出 | 至少一条有出边的 escape；其 checks 只读回执和宿主状态。 |
-| I6 写者 | workspace 只绑写者，写者规格须与节点 produces 同源。 |
-| I7 回溯 | 保存完整 pending_redo，获批且有载荷才能进入 redo_upstream。 |
+字段：`id`、`version`、`title`、`prompt`（`prompt.md`）、`outputs`（槽位 → `role: authority | derived | dir`，可带 `schema` / `skeleton` / `derived_from` / `render`）、`inputs`（`{spec, slot, optional}`，引用上游产物）、`checks`（`checks/x.py:fn`，`severity: block | warn`）、`render`（派生槽位渲染脚本，`sha256` 锁定）。
 
-保留 outputs_digest、target_digest 和路由 binding_hash；不要增加整个规格包或规则集的内容哈希。
+- 校验只看文件：check 只能读 `ProductCheckContext` 的 `outputs` / `inputs` / `rev` / `workspace` / `repo_root` / `knowledge`（及 `read_json` 等读取助手），不得访问角色、轮次、出口、审核状态，也不得读环境变量（I8，`lint_spec_checks.py` 强制）。
+- 独立 CLI：`uv run --no-sync python harness/tools/shared/spec_runtime/cli.py check <spec> --slot name=path … [--input name=path] [--workspace <ws>] [--repo-root <repo>]`。
+- 工作流节点只能从现有产物 spec 中选（`produces.spec`），槽位名必须是该 spec 的 `outputs` 名。
+
+## 通讯 spec（全仓唯一 `harness/specs/message/`，`kind: message`）
+
+`schema`（消息结构）、`intents`（`dispatch` / `report` / `review` / `blocked` 及各自发送方与必填字段）、`prompts/{orchestrator,subagent,reviewer}.md`（宿主默认角色提示词）、`checks`。不新建第二个。
+
+## 不变量（harness-arch-v6 §8）
+
+| 不变式 | 状态 | 内容 |
+|---|---|---|
+| I1 完成守卫 | **改写** | 节点只能经编排者 `deliver exit=submit` 结束为 `passed`；宿主在提交时对全部 `produces` 槽位（rev 已解析）跑产物 spec schema + block 级 checks，全过才收。审核摘要只作 warn 审计（§6.2），不再是门禁。 |
+| I2 结果隔离 | **改写** | 子 agent 不能直达任何终态，只能 `send` 给编排者；消息 `files` 不改变写权，只授予接收方读权；节点交付只认 `produces` 槽位。（`results` 形态删除。） |
+| I3 回执 | **删除** | receipt 形态不存在；通讯 spec 没有 `delivers` 概念。 |
+| I4 可交卷 | **改写** | 加载期：`node.yaml: orchestrator` 恰好引用 1 个 `kind: orchestrator` 的 agent 文件、`node.yaml: agents` 至少引用 1 个子 agent 文件；`produces.spec` 存在且为 product；所有必需槽位被 worker `writes` 覆盖。编排者出口集合由宿主固定，恒可交。 |
+| I5 可退出 | **改写** | 编排者恒有 `blocked` / `failed`，子 agent 恒可发 `intent: blocked`；这些出口的校验只看载荷，不读文件。 |
+| I6 写者 | **改写** | 权限（`writes`/`allow`/`access`/`tools`）只在 agent 文件声明，`node.yaml` 不声明权限（D18）；`writes` 只能出现在 `kind: worker` 的 agent 文件上，且只能填本节点 `produces.slots` 的槽位名；编排者零写权（系统工具固定 `harness_control` 的 `send`/`deliver`/`node_status` + 文件只读）；reviewer 只读，不给笔记目录写权；只有声明了 `writes` 的 worker 可写自己的笔记目录 `runs/<workflow>/<node>/<agent>/`（D22，O5）。写授权按文件，不按父目录（D22，O7）。宿主按 agent 编译进各自 pi 会话的 launch spec / PathGuard（§4.5）。 |
+| I7 回溯 | **改写** | `redo_upstream` 由编排者发起，宿主校验目标与 `max_redos` 后保存完整载荷再入队；不需要 reviewer 批准（D10）。 |
+| 新 I8 | **新增** | 产物 spec 中立：checks 只读 `ProductCheckContext`，不得访问角色、轮次、出口、审核状态（lint 强制）。 |
+| 新 I9 | **新增** | 工作流包封闭：只引用已有工具 id、已有产物 spec id 与 `harness/rules/` 规则；包内只允许 `workflow.yaml` 和 `nodes/<node>/{node.yaml, agents/<id>.yaml}`，不得出现 `nodes/<node>.yaml` 单文件、提示词 `.md`、schema / checks / spec.yaml / `.claude-plugin`。**分层引用（D17、D18）**：`workflow.yaml` 只按名字引用节点；`node.yaml` 用必填 `orchestrator: <id>` 与必填 `agents: [<id>...]` 引用 agent 文件，不内联 agent 配置；`agents/` 放全部 agent（含 `kind: orchestrator`），agent id = 文件名；引用缺失、文件未被引用、悬空 id、kind 与引用槽位不符均报错（§4.2.1）。**保留 agent id（D22，O7）**：agent id 不得为 `messages`、`results`、`_run`、`status`、`attempt_*`、`host` 与终态名（`done`、`failed`、`blocked`、`redo_upstream`），违者加载期报错。 |

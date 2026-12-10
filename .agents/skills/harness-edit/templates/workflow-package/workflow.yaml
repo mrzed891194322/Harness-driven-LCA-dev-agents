@@ -1,0 +1,9 @@
+# harness-edit 工作流包模板（harness-arch-v6 §9.2）。整套复制到暂存位置后再按访谈答案修改。
+# 占位：my-workflow = 工作流 id（= 包目录名）；node-id = 节点 id（= 节点目录名）。
+id: my-workflow
+format: workflow-package/v1
+title: my-workflow
+plan_file: main_plan.yaml
+start_rev: zero
+max_redos: 2
+nodes: [node-id]

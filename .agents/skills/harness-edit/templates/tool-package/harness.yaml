@@ -1,0 +1,10 @@
+# 权限清单：.mcp.json 的每个 server 一节；server 暴露的每个工具恰好归一类。
+# 用户工具包不得声明系统动作 send / deliver / node_status，也不得声明 lifecycle_tools。
+title: tool-name
+summary: 一句话用途
+servers:
+  tool_name:
+    readonly_tools: []
+    write_tools: []
+    deny_tools: []
+    tool_timeout_sec: 30
