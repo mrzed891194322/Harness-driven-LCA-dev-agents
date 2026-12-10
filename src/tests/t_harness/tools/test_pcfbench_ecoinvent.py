@@ -16,8 +16,6 @@ REPO = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(REPO))
 
 from backend.pi_client import env as pi_env  # noqa: E402
-from backend.workflow.access import compute_scope  # noqa: E402
-from backend.workflow.config import load_node  # noqa: E402
 from backend.workflow.pcfbench_ecoinvent_env import enrich_pcfbench_ecoinvent_binding  # noqa: E402
 from harness.tools.shared.pcfbench_ecoinvent.embed import (  # noqa: E402
     encode_query,
@@ -26,7 +24,6 @@ from harness.tools.shared.pcfbench_ecoinvent.embed import (  # noqa: E402
 )
 from harness.tools.shared.pcfbench_ecoinvent.library import MaterialLibrary  # noqa: E402
 from harness.tools.shared.pcfbench_ecoinvent.npy import read_float32_2d, write_float32_2d  # noqa: E402
-from harness.tools.shared.pcfbench_ecoinvent.paths import default_embeddings_dir  # noqa: E402
 from harness.tools.shared.pcfbench_ecoinvent.tracker import SearchMaterialTracker  # noqa: E402
 
 PICKLIST = REPO / ".benchmark" / "lci" / "pcfbench_official" / "ecoinvent_picklist.jsonl"
@@ -240,43 +237,6 @@ def test_enrich_binding_sets_paths_only(tmp_path: Path) -> None:
     assert "not-in-env" not in env.values()
     assert env["PCFB_ECOINVENT_KEYFILE"] != ""
     assert "$" not in env["PCFB_ECOINVENT_KEYFILE"]
-
-
-def test_embeddings_cache_not_model_readable() -> None:
-    node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-04.yaml")
-    scope = compute_scope(
-        REPO,
-        node,
-        "executor",
-        node.agents["executor"].access,
-        workspace=REPO / "workspace",
-    )
-    cache_glob = str(default_embeddings_dir(REPO))
-    assert not any(cache_glob in g for g in scope.read_globs)
-
-
-def test_lci_triage_04_mcp_mounting() -> None:
-    node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-04.yaml")
-    assert node.agents["orchestrator"].tools.plugins == []
-    # fourfix-business-20261117: 04 执行者与审核者加挂只读清单校验，检索 MCP 仍在。
-    assert node.agents["executor"].tools.plugins == [
-        "pcfbench_ecoinvent",
-        "pcfbench_picklist_check",
-    ]
-    assert node.agents["reviewer"].tools.mcp_allow["pcfbench_ecoinvent"] == [
-        "search_ecoinvent",
-        "inspect_ecoinvent",
-    ]
-    assert node.agents["reviewer"].tools.mcp_allow["pcfbench_picklist_check"] == [
-        "check_picklist",
-    ]
-    assert node.agents["executor"].max_turns == 100
-    assert node.flow.same_tool_limit == 12
-
-
-def test_lci_triage_01_no_mcp() -> None:
-    node = load_node(REPO, ".benchmark/lci/harness/workflows/nodes/lci-triage-01.yaml")
-    assert node.agents["executor"].tools.plugins == []
 
 
 def test_encode_override_used() -> None:

@@ -10,10 +10,11 @@ import pytest
 
 from backend.core.contracts.session_launch_spec import ModelProfile
 from backend.workflow.config import ConfigError, load_node
+from backend.workflow.node_graph import write_control_context
 from backend.workflow.pi_driver import PiDriver, mcp_permission_tools
 from backend.workflow.runner import TurnRequest
 from harness.tools._adapter import PluginAdapterError, is_plugin_dir, list_plugins, load_plugin, resolve_plugins
-from tests.t_workflow.conftest import make_node, node_ref, spec_ref, write_yaml
+from tests.t_workflow.conftest import make_workflow
 
 REPO = Path(__file__).resolve().parents[4]
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
@@ -22,7 +23,7 @@ MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m
 def test_list_plugins_skips_reserved_dirs():
     names = list_plugins(REPO)
     assert "bom_claims_check" in names
-    assert "lca_harness" in names
+    assert "harness_control" in names
     assert "shared" not in names
     assert "skills" not in names
     assert "_adapter" not in names
@@ -41,10 +42,10 @@ def test_load_bom_claims_check_plugin_expands_root_and_skills():
     assert any(p.endswith("skills/bom-claims-check/SKILL.md") for p in plugin.skill_paths)
 
 
-def test_host_bound_lca_harness_not_in_tools_plugins():
+def test_host_bound_harness_control_not_in_tools_plugins():
     with pytest.raises(PluginAdapterError, match="host-bound"):
-        resolve_plugins(REPO, ["lca_harness"])
-    plugin = load_plugin(REPO, "lca_harness", allow_host_binding=True)
+        resolve_plugins(REPO, ["harness_control"])
+    plugin = load_plugin(REPO, "harness_control", allow_host_binding=True)
     assert plugin.mcp_servers[0].permissions.binding == "host"
 
 
@@ -60,73 +61,59 @@ def test_http_mcp_rejected(tmp_path: Path):
         load_plugin(tmp_path, "http_only")
 
 
-def test_node_plugins_injects_binding(wf_root: Path):
+def _plugin_root(wf_root):
     import shutil
 
-    for name in ("bom_claims_check", "_adapter"):
-        src = REPO / "harness/tools" / name
-        dst = wf_root / "harness/tools" / name
-        if src.is_dir():
-            if dst.exists():
-                shutil.rmtree(dst)
-            shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-    shutil.copytree(
-        REPO / "harness/tools/shared/bom_claims_check",
-        wf_root / "harness/tools/shared/bom_claims_check",
-        dirs_exist_ok=True,
-    )
+    for name in ("bom_claims_check",):
+        src, dst = REPO / "harness/tools" / name, wf_root / "harness/tools" / name
+        if dst.exists():
+            shutil.rmtree(dst)
+        shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(REPO / "harness/tools/shared/bom_claims_check", wf_root / "harness/tools/shared/bom_claims_check",
+                    dirs_exist_ok=True)
 
-    make_node(
-        wf_root,
-        "n-plugin",
-        produces=[{"spec": spec_ref("paragraph"), "path": "out/p.md"}],
-        agents={
-            "executor": {"agent": "executor", "tools": {"plugins": ["bom_claims_check"]}},
-            "reviewer": {"agent": "reviewer"},
-        },
-    )
-    node = load_node(wf_root, node_ref("n-plugin"))
-    assert node.agents["executor"].tools.plugins == ["bom_claims_check"]
-    assert mcp_permission_tools(wf_root, node, "executor") == ["mcp__bom_claims_check__*"]
+
+def _agents(**writer):
+    return {"orchestrator": {"kind": "orchestrator"},
+            "writer": {"kind": "worker", "writes": ["note_md"], **writer},
+            "reviewer": {"kind": "reviewer", "tools": ["bom_claims_check"]}}
+
+
+def test_agent_tools_inject_binding(wf_root: Path):
+    _plugin_root(wf_root)
+    make_workflow(wf_root, "t-wf", {"n": {"agents": _agents(tools=["bom_claims_check"])}})
+    node = load_node(wf_root, "t-wf", "n")
+    assert node.agent("writer").tools == ["bom_claims_check"]
+    assert mcp_permission_tools(wf_root, node, "writer") == ["mcp__bom_claims_check__check_claims"]  # v6: explicit ids, no wildcard
+    assert mcp_permission_tools(wf_root, node, "orchestrator") == []
 
     class FakeRuntime:
         def request(self, method, params=None, *, timeout=0):
             return {"status": "ok"}
 
-    driver = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
-    req = TurnRequest(
-        node=node,
-        agent="executor",
-        attempt=1,
-        prompt="go",
-        workspace=wf_root / "workspace",
-        run_id="runplug01",
-        session_key="n-plugin-executor",
-        resume=False,
-        extra={"system": "SYS"},
-    )
-    spec, _ = driver.launch_spec(req)
-    assert "bom_claims_check" in spec.mcp_bindings
+    storage = wf_root / "workspace/tmp/pi-workflow/runplug01/t-wf__n.writer"
+    ctx = write_control_context(wf_root, node, "writer", 1, storage, workspace=wf_root / "workspace")
+    req = TurnRequest(node=node, agent="writer", attempt=1, prompt="go", workspace=wf_root / "workspace",
+                      run_id="runplug01", session_key="t-wf/n.writer", resume=False,
+                      extra={"system": "SYS", "control_context_path": str(ctx), "storage_dir": str(storage)})
+    spec, _ = PiDriver(wf_root, MODEL, runtime=FakeRuntime()).launch_spec(req)
+    assert {"bom_claims_check", "harness_control"} <= set(spec.mcp_bindings)
     binding = spec.mcp_bindings["bom_claims_check"]
     assert all("${" not in str(a) for a in binding["args"])
     assert any(str(a).endswith("main.py") for a in binding["args"])
-    assert "mcp__bom_claims_check__*" in spec.permission_policy.allowed_tools
-
-    node.agents["executor"].tools.mcp_allow["bom_claims_check"] = ["check_claims"]
-    assert mcp_permission_tools(wf_root, node, "executor") == [
-        "mcp__bom_claims_check__check_claims"
-    ]
+    assert "mcp__bom_claims_check__check_claims" in spec.permission_policy.allowed_tools
 
 
-def test_tools_mcp_field_rejected(wf_root: Path):
-    make_node(
-        wf_root,
-        "n-old-mcp",
-        produces=[{"spec": spec_ref("paragraph"), "path": "out/p.md"}],
-        agents={
-            "executor": {"agent": "executor", "tools": {"mcp": ["bom_claims_check"]}},
-            "reviewer": {"agent": "reviewer"},
-        },
-    )
-    with pytest.raises(ConfigError, match="mcp"):
-        load_node(wf_root, node_ref("n-old-mcp"))
+def test_allow_narrows_one_server(wf_root: Path):
+    _plugin_root(wf_root)
+    make_workflow(wf_root, "t-wf", {"n": {"agents": _agents(tools=["bom_claims_check"],
+                                                            allow={"bom_claims_check": ["check_claims"]})}})
+    node = load_node(wf_root, "t-wf", "n")
+    assert mcp_permission_tools(wf_root, node, "writer") == ["mcp__bom_claims_check__check_claims"]
+
+
+def test_unknown_tool_package_rejected(wf_root: Path):
+    make_workflow(wf_root, "t-wf", {"n": {"agents": _agents(tools=["no_such_pkg"])}})
+    with pytest.raises((ConfigError, PluginAdapterError)):
+        node = load_node(wf_root, "t-wf", "n")
+        mcp_permission_tools(wf_root, node, "writer")
