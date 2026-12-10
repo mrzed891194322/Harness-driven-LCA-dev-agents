@@ -2,8 +2,7 @@ import json
 
 import pytest
 
-from tests.t_harness.spec_runtime.test_lca_p9_packages import _prepare, _submit_once
-from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
+from tests.t_harness.spec_runtime.lca_gate import Stage, project  # noqa: F401
 
 
 @pytest.mark.parametrize(
@@ -24,8 +23,9 @@ from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
         ("bad_schema", "schema_validation"),
     ],
 )
-def test_bom_source_trace(project, monkeypatch, case, code):
-    node, folder, fixture = _prepare(project, "bom")
+def test_bom_source_trace(project, case, code):
+    stage = Stage(project, "lca-bom")
+    folder, fixture = stage.folder, stage.fixture
     source = project / "harness/knowledge/inputs/meter.md"
     source.parent.mkdir(parents=True)
     source.write_text("批量 2 件\n2000 g，合成系数 10.1234/fixture\n")
@@ -54,7 +54,7 @@ def test_bom_source_trace(project, monkeypatch, case, code):
             trace["citation"]["doi"] = "bad-format" if case == "invalid_doi" else "10.1234/absent"
         (folder / "bom.json").write_text(json.dumps(doc))
         (folder / "bom.md").write_text("\n".join(item["item_id"] for item in doc["items"]))
-    reply = _submit_once(project, node, monkeypatch)
+    reply = stage.gate()
     if case == "bad_schema":
         assert not reply["accepted"] and any(f["code"] == code for f in reply["findings"])
     else:

@@ -4,9 +4,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft202012Validator
 
-from harness.tools.lca_harness.main import submit
-from tests.t_harness.spec_runtime.test_lca_p10a_report_package import ReportTurn
-from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
+from tests.t_harness.spec_runtime.lca_gate import Stage, project  # noqa: F401
 
 PACKAGE = Path(__file__).resolve().parents[1]
 
@@ -37,8 +35,8 @@ def test_report_source_schema(name, template, case):
         ("doi", "report_unverified_citation"),
     ],
 )
-def test_report_source_trace(project, monkeypatch, case, code):
-    turn = ReportTurn(project, monkeypatch)
+def test_report_source_trace(project, case, code):
+    turn = Stage(project, "lca-report")
     if case != "legacy":
         source = project / "harness/knowledge/inputs/meter.md"
         source.parent.mkdir(parents=True)
@@ -70,7 +68,8 @@ def test_report_source_trace(project, monkeypatch, case, code):
             evidence["doi"] = "10.1234/absent"
         turn.save("report_json", report)
         turn.save("calc_plan", calc)
-    turn.rendered()
-    reply = submit(turn.payload)
+    turn.render()
+    upstream = turn.art / "mapping/mapping.json"
+    reply = turn.gate(inputs={"mapping_json": upstream if upstream.is_file() else None})
     assert reply["accepted"], reply
     assert [(f["severity"], f["code"]) for f in reply["warnings"]] == ([("warn", code)] if code else [])

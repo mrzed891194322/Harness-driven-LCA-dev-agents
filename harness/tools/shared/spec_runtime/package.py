@@ -268,6 +268,8 @@ def load_product_package(root: Path, pkg_dir: Path) -> ProductSpec:
             raise ConfigError(f"{where}: outputs.{slot}.schema missing: {meta['schema']}")
         if meta.get("schema") and meta.get("skeleton"):
             _validate_skeleton(pkg_dir, str(meta["schema"]), str(meta["skeleton"]), where=f"{pkg_dir} outputs.{slot}")
+        elif meta.get("skeleton") and not _rel_pkg(pkg_dir, str(meta["skeleton"])).is_file():
+            raise ConfigError(f"{where}: outputs.{slot}.skeleton missing: {meta['skeleton']}")
         if meta.get("role") == "derived":
             if meta.get("render") not in (data.get("render") or {}):
                 raise ConfigError(f"{where}: outputs.{slot} derived slot needs a declared render")

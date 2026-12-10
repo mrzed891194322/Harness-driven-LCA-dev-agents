@@ -2,8 +2,7 @@ import json
 
 import pytest
 
-from tests.t_harness.spec_runtime.test_lca_p9_packages import _prepare, _submit_once
-from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
+from tests.t_harness.spec_runtime.lca_gate import Stage, project  # noqa: F401
 
 
 @pytest.mark.parametrize(
@@ -26,13 +25,14 @@ from tests.t_harness.tools.lca_harness.test_matrix import project  # noqa: F401
         ("bad_schema", "schema_validation"),
     ],
 )
-def test_mapping_source_trace(project, monkeypatch, case, code):
+def test_mapping_source_trace(project, case, code):
     bom = project / "workspace/artifacts/bom/bom.json"
     bom.parent.mkdir(parents=True)
     if case == "latest_bom":
         bom = bom.with_name("bom.rev3.json")
     bom.write_text('{"items":[{"item_id":"B1"}]}')
-    node, folder, fixture = _prepare(project, "mapping", rev=2)
+    stage = Stage(project, "lca-mapping", rev=2)
+    folder, fixture = stage.folder, stage.fixture
     source = bom.parent / "references/factor.txt"
     source.parent.mkdir()
     source.write_text("出处 10.1234/fixture")
@@ -69,7 +69,7 @@ def test_mapping_source_trace(project, monkeypatch, case, code):
         if case == "doi":
             trace["citation"]["doi"] = "10.1234/absent"
         (folder / "mapping.rev2.json").write_text(json.dumps(doc))
-    reply = _submit_once(project, node, monkeypatch)
+    reply = stage.gate(inputs={"bom_json": bom})  # O3: refs read the rev path resolved for the input
     if case == "bad_schema":
         assert not reply["accepted"] and any(f["code"] == code for f in reply["findings"])
     else:
