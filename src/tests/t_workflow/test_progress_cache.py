@@ -73,7 +73,7 @@ def test_items_matches_cache_output(tmp_path):
 def test_service_progress_uses_cache(wf_root):
     activity_mod._CACHES.clear()
     _project(wf_root)
-    svc = WorkflowService(wf_root, driver_factory=lambda r: FakeDriver())
+    svc = WorkflowService(wf_root, driver_factory=lambda r: FakeDriver(r))
     svc.start("demo", plan_text="# 计划\n")
     svc.wait(10)
     p1 = svc.progress(0, run_id="")

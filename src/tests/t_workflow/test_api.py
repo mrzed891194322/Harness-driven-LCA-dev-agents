@@ -5,14 +5,13 @@ from fastapi.testclient import TestClient
 
 import backend.api.app as app_module
 from backend.workflow.service import WorkflowService
-from tests.t_workflow.conftest import make_node, write_yaml, node_ref, spec_ref
+from tests.t_workflow.conftest import make_workflow
 from tests.t_workflow.fake_driver import FakeDriver
 
 
 def _client(monkeypatch, root):
-    make_node(root, "a", produces=[{"spec": spec_ref("paragraph"), "path": "a/p.md"}])
-    write_yaml(root / "harness/workflows/orchestrations/full-lca.yaml", {"id": "full-lca", "nodes": [node_ref("a")]})
-    svc = WorkflowService(root, driver_factory=lambda r: FakeDriver())
+    make_workflow(root, "full-lca", {"a": {"slots": {"note_md": "a/p.md"}}})
+    svc = WorkflowService(root, driver_factory=lambda r: FakeDriver(r))
     monkeypatch.setattr(app_module, "_workflow_service", svc)
     monkeypatch.setattr(app_module, "read_plan_document", lambda _root, workflow=None: {"content": ""})
     monkeypatch.setattr(app_module, "_saved_plan_text", lambda _wf: "")
@@ -36,9 +35,8 @@ def test_start_status_feedback_and_old_resume(monkeypatch, wf_root):
 
 def test_gui_start_of_revise_uses_saved_revise_plan(monkeypatch, wf_root):
     client, svc = _client(monkeypatch, wf_root)
-    make_node(wf_root, "r", produces=[{"spec": spec_ref("paragraph"), "path": "r/p.md"}])
-    write_yaml(wf_root / "harness/workflows/orchestrations/revise-lca.yaml",
-               {"id": "revise-lca", "nodes": [node_ref("r")], "plan_file": "revise_plan.md", "start_rev": "next"})
+    make_workflow(wf_root, "revise-lca", {"r": {"slots": {"note_md": "r/p.md"}}},
+                  plan_file="revise_plan.md", start_rev="next")
     saved = {"content": ""}
     monkeypatch.setattr(app_module, "read_plan_document", lambda root, workflow=None: dict(saved))
     gui = {"workflow": "revise-lca", "subject": "原研究对象", "functional_unit": "1 L"}
@@ -61,9 +59,9 @@ def test_preview_is_read_only_injection(monkeypatch, wf_root):
     r = client.get("/api/workflow/preview", params={"workflow": "full-lca"})
     assert r.status_code == 200, r.text
     node = r.json()["nodes"][0]
-    assert node["id"] == "a" and {a["agent"] for a in node["agents"]} == {"executor", "reviewer"}
-    ex = next(a for a in node["agents"] if a["agent"] == "executor")
-    assert "<plan>" in ex["user"] and "deliverable_paragraph" in ex["user"] and ex["system"].strip()
+    assert node["id"] == "a" and {a["agent"] for a in node["agents"]} == {"orchestrator", "writer", "reviewer"}
+    ex = next(a for a in node["agents"] if a["agent"] == "writer")
+    assert "<plan>" in ex["user"] and "deliverable_t-note" in ex["user"] and ex["system"].strip()
     assert "保存的计划 XYZ" in ex["user"] and r.json()["plan_source"] == "saved"
     assert sorted(str(p) for p in wf_root.rglob("*")) == before  # no side effects
     assert client.get("/api/workflow/preview", params={"workflow": "nope"}).status_code == 400
@@ -74,18 +72,22 @@ def test_agent_model_setting_applies_at_run_start(monkeypatch, wf_root):
     from backend.workflow.config import load_workflow
 
     client, svc = _client(monkeypatch, wf_root)
-    r = client.post("/api/workflow/agent-models", json={"node": "a", "agent": "executor", "model": "p/m1", "thinking": "high"})
+    body = {"workflow": "full-lca", "node": "a", "agent": "writer"}
+    r = client.post("/api/workflow/agent-models", json={**body, "model": "p/m1", "thinking": "high"})
     assert r.status_code == 200, r.text
-    assert client.post("/api/workflow/agent-models", json={"node": "a", "agent": "boss"}).status_code == 400
-    assert client.post("/api/workflow/agent-models", json={"node": "a", "agent": "executor", "thinking": "max"}).status_code == 400
+    assert r.json()["agents"] == {"full-lca/a.writer": {"model": "p/m1", "thinking": "high"}}  # O6 key
+    assert client.post("/api/workflow/agent-models", json={"node": "a", "agent": "writer"}).status_code == 400
+    assert client.post("/api/workflow/agent-models", json={**body, "agent": "../x"}).status_code == 400
+    assert client.post("/api/workflow/agent-models", json={**body, "thinking": "max"}).status_code == 400
     assert agent_models.settings_file(wf_root).is_file()
     _, nodes = load_workflow(wf_root, "full-lca")
     a = agent_models.apply(nodes, agent_models.load(wf_root))[0]
-    assert a.agents["executor"].model == "p/m1" and a.agents["executor"].thinking == "high"
-    assert a.agents["reviewer"].model == nodes[0].agents["reviewer"].model
-    card = client.get("/api/workflow/workflows").json()["workflows"][0]["details"][0]["agents"]["executor"]
+    assert a.agent("writer").model == "p/m1" and a.agent("writer").thinking == "high"
+    assert a.agent("reviewer").model == nodes[0].agent("reviewer").model
+    assert nodes[0].agent("writer").model == ""  # loaded nodes untouched
+    card = client.get("/api/workflow/workflows").json()["workflows"][0]["details"][0]["agents"]["writer"]
     assert card["model_source"] == "gui" and card["gui_model"] == "p/m1"
-    client.post("/api/workflow/agent-models", json={"node": "a", "agent": "executor"})
+    client.post("/api/workflow/agent-models", json=body)
     assert agent_models.load(wf_root) == {}
 
 
@@ -119,7 +121,7 @@ def test_runner_passes_agent_models_to_preflight(monkeypatch, wf_root):
     from backend.workflow import agent_models
 
     client, svc = _client(monkeypatch, wf_root)
-    agent_models.save(wf_root, "a", "reviewer", model="p/rev")
+    agent_models.save(wf_root, "full-lca", "a", "reviewer", model="p/rev")
     got = {}
 
     class F(FakeDriver):
@@ -127,7 +129,7 @@ def test_runner_passes_agent_models_to_preflight(monkeypatch, wf_root):
             got["models"] = models
             return None
 
-    svc.driver_factory = lambda r: F()
+    svc.driver_factory = lambda r: F(r)
     assert client.post("/api/workflow/start", json={"workflow": "full-lca", "plan": "# 计划\n"}).status_code == 200
     svc.wait(10)
     assert got["models"] == ["p/rev"]
@@ -151,12 +153,12 @@ def test_progress_items_stream(monkeypatch, wf_root):
     assert sorted(str(x) for x in wf_root.rglob("*")) == before  # read-only
     ev = EventLog(ws, run_id=p["run_id"])
     ev.emit("node_start", node="a", rev=1, redo={"target": "a"})
-    turn = ev.bind(node="a", rev=1, agent="executor", attempt=1)
+    turn = ev.bind(node="a", rev=1, agent="writer", attempt=1)
     turn.emit("turn_start", model="p/m-1")
     turn.emit("assistant_text", summary="开始")
     turn.emit("tool_call", tool="read", tool_call_id="c1", summary=f"{wf_root}/workspace/x.md")
     turn.emit("tool_result", tool="read", tool_call_id="c1", is_error=True, summary="not found")
-    turn.emit("tool_call", tool="mcp__lca_harness__submit", tool_call_id="c2", summary="", handoff=True)
+    turn.emit("tool_call", tool="mcp__harness_control__send", tool_call_id="c2", summary="", handoff=True)
     new = client.get("/api/workflow/progress", params={"after_seq": p["next_seq"], "run_id": p["run_id"]}).json()
     kinds = [i["kind"] for i in new["items"]]
     assert kinds == ["note", "assistant_text", "tool_call", "tool_result", "tool_call"]

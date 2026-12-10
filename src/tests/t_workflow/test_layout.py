@@ -1,21 +1,18 @@
 from pathlib import Path
 
-import yaml
-
 ROOT = Path(__file__).resolve().parents[3]
 
 
 def test_rules_layout():
     g = ROOT / "harness/rules/global"
     assert sorted(p.name for p in g.glob("*.yaml")) and not list(g.glob("*.md"))
-    for role in ("executor", "reviewer"):
-        data = yaml.safe_load((ROOT / "harness/workflows/agents" / f"{role}.yaml").read_text(encoding="utf-8"))
-        assert data["prompt"].strip() and set(data["access"]) <= {"read", "write"}
-        assert data["deliver"]["submit"] in ("artifact", "verdict")
+    assert not (ROOT / "harness/rules/roles").exists()
+    assert not (ROOT / "harness/rules/delivery/status.yaml").exists()
 
 
-def test_skills_dir_exists():
-    assert (ROOT / "harness/tools/skills").is_dir()
+def test_skills_dir_removed():
+    """D19: harness/tools/skills/ is gone; skills live inside tool packages."""
+    assert not (ROOT / "harness/tools/skills").exists()
 
 
 def test_category_constant():
@@ -24,23 +21,19 @@ def test_category_constant():
     assert OPENLCA_PROJECT_CATEGORY == "202606-harness-agent-LCA"
 
 
-def test_workflows_three_levels():
-    """I-50: orchestrations / nodes / agents; no orchestration YAML left at the workflows root."""
+def test_workflows_are_packages():
+    """D15: harness/workflows/<id>/workflow.yaml + nodes/<node>/{node.yaml, agents/}; no v5 dirs left."""
     w = ROOT / "harness/workflows"
-    assert {"full-lca.yaml", "revise-lca.yaml"} <= {p.name for p in (w / "orchestrations").glob("*.yaml")}
+    assert {"full-lca", "revise-lca"} <= {p.parent.name for p in w.glob("*/workflow.yaml")}
+    for old in ("orchestrations", "nodes", "agents", "flows"):
+        assert not (w / old).exists(), old
     assert not list(w.glob("*.yaml"))
-    assert {"executor.yaml", "reviewer.yaml"} <= {p.name for p in (w / "agents").glob("*.yaml")}
-    assert not (ROOT / "harness/rules/roles").exists()
+    for pkg in w.glob("*/workflow.yaml"):
+        for node in (pkg.parent / "nodes").iterdir():
+            assert (node / "node.yaml").is_file() and (node / "agents").is_dir()
 
 
-def test_benchmark_harness_holds_eval_workflows():
-    product = {p.name for p in (ROOT / "harness/workflows/orchestrations").glob("*.yaml")}
-    assert "bom-extract-03.yaml" not in product
-    assert (ROOT / ".benchmark/bom/harness/workflows/orchestrations/bom-extract-01.yaml").is_file()
-    assert (ROOT / ".benchmark/bom/harness/workflows/orchestrations/bom-extract-03.yaml").is_file()
-    assert (ROOT / ".benchmark/bom/harness/specs/bom-claims.yaml").is_file()
-    assert (ROOT / ".benchmark/lci/harness/workflows/orchestrations/lci-mapping-03.yaml").is_file()
-    assert (ROOT / ".benchmark/lci/harness/specs/lci-mapping-closed.yaml").is_file()
-    assert (ROOT / ".benchmark/lci/harness/workflows/orchestrations/lci-triage-03.yaml").is_file()
-    assert (ROOT / ".benchmark/lci/harness/workflows/orchestrations/lci-triage-04.yaml").is_file()
-
+def test_system_tool_server_renamed():
+    """D20: harness_control replaces lca_harness."""
+    assert (ROOT / "harness/tools/harness_control/harness.yaml").is_file()
+    assert not (ROOT / "harness/tools/lca_harness").exists()

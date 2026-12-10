@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from backend.core.contracts.session_launch_spec import ModelProfile
-from backend.workflow.config import DEFAULT_MAX_TURNS, load_node
+from backend.workflow.config import load_node
 from backend.workflow.pi_driver import (
     CONNECTION_RETRY_DELAYS_S,
     MODEL_RETRY_DELAYS_S,
@@ -18,7 +18,8 @@ from backend.workflow.pi_driver import (
     is_transient_error,
 )
 from backend.workflow.runner import TurnRequest
-from tests.t_workflow.conftest import REPO, install_stub_plugin, make_node, write_yaml, node_ref, spec_ref
+from backend.workflow.node_graph import write_control_context
+from tests.t_workflow.conftest import REPO, install_stub_plugin, make_workflow
 
 MODEL = ModelProfile(profile_id="p", provider="x", model_id="m", display_name="m")
 
@@ -37,20 +38,17 @@ class FakeRuntime:
         if method == "session.run_turn" and self.submit is not None:
             spec = next(p["launch_spec"] for m, p in reversed(self.calls)
                         if p.get("launch_spec", {}).get("session_key") == params["session_key"])
-            bindings = spec["mcp_bindings"]
-            binding = bindings["lca_harness"]
-            env = binding["env"]
+            env = spec["mcp_bindings"]["harness_control"]["env"]
             raw_bytes = json.dumps(self.submit, ensure_ascii=False).encode("utf-8")
             f = Path(env["WORKFLOW_SUBMIT_FILE"])
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(raw_bytes)
-            if "lca_harness" in bindings:
-                from harness.tools.shared.spec_runtime.submit_tool import accepted_record
+            from harness.tools.harness_control.control import accepted_record
 
-                round_no = json.loads(Path(env["WORKFLOW_WORK_CONTEXT"]).read_text(encoding="utf-8"))["round"]
-                record = accepted_record(Path(env["WORKFLOW_SPEC_BINDING_FILE"]), round_no)
-                record.parent.mkdir(parents=True, exist_ok=True)
-                record.write_bytes(raw_bytes)
+            context = Path(env["WORKFLOW_CONTROL_CONTEXT"])
+            record = accepted_record(context, json.loads(context.read_text(encoding="utf-8"))["round"])
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_bytes(raw_bytes)
         return self.result
 
 
@@ -59,15 +57,22 @@ def _setup(root: Path, **agent_extra):
         root, "control_openlca",
         readonly=["health_check"], write=["import_lci"], deny=["cleanup_output"],
     )
-    make_node(root, "n1", produces=[{"spec": spec_ref("paragraph"), "path": "out/p.md"}], agents={
-        "executor": {"agent": "executor", "tools": {"plugins": ["control_openlca"]}, "thinking": "high"},
-        "reviewer": {"agent": "reviewer", "tools": {"plugins": ["control_openlca"]}}})
-    return load_node(root, node_ref("n1"))
+    make_workflow(root, "t-wf", {"n1": {"slots": {"note_md": "out/p.md"}, "agents": {
+        "orchestrator": {"kind": "orchestrator"},
+        "executor": {"kind": "worker", "writes": ["note_md"], "tools": ["control_openlca"]},
+        "reviewer": {"kind": "reviewer", "tools": ["control_openlca"]}}}})
+    node = load_node(root, "t-wf", "n1")
+    cfg = node.agent("executor")
+    node._cfgs = {**node._cfgs, "executor": cfg.model_copy(update={"thinking": "high"})}  # GUI per-agent thinking
+    return node
 
 
-def _req(root, node, agent="executor", rnd=1, resume=False):
+def _req(root, node, agent="executor", rnd=1, resume=False, run_id="run12345"):
+    storage = root / "workspace/tmp/pi-workflow" / run_id / f"t-wf__n1.{agent}"
+    ctx = write_control_context(root, node, agent, rnd, storage, workspace=root / "workspace")
     return TurnRequest(node=node, agent=agent, attempt=rnd, prompt="做事", workspace=root / "workspace",
-                       run_id="run12345", session_key=f"n1-{agent}", resume=resume, extra={"system": "SYS"})
+                       run_id=run_id, session_key=f"t-wf/n1.{agent}", resume=resume,
+                       extra={"system": "SYS", "control_context_path": str(ctx), "storage_dir": str(storage)})
 
 
 def test_default_thinking_applies_when_agent_has_none(wf_root):
@@ -99,12 +104,13 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     spec, submit = d.launch_spec(_req(wf_root, node))
     pol = spec.permission_policy
     assert "bash" not in pol.allowed_tools and pol.deny_shell
-    assert "mcp__lca_harness__submit" in pol.allowed_tools
+    assert "mcp__harness_control__send" in pol.allowed_tools
     assert "mcp__control_openlca__import_lci" in pol.allowed_tools
     assert not any("cleanup_output" in t for t in pol.allowed_tools)
     assert spec.mcp_bindings["control_openlca"]["command"] == sys.executable
     assert spec.mcp_bindings["control_openlca"]["exposure"] == "direct"
-    assert any(g.endswith("artifacts/out/**") for g in pol.allowed_write_globs)
+    assert any(g.endswith("artifacts/out/p.md") for g in pol.allowed_write_globs)  # O7: exact file
+    assert not any(g.endswith("artifacts/out/**") for g in pol.allowed_write_globs)
     assert any("artifacts/plan" in g for g in pol.denied_write_globs)
     assert spec.system_sections[0].content == "SYS"
     assert spec.model_profile.parameters["thinking"] == "high"
@@ -114,6 +120,7 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     rspec, _ = d.launch_spec(_req(wf_root, node, agent="reviewer"))
     rt = rspec.permission_policy.allowed_tools
     assert "edit" not in rt and "mcp__control_openlca__health_check" in rt
+    assert "mcp__harness_control__send" in rt and "mcp__harness_control__deliver" not in rt
     assert "mcp__control_openlca__import_lci" not in rt
 
 
@@ -125,7 +132,7 @@ def test_turn_reads_submit_and_reuses_live_session(wf_root):
     assert res.submit["status"] == "done" and not res.error and not res.fatal
     res2 = d.run_turn(_req(wf_root, node, rnd=2, resume=True))
     assert res2.submit["status"] == "done"
-    assert (wf_root / "workspace/runs/n1/executor/attempt_2/submit.json").is_file()
+    assert (wf_root / "workspace/runs/t-wf/n1/executor/attempt_2/submit.json").is_file()
     methods = [m for m, _ in rt.calls]
     assert methods.count("session.create") == 1 and methods.count("session.run_turn") == 2
 
@@ -144,8 +151,8 @@ def test_resume_restores_tools_from_new_launch_spec(wf_root):
     method, params = rt.calls[0]
     assert method == "session.resume"
     tools = params["launch_spec"]["permission_policy"]["allowed_tools"]
-    assert "mcp__lca_harness__submit" in tools and "mcp__control_openlca__import_lci" in tools
-    assert set(params["launch_spec"]["mcp_bindings"]) == {"lca_harness", "control_openlca"}
+    assert "mcp__harness_control__send" in tools and "mcp__control_openlca__import_lci" in tools
+    assert set(params["launch_spec"]["mcp_bindings"]) == {"harness_control", "control_openlca"}
 
 
 def test_auth_error_is_fatal_and_aborted_is_reported(wf_root):
@@ -198,21 +205,24 @@ def test_preflight_retries_transient_errors_only(wf_root):
     assert is_transient_error("fetch failed") and not is_transient_error("401 Unauthorized")
 
 
-def test_submit_mcp_lists_role_specific_tool(wf_root, monkeypatch):
-    from harness.tools.lca_harness.main import create_server, submit
+def test_control_server_lists_role_specific_tools(wf_root, monkeypatch):
+    """D20: orchestrator sees send/deliver/node_status; sub-agents only send (+ spec helpers for writers)."""
+    from harness.tools.harness_control.main import create_server, send
 
     node = _setup(wf_root)
     driver = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
-    reason = "本节点依赖的数据库连接不可用，已重试三次仍失败。"
-    for role, key, value in [("executor", "status", "blocked"), ("reviewer", "verdict", "terminate")]:
+    expect = {"orchestrator": {"send", "deliver", "node_status"},
+              "executor": {"send", "spec_inspect", "spec_validate"}, "reviewer": {"send"}}
+    for role, tools in expect.items():
         spec, live = driver.launch_spec(_req(wf_root, node, agent=role))
-        for k, v in spec.mcp_bindings["lca_harness"]["env"].items():
+        for k, v in spec.mcp_bindings["harness_control"]["env"].items():
             monkeypatch.setenv(k, v)
         handler = create_server()._request_handlers["tools/list"].handler
-        tool, = [tool for tool in asyncio.run(handler(None, None)).tools if tool.name == "submit"]
-        assert key in tool.input_schema["required"] and value in tool.input_schema["properties"][key]["enum"]
-        assert submit({key: value, "reason": reason})["accepted"]
-        assert json.loads(live.read_bytes())[key] == value
+        names = {tool.name for tool in asyncio.run(handler(None, None)).tools}
+        assert names == tools, role
+    reply = send({"to": "orchestrator", "intent": "report", "body": "完成"})
+    assert reply["accepted"], reply
+    assert json.loads(live.read_bytes())["message"]["to"] == "orchestrator"
 
 
 def test_mcp_not_ready_is_its_own_reason(wf_root):
@@ -273,7 +283,7 @@ def test_lost_reply_commit_recovered_after_idle_fence_without_redispatch(wf_root
                 raise RuntimeError("reply lost after submit committed")
             return result
 
-    runtime = LostReply(submit={"status": "assign_executor", "summary": "first"})
+    runtime = LostReply(submit={"tool": "send", "summary": "first"})
     driver = PiDriver(wf_root, MODEL, runtime=runtime)
     req = _req(wf_root, node)
     assert driver.run_turn(req).error
@@ -282,7 +292,7 @@ def test_lost_reply_commit_recovered_after_idle_fence_without_redispatch(wf_root
     assert not recovered.error
     assert [m for m, _ in runtime.calls].count("session.run_turn") == 1
     assert [m for m, _ in runtime.calls].count("session.cancel") == 1
-    assert not (wf_root / "workspace/runs/n1/executor/submit.json").exists()
+    assert not (wf_root / "workspace/runs/t-wf/n1/executor/submit.json").exists()
 
 
 def test_failed_idle_fence_preserves_commit_and_does_not_retry(wf_root):
@@ -291,7 +301,7 @@ def test_failed_idle_fence_preserves_commit_and_does_not_retry(wf_root):
     driver = PiDriver(wf_root, MODEL, runtime=runtime)
     req = _req(wf_root, node)
     spec, target = driver.launch_spec(req)
-    target.write_text('{"status":"assign_executor","summary":"first"}')
+    target.write_text('{"tool":"send","summary":"first"}')
     driver.live.add(spec.session_key)
     result = driver.run_turn(req)
     assert result.aborted and "did not settle" in result.error
@@ -312,7 +322,7 @@ def test_cancelled_inflight_segment_never_reuses_commit_slot(wf_root):
     driver = PiDriver(wf_root, MODEL, runtime=runtime)
     req = _req(wf_root, node)
     spec, target = driver.launch_spec(req)
-    target.write_text('{"status":"assign_executor","summary":"late"}')
+    target.write_text('{"tool":"send","summary":"late"}')
     driver.live.add(spec.session_key)
     result = driver.run_turn(req)
     assert result.aborted and "retry suppressed" in result.error
@@ -321,9 +331,7 @@ def test_cancelled_inflight_segment_never_reuses_commit_slot(wf_root):
 
 
 def _configured_max_turns(node) -> int:
-    agent = node.agents["executor"]
-    deliver = agent.definition.deliver
-    return agent.max_turns or (deliver.max_turns if deliver else DEFAULT_MAX_TURNS)
+    return node.agent("executor").max_turns
 
 
 def test_connection_error_retries_then_submits(wf_root):
