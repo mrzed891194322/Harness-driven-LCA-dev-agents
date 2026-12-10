@@ -17,3 +17,15 @@ def test_lint_spec_checks_clean():
         text=True,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+def test_i8_rules_reject_role_state_and_environment(tmp_path):
+    checks = tmp_path / "s/checks"
+    checks.mkdir(parents=True)
+    (checks / "c.py").write_text(
+        "import os\n\n\ndef check(ctx):\n    a = ctx.agent\n    b = ctx.outputs\n    c = os.environ.get('X')\n"
+        "    return []\n", encoding="utf-8")
+    proc = subprocess.run([sys.executable, str(SCRIPT), "--root", str(tmp_path)], cwd=REPO,
+                          capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert "ctx.agent is not a ProductCheckContext field" in proc.stderr
+    assert "os.environ" in proc.stderr and "ctx.outputs" not in proc.stderr

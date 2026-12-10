@@ -1,4 +1,4 @@
-"""Exercise the completeness CLI with product bindings and isolated broken packages."""
+"""Exercise the v6 completeness CLI on real packages and isolated broken copies."""
 import json
 import shutil
 import subprocess
@@ -16,37 +16,44 @@ def lint(root):
     return subprocess.run([sys.executable, str(SCRIPT), "--root", str(root)], text=True, capture_output=True)
 
 
-def test_product_and_bound_fixture_packages():
+def test_real_packages_complete():
     result = lint(ROOT)
     assert result.returncode == 0, result.stderr
     packages = {Path(line.removeprefix("ok ")).name for line in result.stdout.splitlines()}
-    assert {"orchestrate", "review-verdict", "exec-handoff", "literature-search", "calc-result"} <= packages
+    assert packages == {"lca-bom", "lca-mapping", "lca-report", "message"}
+
+
+def _copy(tmp_path, sid):
+    pkg = tmp_path / "harness/specs" / sid
+    shutil.copytree(ROOT / "harness/specs" / sid, pkg, ignore=shutil.ignore_patterns("__pycache__"))
+    (tmp_path / "harness/workflows").mkdir(parents=True, exist_ok=True)
+    return pkg, yaml.safe_load((pkg / "spec.yaml").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize(("fault", "message"), [
-    ("prompt", "empty prompt"), ("usage_empty", "usage rule"), ("usage_placeholder", "usage rule"),
-    ("deferred", "prompt_status"), ("missing_properties", "properties"), ("empty_properties", "properties"),
-    ("missing_function", "missing top-level function"), ("missing_schema", "submit template missing"),
+    ("prompt", "empty prompt"), ("retired", "retired fields"), ("missing_function", "missing top-level function"),
+    ("empty_properties", "properties"), ("missing_schema", "schema missing"),
 ])
-def test_incomplete_package(tmp_path, fault, message):
-    pkg = tmp_path / "harness/specs/exec-handoff"
-    shutil.copytree(ROOT / "harness/specs/exec-handoff", pkg)
-    manifest = yaml.safe_load((pkg / "spec.yaml").read_text())
-    schema = pkg / manifest["submit"]["template"]
+def test_incomplete_product_package(tmp_path, fault, message):
+    pkg, manifest = _copy(tmp_path, "lca-bom")
+    schema = pkg / manifest["outputs"]["bom_json"]["schema"]
     if fault == "prompt":
         (pkg / manifest["prompt"]).write_text("   ")
-    elif fault.startswith("usage_"):
-        (pkg / manifest["usage"]).write_text("[]" if fault == "usage_empty" else "id: stub\ntitle: stub\nitems: []")
-    elif fault == "deferred":
+    elif fault == "retired":
         manifest["prompt_status"] = "deferred"
     elif fault == "missing_function":
-        module = manifest["checks"][0]["entry"].split(":")[0]
-        manifest["checks"][0]["entry"] = module + ":missing"
+        manifest["checks"][0]["entry"] = manifest["checks"][0]["entry"].split(":")[0] + ":missing"
     elif fault == "missing_schema":
         schema.unlink()
     else:
-        schema.write_text(json.dumps({} if fault == "missing_properties" else {"properties": {}}))
-    (pkg / "spec.yaml").write_text(yaml.safe_dump(manifest))
+        schema.write_text(json.dumps({"properties": {}}))
+    (pkg / "spec.yaml").write_text(yaml.safe_dump(manifest, allow_unicode=True))
     result = lint(tmp_path)
-    assert result.returncode != 0
-    assert str(pkg) in result.stderr and message in result.stderr
+    assert result.returncode != 0 and message in result.stderr, result.stderr
+
+
+def test_message_role_prompt_required(tmp_path):
+    pkg, _ = _copy(tmp_path, "message")
+    (pkg / "prompts/reviewer.md").write_text("")
+    result = lint(tmp_path)
+    assert result.returncode != 0 and "reviewer.md" in result.stderr
