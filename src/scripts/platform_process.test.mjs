@@ -8,7 +8,10 @@ test('classifies actual supported service entry points', () => {
     ['python3 -m uvicorn backend.api.app:app', 'backend'],
     ['node /r/src/pi-runtime/dist/main.js --listen /r/socket', 'pi-runtime'],
     ['python3 /r/src/scripts/workflow.py', 'orchestrator'],
-    ['uv run python harness/tools/lca_harness/main.py', 'mcp'],
+    ['uv run python harness/tools/harness_control/main.py', 'mcp'],
+    ['/r/.venv/bin/python /r/harness/tools/control_openlca/main.py', 'mcp'],
+    ['uv run python harness/tools/pcfbench_ecoinvent/main.py', 'mcp'],
+    ['"C:\\Program Files\\Python\\python.exe" "C:\\repo\\harness\\tools\\harness_control\\main.py"', 'mcp'],
     ['node /r/node_modules/.bin/next dev', 'web'],
     ['next-server (v15.5.27)', 'web'],
     ['"C:\\Program Files\\node.exe" "C:\\repo\\src\\pi-runtime\\dist\\main.js"', 'pi-runtime'],
@@ -23,6 +26,8 @@ test('never classifies service descriptions, launchers, or code arguments as ser
     'zsh -c "node /r/src/pi-runtime/dist/main.js"',
     'python3 /r/.benchmark/serial-launch-v3.py backend.api.app:app',
     'python3 /r/.benchmark/guarded-native-batch-v3.py',
+    'python3 /r/harness/tools/shared/spec_runtime/cli.py check lca-bom',
+    'python3 /r/harness/tools/_adapter/adapter.py',
   ]) assert.equal(matchRepoProcess(command), null, command);
   assert.deepEqual(parseWin32ProcessList(JSON.stringify([
     { ProcessId: 1, CommandLine: 'codex exec -C C:\\repo backend.api.app:app' },
