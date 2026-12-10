@@ -30,6 +30,10 @@ def project(tmp_path):
     shutil.copytree(REPO / "harness/specs", root / "harness/specs", ignore=shutil.ignore_patterns("__pycache__"))
     (root / "harness/knowledge").mkdir(parents=True)
     (root / "workspace/artifacts").mkdir(parents=True)
+    (root / "workspace/input/knowledge/uploads").mkdir(parents=True)
+    (root / "workspace/input/knowledge/standard").mkdir(parents=True)
+    (root / "workspace/input/bom").mkdir(parents=True)
+    (root / "workspace/input/lci").mkdir(parents=True)
     return root
 
 

@@ -111,7 +111,7 @@ def test_launch_spec_tools_scopes_and_mcp(wf_root):
     assert spec.mcp_bindings["control_openlca"]["exposure"] == "direct"
     assert any(g.endswith("artifacts/out/p.md") for g in pol.allowed_write_globs)  # O7: exact file
     assert not any(g.endswith("artifacts/out/**") for g in pol.allowed_write_globs)
-    assert any("artifacts/plan" in g for g in pol.denied_write_globs)
+    assert any("input/plan" in g for g in pol.denied_write_globs)
     assert spec.system_sections[0].content == "SYS"
     assert spec.model_profile.parameters["thinking"] == "high"
     assert submit.name == "submit.json"

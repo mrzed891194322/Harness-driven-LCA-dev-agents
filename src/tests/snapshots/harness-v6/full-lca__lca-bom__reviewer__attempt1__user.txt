@@ -19,7 +19,7 @@ fixture
 
 交付说明见系统提示词中的 `<spec id=lca-bom>`。
 
-结构摘要（完整 schema：`harness/specs/lca-bom` 的 schema）：
+结构摘要（完整 schema：`workspace/input/specs/lca-bom` 的 schema）：
 - (根): object
 - items（必填）: array
 - items（必填）[]: object

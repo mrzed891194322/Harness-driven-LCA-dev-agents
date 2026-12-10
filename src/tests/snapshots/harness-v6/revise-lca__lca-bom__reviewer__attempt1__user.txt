@@ -7,9 +7,8 @@ fixture
 </plan>
 
 <inputs>
-- `<workspace>/artifacts/plan/main_plan.yaml`（文件，上游产物，只读）
-- `<workspace>/artifacts/plan/revise_plan.yaml`（文件，上游产物，只读）
-- `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
+- `<workspace>/input/plan/revise_plan.yaml`（文件，计划，只读）
+- `<workspace>/input/previous/bom/bom.json`（文件，上一轮产物，只读）
 </inputs>
 
 <deliverable_lca-bom>
@@ -21,7 +20,7 @@ fixture
 
 交付说明见系统提示词中的 `<spec id=lca-bom>`。
 
-结构摘要（完整 schema：`harness/specs/lca-bom` 的 schema）：
+结构摘要（完整 schema：`workspace/input/specs/lca-bom` 的 schema）：
 - (根): object
 - items（必填）: array
 - items（必填）[]: object

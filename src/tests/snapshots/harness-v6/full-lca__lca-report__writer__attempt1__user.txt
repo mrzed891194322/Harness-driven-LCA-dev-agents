@@ -22,7 +22,7 @@ fixture
 
 交付说明见系统提示词中的 `<spec id=lca-report>`。
 
-结构摘要（完整 schema：`harness/specs/lca-report` 的 schema）：
+结构摘要（完整 schema：`workspace/input/specs/lca-report` 的 schema）：
 - (根): object
 - schema_version（必填）: 
 - meta（必填）: object

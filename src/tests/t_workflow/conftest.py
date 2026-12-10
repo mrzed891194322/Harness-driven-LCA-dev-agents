@@ -104,7 +104,18 @@ def wf_root(tmp_path: Path) -> Path:
     shutil.copytree(REPO / "harness/tools/harness_control", root / "harness/tools/harness_control", ignore=ignore)
     (root / "harness/knowledge").mkdir(parents=True)
     make_spec(root)
-    (root / "workspace/artifacts/plan").mkdir(parents=True)
+    (root / "workspace/artifacts").mkdir(parents=True)
+    (root / "workspace/input").mkdir(parents=True)
+    (root / ".local/plan").mkdir(parents=True)
+    (root / ".local/input-staging/knowledge").mkdir(parents=True)
+    (root / ".local/input-staging/bom").mkdir(parents=True)
+    (root / ".local/input-staging/lci").mkdir(parents=True)
+    (root / ".local/input-staging/previous").mkdir(parents=True)
+    (root / "workspace/.gitignore").write_text("!\n", encoding="utf-8")
+    (root / "workspace/runs").mkdir(parents=True)
+    (root / "workspace/runs/README.md").write_text("runs\n", encoding="utf-8")
+    (root / "workspace/tmp").mkdir(parents=True)
+    (root / "workspace/tmp/README.md").write_text("tmp\n", encoding="utf-8")
     return root
 
 
@@ -117,7 +128,19 @@ def lca_root(tmp_path: Path) -> Path:
         if (REPO / rel).exists():
             shutil.copytree(REPO / rel, root / rel, ignore=ignore, symlinks=True)
     (root / "harness/tools").symlink_to(REPO / "harness/tools", target_is_directory=True)
-    (root / "workspace/artifacts/plan").mkdir(parents=True)
+    (root / "workspace/artifacts").mkdir(parents=True)
+    (root / "workspace/input").mkdir(parents=True)
+    (root / ".local/plan").mkdir(parents=True)
+    (root / ".local/input-staging/knowledge").mkdir(parents=True)
+    (root / ".local/input-staging/bom").mkdir(parents=True)
+    (root / ".local/input-staging/lci").mkdir(parents=True)
+    (root / ".local/input-staging/previous").mkdir(parents=True)
+    # tracked placeholders
+    (root / "workspace/.gitignore").write_text("!\n", encoding="utf-8")
+    (root / "workspace/runs").mkdir(parents=True)
+    (root / "workspace/runs/README.md").write_text("runs\n", encoding="utf-8")
+    (root / "workspace/tmp").mkdir(parents=True)
+    (root / "workspace/tmp/README.md").write_text("tmp\n", encoding="utf-8")
     return root
 
 

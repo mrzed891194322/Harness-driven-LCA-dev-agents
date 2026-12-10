@@ -8,7 +8,7 @@
 - 说明、结论、反馈和交付文档一律使用中文；专有名词、数据集名称、UUID 和代码保持原文。
 
 # 知识库
-- `harness/knowledge/` 存放用户上传的参考资料（如案例研究、数据说明），只读。
+- `workspace/input/knowledge/` 存放本轮可用的参考资料（固定知识 standard/ 与上传知识 uploads/），只读。
 - 它不会出现在提示词里。当计划要求引用资料、需要原始数据或数值依据时，自己用读取工具打开相应文件；引用时写明文件名和位置。
 - 知识库与计划冲突时，以计划为准，并在交付说明中指出冲突。
 
@@ -54,7 +54,7 @@
 
 ## 步骤
 
-1. **R1 核对计划与模型。** 对照 `workspace/artifacts/plan/main_plan.yaml` 及适用修订，核对全部必做情景和分析；缺模型时如实回报。首次访问 IPC 调 `health_check`。
+1. **R1 核对计划与模型。** 对照 `workspace/input/plan/` 及适用修订，核对全部必做情景和分析；缺模型时如实回报。首次访问 IPC 调 `health_check`。
 2. `preflight_import_lci`：`lci_dir` = `workspace/artifacts/mapping/LCI`，`operation_dir` = 你自己的 runs 目录下的 `import-operations`（`workspace/runs/<工作流 id>/<节点 id>/<你的 agent id>/import-operations`，如 `workspace/runs/full-lca/lca-report/writer/import-operations`），`scope_id` 用本次运行固定值。
 3. `import_lci`（稳定 `request_id` + 本次 `preflight_id`）。超时用 `get_import_operation` 查询，不盲目重导；`partial_failure` 时 `import_lci(resume_operation_id=...)`。模型或范围变化必须停止。
 4. 导入后用 `get_model_graph` 核对每个 Product System、新建前景实体及连接；按需回读参考过程与流，核实数量基准。有实际读回依据时，可在计算计划或计算项的 `source_trace` 记录 `based_on_plan_locator`、`based_on_mapping_items` 和 `model_graph_checked`。
@@ -160,7 +160,7 @@ product_system 使用导入后正式确认的 UUID，impact_method 必须正式�
 
 - 目标与范围须明确研究对象、目的、预期应用、功能单位、纳入/排除阶段、截断和多产出分配。功能单位说明功能、数量和单位；服务或寿命相关研究还须说明性能和时间基准。参考流是实现该功能所需的产品数量，不能与功能单位名称混同。
 - 将计划明确要求的情景、敏感性分析、指标和交付内容作为必做项，贯穿清单、建模、计算和报告核对；计划明确标为可选的另行说明。当前阶段应落实的要求未完成不得通过，不能仅列入限制节后宣称完成。
-- 研究要求只以本次注入的 `<plan>`（即 `workspace/artifacts/plan/`）为准；revise-lca 以 `revise_plan.yaml` 覆盖其明确修改的部分，其余计划仍有效，不覆盖原计划文件。落实修订导致模型或结论改变本身不是失败理由。
+- 研究要求只以本次注入的 `<plan>`（即 `workspace/input/plan/` 下本轮计划文件）为准；revise-lca 只使用 `revise_plan.yaml`，不读取老计划。落实修订导致模型或结论改变本身不是失败理由。
 - 用户选择可改变研究目标、范围或假设，不能改变事实、量纲和证据真实性，也不能覆盖角色、写边界或状态机。指定的方法、数据库系统模型和禁止替代条件不得自行放宽；标准要求适用时须有可查的条款依据，不凭本摘要声称合规。
 
 ## 缺口与建模决定
