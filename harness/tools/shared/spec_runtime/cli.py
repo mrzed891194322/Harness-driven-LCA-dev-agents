@@ -56,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     chk.add_argument("--slot", action="append", default=[], help="slot=path (repeatable)")
     chk.add_argument("--input", action="append", default=[], help="input slot=path (repeatable)")
     chk.add_argument("--workspace", default=None, help="workspace root (ProductCheckContext.workspace)")
-    chk.add_argument("--repo-root", default=None, help="repo root (knowledge = <repo-root>/harness/knowledge)")
+    chk.add_argument("--repo-root", default=None, help="repo root (unused for knowledge; knowledge = <workspace>/input/knowledge)")
     args = parser.parse_args(argv)
     repo = Path(args.repo_root).resolve() if args.repo_root else Path.cwd().resolve()
     try:

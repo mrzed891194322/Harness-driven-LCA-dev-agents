@@ -70,9 +70,28 @@ def next_rev(art: Path, node: Node) -> int:
     return 1 + max((r for p in node.produces.slots.values() for r in versions(art, p)), default=0)
 
 
-def at_rev(art: Path, node: Node, rev: int) -> Node:
+def latest_require(workspace: Path, rel: str) -> str:
+    """Resolve one ``requires`` entry to its latest existing version path (D24).
+
+    ``previous/...`` looks under ``workspace/input/previous/``; ``plan/...`` is unchanged;
+    everything else uses ``workspace/artifacts/``.
+    """
+    text = (rel or "").replace("\\", "/").lstrip("/")
+    if text == "plan" or text.startswith("plan/"):
+        return text
+    if text == "previous" or text.startswith("previous/"):
+        rest = text[len("previous/"):] if text.startswith("previous/") else ""
+        if not rest:
+            return text
+        found = latest(workspace / "input" / "previous", rest)
+        return f"previous/{found}"
+    return latest(workspace / "artifacts", text)
+
+
+def at_rev(art: Path, node: Node, rev: int, workspace: Path | None = None) -> Node:
     """Node copy for one queue item: slots at rev ``rev``, requires at their latest existing version."""
-    requires = [latest(art, r) for r in node.requires]
+    ws = workspace or art.parent
+    requires = [latest_require(ws, r) for r in node.requires]
     slots = {s: rev_path(p, rev) for s, p in node.produces.slots.items()}
     produces = node.produces.model_copy(update={"slots": slots})
     return node.model_copy(update={"requires": requires, "produces": produces, "rev": rev})

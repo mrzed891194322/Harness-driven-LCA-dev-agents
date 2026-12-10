@@ -56,7 +56,7 @@ class PathGuard:
         self.deny_write = {lexical(p) for p in roots("WORKFLOW_DENIED_WRITE_GLOBS")}
         self.deny_write |= {_resolve(p) for p in self.deny_write}
         self.deny_write.update((self.workspace / "tmp/pi-workflow", self.workspace / "runs",
-                                self.repo / "harness/specs", self.workspace / "artifacts/plan"))
+                                self.repo / "harness/specs", self.workspace / "input/plan"))
 
     def _readable(self, path: Path, browse: bool) -> bool:
         for denied in self.deny_read:

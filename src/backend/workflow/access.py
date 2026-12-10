@@ -75,21 +75,19 @@ def compute_scope(root: Path, node: Node, agent: str, workspace: Path | None = N
     cfg = node.agent(agent)
     toggles = merge_toggles(cfg.access)
     own = layout.agent_dir(ws, node.run_path, agent)
-    read = {str(art / "plan") + "/**", str(own) + "/**",
-            str(root / layout.SPECS) + "/**", str(root / layout.RULES) + "/**"}
-    if cfg.tools and cfg.kind != "orchestrator":
-        from harness.tools._adapter import resolve_plugins
-
-        for plugin in resolve_plugins(root, list(cfg.tools)):
-            read.add(str(plugin.root) + "/**")
+    inp = ws / "input"
+    read = {str(own) + "/**", str(inp / "plan") + "/**",
+            str(inp / "specs") + "/**", str(inp / "tools") + "/**",
+            str(inp / "bom") + "/**", str(inp / "lci") + "/**"}
     for req in node.requires:
-        read.add(str(art / req))
-        read.add(str(art / req) + "/**")
+        target = layout.resolve_require(ws, req)
+        read.add(str(target))
+        read.add(str(target) + "/**")
     for rel in node.produces.slots.values():
         read.add(str(art / rel))
         read.add(str(art / rel) + "/**")
     if toggles["knowledge"]:
-        read.add(str(root / layout.KNOWLEDGE) + "/**")
+        read.add(str(inp / "knowledge") + "/**")
     if toggles["artifacts"]:
         read.add(str(art) + "/**")
     grants = [str(own) + "/**"]
@@ -103,7 +101,7 @@ def compute_scope(root: Path, node: Node, agent: str, workspace: Path | None = N
         for slot in cfg.writes:
             write.extend(slot_globs(root, node, slot, art))
         write.append(str(own) + "/**")
-    denied = [str(art / "plan") + "/**"]
+    denied = [str(inp / "plan") + "/**", str(inp) + "/**"]
     if node.rev:
         # rev k: originals and other revs in the produce dirs are write-denied; only rev k is writable
         from backend.workflow.revisions import split

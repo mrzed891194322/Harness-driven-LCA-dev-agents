@@ -136,15 +136,17 @@ class WorkflowService:
         inj = Injector(self.root, self.ws)
         if plan_text and plan_text.strip():
             inj.plan_override = {wf.plan_file: plan_text}
-        plan_dir = self.ws / "artifacts" / "plan"
+        from backend.workflow import layout
+
+        plan_src = self.root / layout.PLAN_SOURCE / wf.plan_file
         out = []
         for node in nodes:
             agents = [{"agent": key, "kind": node.kind(key), "system": inj.system(node, key),
                        "user": inj(node, key, 1, None, {})} for key in node.all_agents]
             out.append({"id": node.id, "title": node.title, "agents": agents})
         return {"workflow": wf.id, "plan_file": wf.plan_file,
-                "plan_present": bool(plan_text and plan_text.strip()) or (plan_dir.is_dir() and any(plan_dir.glob("*.md"))),
-                "plan_source": "saved" if plan_text and plan_text.strip() else "workspace", "nodes": out}
+                "plan_present": bool(plan_text and plan_text.strip()) or plan_src.is_file(),
+                "plan_source": "saved" if plan_text and plan_text.strip() else "local_plan", "nodes": out}
 
     def start(self, workflow: str, *, plan_text: str = "", resume: bool = False,
               extra_plans: dict[str, str] | None = None) -> dict[str, Any]:

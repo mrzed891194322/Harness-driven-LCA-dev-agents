@@ -43,6 +43,12 @@ def read_feedback(path: Path) -> str:
     return re.sub(r"^<!-- source: [^\n]* -->\n", "", text, count=1)
 
 
+
+def _schema_hint(root: Path, workspace: Path, spec, summary: str) -> str:
+    """Always point agents at the input/specs copy path (D23 K5)."""
+    shown = f"workspace/input/specs/{spec.id}"
+    return f"结构摘要（完整 schema：`{shown}` 的 schema）：\n{summary}"
+
 def _section(name: str, body: str) -> str:
     return f"<{name}>\n{body.strip()}\n</{name}>"
 
@@ -121,14 +127,27 @@ def role_prompt_keys(node: Node, agent: str) -> list[str]:
     return ["subagent", "reviewer"] if kind == "reviewer" else ["subagent"]
 
 
-def _tool_package_skills(root: Path, tools: list[str]) -> list[str]:
+def _tool_package_skills(root: Path, tools: list[str], workspace: Path | None = None) -> list[str]:
+    """Skill paths shown to the agent: prefer ``workspace/input/tools/...`` copies (D23 K5)."""
     if not tools:
         return []
     from harness.tools._adapter import resolve_plugins
 
     out: list[str] = []
+    ws = workspace
     for plugin in resolve_plugins(root, list(tools)):
-        out.extend(p for p in plugin.skill_paths if p not in out)
+        for rel in plugin.skill_paths:
+            if rel in out:
+                continue
+            if ws is not None:
+                # plugin.skill_paths are repo-relative like harness/tools/<id>/skills/...
+                marker = "harness/tools/"
+                if rel.startswith(marker):
+                    copy_rel = "workspace/input/tools/" + rel[len(marker):]
+                    if (root / copy_rel).is_file() or (ws / "input" / "tools" / rel[len(marker):]).is_file():
+                        out.append(copy_rel)
+                        continue
+            out.append(rel)
     return out
 
 
@@ -136,7 +155,7 @@ class Injector:
     def __init__(self, root: Path, workspace: Path | None = None) -> None:
         self.root = root
         self.ws = workspace or (root / layout.WORKSPACE)
-        # Preview only: {plan file name: text} shown instead of / in addition to artifacts/plan (no writes).
+        # Preview only: {plan file name: text} shown instead of / in addition to input/plan (no writes).
         self.plan_override: dict[str, str] = {}
 
     def describe_injection(self, node: Node, agent: str) -> dict:
@@ -212,7 +231,7 @@ class Injector:
             listed = mcp_permission_tools(self.root, node, agent)
             if cfg.allow and listed:
                 lines.append("- MCP 工具：" + "、".join(listed))
-            for rel in _tool_package_skills(self.root, cfg.tools):
+            for rel in _tool_package_skills(self.root, cfg.tools, workspace=self.ws):
                 lines.append(f"- 技能 {Path(rel).parent.name}：`{rel}`（需要时自己读取）")
         return "\n".join(lines)
 
@@ -222,7 +241,7 @@ class Injector:
         ctx = context or {}
         art = self.ws / "artifacts"
         out: list[str] = []
-        plan_dir = art / "plan"
+        plan_dir = self.ws / "input" / "plan"
         texts: dict[str, str] = {}
         if plan_dir.is_dir():
             for pattern in ("*.yaml", "*.yml", "*.md"):
@@ -235,11 +254,12 @@ class Injector:
         if "inputs" not in omit:
             inputs = []
             for req in node.requires:
-                target = art / req
+                target = layout.resolve_require(self.ws, req)
                 kind = "目录" if target.is_dir() else "文件"
                 count = f"，{sum(1 for p in target.rglob('*') if p.is_file())} 个文件" if target.is_dir() else ""
                 note = "，最新版本" if ".rev" in req else ""
-                inputs.append(f"- `{target}`（{kind}{count}{note}，上游产物，只读）")
+                label = "上一轮产物" if req.startswith("previous/") else ("计划" if req.startswith("plan/") else "上游产物")
+                inputs.append(f"- `{target}`（{kind}{count}{note}，{label}，只读）")
             out.append(_section("inputs", "\n".join(inputs) or "（本节点没有上游产物）"))
         spec = (specs or {}).get(node.produces.spec) or load_spec(self.root, node.produces.spec)
         body = []
@@ -254,7 +274,7 @@ class Injector:
         body.append("交付说明见系统提示词中的 `<spec id=" + spec.id + ">`。")
         summary = schema_summary(spec.schema_)
         if summary:
-            body.append(f"结构摘要（完整 schema：`{spec.path}` 的 schema）：\n{summary}")
+            body.append(_schema_hint(self.root, self.ws, spec, summary))
         if node.kind(agent) == "reviewer":
             body.insert(0, "审核对象：")
         out.append(_section(f"deliverable_{spec.id}", "\n\n".join(body)))
