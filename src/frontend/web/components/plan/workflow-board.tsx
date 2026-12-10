@@ -13,7 +13,7 @@ import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, typ
 import { apiFetch } from "../../lib/api";
 import { label } from "../../lib/labels";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
-import { THINKING_LEVELS, workflowForMode, type WorkflowNode, type WorkflowCard, type WorkflowRuleCard } from "../../lib/workflow-cards";
+import { THINKING_LEVELS, presetWorkflows, workflowForMode, type WorkflowNode, type WorkflowCard, type WorkflowRuleCard } from "../../lib/workflow-cards";
 
 export type WorkMode = "new" | "revise";
 
@@ -172,6 +172,7 @@ export function WorkflowBoard({
 
   if (error) return <p className="status-banner error">{error}</p>;
   if (!workflow) return <p className="settings-help">{t("wf.loadingOrch")}</p>;
+  const presets = presetWorkflows(catalog);
   const def = modelChoices(models, defaultModel);
   const node = selection.kind === "node" || selection.kind === "agent"
     ? workflow.details.find((n) => n.id === selection.id)
@@ -314,27 +315,31 @@ export function WorkflowBoard({
               <X size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </header>
-          <ul className="flow-preset-list">
-            {catalog.map((w) => {
-              const active = w.id === workflow.id;
-              const kind = w.start_rev === "next" ? t("wf.revise") : w.id.startsWith("demo") ? t("wf.demo") : w.id.startsWith("bom-extract") ? t("wf.smoke") : t("wf.main");
-              return (
-                <li key={w.id}>
-                  <button
-                    type="button"
-                    className="flow-preset-item"
-                    data-active={active ? "true" : "false"}
-                    data-testid={`flow-preset-${w.id}`}
-                    aria-pressed={active}
-                    onClick={() => pickPreset(w.id)}
-                  >
-                    <strong>{w.title || w.id}</strong>
-                    <small className="settings-meta">{t("wf.nodesCount", { kind, id: w.id, plan: w.plan_file, n: w.details.length })}</small>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          {presets.length ? (
+            <ul className="flow-preset-list">
+              {presets.map((w) => {
+                const active = w.id === workflow.id;
+                const kind = w.start_rev === "next" ? t("wf.revise") : w.id.startsWith("demo") ? t("wf.demo") : w.id.startsWith("bom-extract") ? t("wf.smoke") : t("wf.main");
+                return (
+                  <li key={w.id}>
+                    <button
+                      type="button"
+                      className="flow-preset-item"
+                      data-active={active ? "true" : "false"}
+                      data-testid={`flow-preset-${w.id}`}
+                      aria-pressed={active}
+                      onClick={() => pickPreset(w.id)}
+                    >
+                      <strong>{w.title || w.id}</strong>
+                      <small className="settings-meta">{t("wf.nodesCount", { kind, id: w.id, plan: w.plan_file, n: w.details.length })}</small>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="settings-meta">{t("wf.noWorkflow")}</p>
+          )}
         </div>
       </dialog>
 
