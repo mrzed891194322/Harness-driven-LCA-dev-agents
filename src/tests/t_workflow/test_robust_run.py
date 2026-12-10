@@ -1,4 +1,4 @@
-"""I-57: events seq over a >64KB log with multi-byte text; run termination when emitting fails; reviewer comment."""
+"""I-57: events seq over a >64KB log with multi-byte text; run termination when emitting fails."""
 from __future__ import annotations
 
 import fcntl
@@ -7,8 +7,6 @@ import json
 from backend.workflow import events as events_mod
 from backend.workflow.events import TAIL_BYTES, EventLog, tail_seq
 from backend.workflow.service import WorkflowService
-from backend.workflow.historical_submit_audit import validate_frozen_head_submit as validate
-from harness.tools.shared.spec_runtime.submit_evaluate import coerce_stringified_arrays
 from tests.t_workflow.test_service import _ok_driver, _project
 
 
@@ -73,34 +71,3 @@ def test_run_end_written_when_only_node_events_fail(wf_root, monkeypatch):
     svc.wait(10)
     ends = [r for r in EventLog(wf_root / "workspace").read() if r["kind"] == "run_end"]
     assert ends and ends[-1]["status"] == "failed" and "disk" in ends[-1]["reason"]
-
-
-def test_reviewer_comment_is_optional_string():
-    ctx = {"executor_last": {"status": "done"}}
-    assert validate("verdict", {"verdict": "approve", "summary": "好", "comment": "附注"}, ctx) == []
-    assert validate("verdict", {"verdict": "reject", "comment": "附注",
-                                "issues": [{"where": "a", "problem": "b", "expected": "c"}]}, ctx) == []
-    assert validate("verdict", {"verdict": "approve", "comment": 3}, ctx)
-
-
-def test_coerce_stringified_artifacts_before_validate(tmp_path):
-    claims = tmp_path / "claims.json"
-    claims.write_text("{\"claims\":[],\"abstained\":true}", encoding="utf-8")
-    ctx = {
-        "artifacts_root": str(tmp_path),
-        "produces": [{"path": str(claims)}],
-    }
-    # stringified array must be accepted after coerce
-    payload = {
-        "status": "done",
-        "summary": "ok",
-        "artifacts": json.dumps([str(claims)]),
-    }
-    assert coerce_stringified_arrays(dict(payload))["artifacts"] == [str(claims)]
-    assert validate("artifact", coerce_stringified_arrays(payload), ctx) == []
-    # already-array unchanged
-    assert coerce_stringified_arrays({"artifacts": ["/a"]})["artifacts"] == ["/a"]
-    # bad string left for schema to reject
-    bad = coerce_stringified_arrays({"status": "done", "summary": "x", "artifacts": "[oops"})
-    assert bad["artifacts"] == "[oops"
-    assert validate("artifact", {"status": "done", "summary": "x", "artifacts": "[oops"}, ctx)

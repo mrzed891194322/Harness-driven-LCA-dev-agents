@@ -24,11 +24,12 @@ def test_launch_specs_validate_against_schema(wf_root):
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     node = _setup(wf_root)
     d = PiDriver(wf_root, MODEL, runtime=FakeRuntime())
-    for agent in ("executor", "reviewer"):
+    for agent in ("orchestrator", "executor", "reviewer"):
         spec, _ = d.launch_spec(_req(wf_root, node, agent=agent))
         payload = spec.to_dict()
         jsonschema.validate(payload, schema)
-        assert payload["schema_version"] == 2 and payload["node"] == "n1" and payload["rev"] == 0
+        assert payload["schema_version"] == 3 and payload["node"] == "n1" and payload["rev"] == 0
+        assert payload["workflow"] == "t-wf" and "read_grants" in payload["permission_policy"]
         assert not {"stage_id", "assignment_id", "execution_id", "bundle_hash", "input_snapshot_hash"} & set(payload)
     bad = dict(payload, stage_id="x")
     try:
