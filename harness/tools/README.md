@@ -1,10 +1,10 @@
 # harness/tools
 
-| 路径 | 角色 |
+| 路径 | 用途 |
 | --- | --- |
-| `<plugin-id>/` | tool plugin（`.mcp.json`、可选 `.claude-plugin/`、`harness.yaml`、`skills/`…） |
-| `shared/` | 共享库（非 plugin） |
-| `skills/` | 产品技能短名（非 plugin） |
-| `_adapter/` | plugin → `mcp_bindings` / skill 路径适配层（非 plugin） |
+| `harness_control/` | 系统工具 server：`send`、`deliver`、`node_status`、`spec_*`（宿主固定挂载，按 agent kind 暴露） |
+| `<tool-id>/` | 用户工具包（`.claude-plugin/plugin.json`、`.mcp.json`、`harness.yaml`、可选 `skills/`） |
+| `shared/` | 共享库（非工具包） |
+| `_adapter/` | 工具包 → `mcp_bindings` / skill 路径适配层（非工具包） |
 
-节点用 `tools.plugins: [<plugin-id>]`。交卷 `lca_harness` 由宿主绑定。包内布局借鉴 Claude Code plugin 规范。
+agent 文件用 `tools: [<tool-id>]` + `allow: [<工具名>]` 显式引用，不支持通配。`harness/tools/skills/` 已删除（D19）。lint：`src/scripts/dev/lint_tool_packages.py`；新建用 `.agents/skills/harness-edit` 的 `templates/tool-package/`。

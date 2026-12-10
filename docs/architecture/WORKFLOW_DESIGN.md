@@ -1,29 +1,29 @@
-# 工作流的执行与交卷
+# 工作流的执行与交付（v6）
 
 ## 外层队列
 
-控制面板把计划保存到 `workspace/artifacts/plan/`；全量编排读 `main_plan.yaml`，修订编排同时使用原计划和 `revise_plan.yaml`。FastAPI 把启动请求交给进程内的 `workflow/service.py`。外层 `runner.py` 按 orchestration 的 `nodes` 排队，进入节点前解析 `requires`。修订使用最新可读输入，新输出写入相应的 revision 路径，原版输入可供对照。
+控制面板把计划保存到 `workspace/artifacts/plan/`；full-lca 读 `main_plan.yaml`，revise-lca 同时使用原计划和 `revise_plan.yaml`。FastAPI 把启动请求交给进程内的 `workflow/service.py`。外层 `runner.py` 按工作流包 `workflow.yaml` 的 `nodes` 排队，进入节点前解析 `requires`。修订使用最新可读输入，新输出写入相应的 revision 路径，原版输入可供对照。
 
-当下游发现自己无法修正的上游问题时，回执须给出目标节点、产物、字段、证据与所需修改。宿主保留待批载荷，审核批准后才按上游目标插入重做队列。无效目标或超出 `max_redos` 会终止本次回溯。节点内的返工受 flow 回边的 `max` 和耗尽出口约束，与跨节点回溯分别计数。
+下游发现自己无法修正的上游问题时，由编排者 `deliver(exit="redo_upstream")`，给出目标节点（须在本节点 `redo.may_redo` 内）、产物、证据与所需修改。宿主按目标插入重做段；超出工作流级 `max_redos` 时终止本次回溯。节点内的派工、返工、检查重试分别受 `budget` 的 `max_dispatches`、`max_rework`、`max_check_retries` 约束，耗尽按 `on_exhausted` 结束节点；与跨节点回溯分别计数。
 
-## 节点、角色与路由
+## 工作流包、节点与 agent
 
-`harness/workflows/orchestrations/` 选节点，`nodes/` 声明输入、产物、角色和出边，`agents/` 提供角色模板。每个角色显式绑定 `spec:`；写者可用 `{from: produces}`。加载器将绑定规格的出口与该角色的 `flow.edges` 求交，生成本轮交卷 schema。每个角色都用 `{{submit_tool}}`（现网 `mcp__lca_harness__submit`）交卷。`node_graph.py` 按已接受回执的出口推进 LangGraph。
+`harness/workflows/<id>/` 是自包含的包：`workflow.yaml` → `nodes/<node>/node.yaml` → `nodes/<node>/agents/<agent>.yaml`。`node.yaml` 用 `orchestrator: <id>` 和 `agents: [<id>, ...]` 引用 agent 文件；agent 的 kind、提示词、模型、工具、`allow`、`writes`、`access` 只写在各自文件里。加载与校验在 `backend/workflow/config.py`（`load_workflow`），包结构 lint 为 `src/scripts/dev/lint_workflow_packages.py`。
 
-| 默认流 | 派工与返回 |
+每个节点是星形（`node_graph.py`，LangGraph）：
+
+| 角色 | 职责 |
 | --- | --- |
-| `default-thin.yaml` | 单 executor 写产物并交卷。适用于无需独立审查的简单节点。 |
-| `default-pair.yaml` | executor 的 `done` 转 reviewer；`approve` 进入完成守卫，`reject` 送回 executor。正式 full-lca 和 revise-lca 的 BOM、mapping、report 均采用此双角色结构。 |
-| `default-trio.yaml` | 新建或重构复杂编排节点默认推荐三件套。orchestrator 不改业务文件，用 `assign_*` 派工；executor 写产物，以 `done` 或 `blocked` 交回；reviewer 审核后交回裁决。orchestrator 负责最终完成、阻塞或提出上游重做，重做须经 reviewer 批准。 |
+| 编排者（kind `orchestrator`） | 统一提示词 `harness/specs/message/prompts/orchestrator.md`，不改业务文件。用 `send` 向子 agent 派工、转交文件授权，收集回报，最后 `deliver` 结束节点：`submit`（交付产物，触发宿主 checks）、`blocked`、`failed`、`redo_upstream`。 |
+| 写者（kind `worker`，有 `writes`） | 只写 `writes` 列出的产物槽位文件和自己的 `runs/<wf>/<node>/<agent>/`；完成后 `send` 回编排者。 |
+| 审核者（kind `reviewer`） | 只读审核，`send` 回编排者给出通过 / 返工意见及证据。 |
 
-模板在 `harness/workflows/flows/`。各角色的绑定和提交字段见 [交卷角色与门禁](DELIVERY_PRIMARY_AGENT.md)。
+子 agent 只能 `send` 给编排者，子 agent 之间不直接通讯。详见 [编排者与子 agent](DELIVERY_PRIMARY_AGENT.md)。
 
-## 回执与门禁
+## 交付与门禁
 
-MCP 按绑定校验提交并归档接受信封。宿主复检信封、包级 checks 与目标路径。进入 `done` 时，对效果投影后的状态检查节点全部输出；有审查目标时，当前输出摘要必须与批准摘要相符。审后更改产物需要重新审核。目录输出可包含多份文件；派生输出通过包中锁定脚本渲染。
-
-节点内按目标和消费状态注入 `host_blocks`。执行者可看到 `<task>`、`<rework>`、`<check_failure>`，编排者可看到 `<handoff>`、`<review_result>`，授权消费者接收 `<result>`，重审用 `<re_review>`。中间结果独立于节点正式交付和面板下载。
+编排者 `deliver(submit)` 时，宿主对产物 spec（`harness/specs/<spec>/`）运行 checks 与 `outputs_digest`；不过就写 `messages/check_failures/round_N.md` 并把 `<check_failure>` 送回编排者，计入 `max_check_retries`。全部通过后节点完成。目录输出可包含多份文件；派生输出通过包中锁定脚本渲染（`spec_render`）。
 
 ## 同一轮的执行记录
 
-`pi_driver.py` 构造 SessionLaunchSpec，含模型、工具绑定、权限与 settle 策略。宿主经 Unix socket 使用协议 v2 连接单实例 pi-runtime。会话的实际注入按 run、节点、revision、agent 和 attempt 归档。面板通过 `GET /api/workflow/progress?after_seq=` 续读 `workspace/runs/_run/events.jsonl`。先用 `work-record.md` 定位失败轮次，再对照注入、交卷与宿主核验事件。见 [会话注入记录](../ops/SESSION_INJECTION.md)。
+`pi_driver.py` 构造 SessionLaunchSpec，含模型、工具（显式 id）、PathGuard 读写范围与 settle 策略。宿主经 Unix socket 使用协议 v2 连接单实例 pi-runtime。会话注入按 run、节点、revision、agent 和 attempt 归档到 `workspace/runs/_run/sessions/` 与 `workspace/audit/runs/<run_id>/sessions/`。面板通过 `GET /api/workflow/progress?after_seq=` 续读 `workspace/runs/_run/events.jsonl`；活动记录含 `message_sent`、`deliver`、`check_failed`。见 [会话注入记录](../ops/SESSION_INJECTION.md)。
