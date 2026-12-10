@@ -1,10 +1,10 @@
 # Workspace artifacts and revise-lca revisions (I-45; layout updated for harness-arch-v6)
 
 ## Layout
-- `workspace/artifacts/plan/` — plan YAML from the /plan form (`main_plan.yaml`, `revise_plan.yaml`; `template_id` + `items`, no `references` key). Agents read whatever `*.yaml` / `*.md` is present here (injection merges them). `revise-lca` writes its orchestration `plan_file` (`revise_plan.yaml`) at run start. Read-only for agents during a run; full-lca start clears `revise_plan.*`.
+- `workspace/input/plan/` — plan YAML from the /plan form (`main_plan.yaml`, `revise_plan.yaml`; `template_id` + `items`, no `references` key). Agents read whatever `*.yaml` / `*.md` is present here (injection merges them). `revise-lca` writes its orchestration `plan_file` (`revise_plan.yaml`) at run start. Read-only for agents during a run; full-lca start clears `revise_plan.*`.
 - `workspace/artifacts/bom/references/` and `workspace/artifacts/mapping/references/` — user-uploaded BOM / LCI
   references copied from `harness/knowledge/uploads/{bom,lci}/` when a fresh workflow run starts (`prepare_fresh`).
-  Knowledge-type uploads stay in `harness/knowledge/inputs/` (injected via knowledge rules, not copied here).
+  Knowledge-type uploads are kept in staging `.local/input-staging/knowledge/` and copied to `workspace/input/knowledge/` at fresh start.
 - `workspace/artifacts/<dir>/` — node deliverables (`bom/`, `mapping/`, `report/`); a node may write only the
   dirs of its `produces`.
 - `workspace/runs/<workflow>/<node>[@rev<N>]/` — per-node run dir (D22 O6; two workflows never share a node dir):

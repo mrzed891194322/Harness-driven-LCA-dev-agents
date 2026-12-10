@@ -18,6 +18,8 @@ from typing import Any
 from backend.workflow import layout
 
 _SKIP_NAMES = {".git", "__pycache__", ".DS_Store"}
+# Not fixed knowledge: repo docs/.gitignore and legacy upload dirs (moved to .local/input-staging).
+FIXED_KNOWLEDGE_EXCLUDE = frozenset({".gitignore", "README.md", "inputs", "uploads"})
 _HARNESS_PATH = re.compile(
     r"(?:^|[`\"'\s(])(harness/(?:specs|tools)/[A-Za-z0-9_./\-]+)"
 )
@@ -235,12 +237,13 @@ def copy_inputs_for_run(
         shutil.copy2(notes_src, dest)
         counts["knowledge_uploads"] = int(counts["knowledge_uploads"]) + 1
 
-    # Fixed knowledge (toggle)
+    # Fixed knowledge (toggle). Exclude documentation files (.gitignore, README.md) and the old
+    # upload dirs (`inputs/`, `uploads/`) that moved to staging (plan §2.1.9 line 530, S3).
     if load_fixed_knowledge_enabled(root):
         counts["knowledge_standard"] = _copy_tree(
             root / layout.KNOWLEDGE,
             workspace / "input" / "knowledge" / "standard",
-            exclude_names={"uploads"},
+            exclude_names=set(FIXED_KNOWLEDGE_EXCLUDE),
         )
     else:
         counts["knowledge_standard"] = 0
