@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from backend.workflow import layout
-from backend.workflow.config import back_edge_rounds, list_workflows, load_workflow
+from backend.workflow.config import list_workflows, load_workflow
 from backend.workflow.events import EventLog
 from backend.workflow.inject import Injector
 from backend.workflow.runner import Runner
@@ -84,7 +84,10 @@ class WorkflowService:
     def _default_model(self) -> tuple[str, str]:
         """(model ref, thinking) the driver would use when an agent sets neither (I-37)."""
         try:
-            from backend.core.agents.assignment_models import load_default_model, load_default_thinking
+            from backend.core.agents.assignment_models import (
+                load_default_model,
+                load_default_thinking,
+            )
             from backend.core.runtime.model_profiles import resolve_model_profile
 
             ref = load_default_model(self.root)
@@ -97,60 +100,49 @@ class WorkflowService:
             return "", ""
 
     def _node_card(self, node: Any) -> dict[str, Any]:
-        """Read-only GUI card: spec at node level; per agent model+thinking / template / access / tools / rules."""
-        from backend.workflow.access import compute_scope
+        """Read-only GUI card (v6): node.yaml fields + per agent file kind / model / tools / writes / scope."""
         from backend.workflow import agent_models
+        from backend.workflow.access import compute_scope, system_tools
 
-        from backend.workflow.legacy_binding_adapter import legacy_submit_kind
-
-        agents = {}
         default_ref, default_thinking = self._default_model()
         overrides = agent_models.load(self.root)
-        for name, yaml_agent in node.agents.items():
-            gui = overrides.get(f"{node.id}.{name}", {})
-            agent = agent_models.apply([node], overrides)[0].agents[name]
-            scope = compute_scope(self.root, node, name, agent.definition.access)
-            rel = lambda g: g.replace(str(self.root) + "/", "")  # noqa: E731
-            bound = node.spec_binding(self.root, name)
-            agents[name] = {"template": agent.agent, "model": agent.model or default_ref or "未选择模型",
-                            "model_source": "gui" if gui.get("model") else "agent" if yaml_agent.model else "default",
+        applied = agent_models.apply([node], overrides)[0]
+        rel = lambda g: g.replace(str(self.root) + "/", "")  # noqa: E731
+        agents = {}
+        for name in node.all_agents:
+            yaml_cfg, cfg = node.agent(name), applied.agent(name)
+            gui = overrides.get(agent_models.key(node.workflow, node.id, name), {})
+            scope = compute_scope(self.root, node, name)
+            agents[name] = {"kind": cfg.kind, "model": cfg.model or default_ref or "未选择模型",
+                            "model_source": "gui" if gui.get("model") else "agent" if yaml_cfg.model else "default",
                             "gui_model": gui.get("model", ""), "gui_thinking": gui.get("thinking", ""),
-                            "thinking": agent.thinking or default_thinking or "模型默认",
-                            "submit": legacy_submit_kind(node, name), "spec_id": bound.id, "form": bound.form,
-                            "tools": {"plugins": list(getattr(agent.tools, "plugins", []) or []), "skills": agent.tools.skills},
-                            # agent-level only (inject step: node.inject + agent.rules); node.inject is on the node card
-                            "rules": list(agent.rules),
+                            "thinking": cfg.thinking or default_thinking or "模型默认",
+                            "tools": list(cfg.tools) if cfg.kind != "orchestrator" else [],
+                            "allow": dict(cfg.allow), "writes": list(cfg.writes),
+                            "system_tools": system_tools(self.root, node, name),
+                            "max_turns": cfg.max_turns,
                             "read": [rel(g) for g in scope.read_globs], "write": [rel(g) for g in scope.write_globs]}
-        flow = {
-            "start": node.flow.start,
-            "edges": [{"from": e.from_, "when": e.when, "to": e.to,
-                       **({"max": e.max} if e.max is not None else {})}
-                      for e in node.flow.edges],
-        }
-        return {"id": node.id, "title": node.title, "requires": node.requires,
-                "produces": [{"spec": p.spec, "path": p.path} for p in node.produces],
-                "inject": list(node.inject),
-                "max_rounds": back_edge_rounds(node), "flow": flow, "agents": agents}
+        return {"id": node.id, "workflow": node.workflow, "title": node.title, "requires": node.requires,
+                "produces": {"spec": node.produces.spec, "slots": dict(node.produces.slots)},
+                "inject": list(node.inject), "redo": node.redo.model_dump(), "budget": node.budget.model_dump(),
+                "orchestrator": node.orchestrator, "agent_ids": list(node.agents), "agents": agents}
 
     def preview(self, workflow: str, plan_text: str | None = None) -> dict[str, Any]:
         """Exact injection per agent (system + round-1 user message) via the run-time Injector. Read-only."""
         from backend.workflow import agent_models
-        from backend.workflow.config import load_spec
 
         wf, nodes = load_workflow(self.root, workflow)
         nodes = agent_models.apply(nodes, agent_models.load(self.root))
-        specs = {p.spec: load_spec(self.root, p.spec) for n in nodes for p in n.produces}
         inj = Injector(self.root, self.ws)
         if plan_text and plan_text.strip():
             inj.plan_override = {wf.plan_file: plan_text}
         plan_dir = self.ws / "artifacts" / "plan"
         out = []
         for node in nodes:
-            agents = []
-            for key in node.agents:
-                agents.append({"agent": key, "system": inj.system(node, key), "user": inj(node, key, 1, None, specs)})
+            agents = [{"agent": key, "kind": node.kind(key), "system": inj.system(node, key),
+                       "user": inj(node, key, 1, None, {})} for key in node.all_agents]
             out.append({"id": node.id, "title": node.title, "agents": agents})
-        return {"workflow": wf.id if hasattr(wf, "id") else workflow, "plan_file": wf.plan_file,
+        return {"workflow": wf.id, "plan_file": wf.plan_file,
                 "plan_present": bool(plan_text and plan_text.strip()) or (plan_dir.is_dir() and any(plan_dir.glob("*.md"))),
                 "plan_source": "saved" if plan_text and plan_text.strip() else "workspace", "nodes": out}
 
@@ -224,11 +216,12 @@ class WorkflowService:
         run_dir = self.ws / "runs" / "_run"
         manifest = _read_json(run_dir / "manifest.json")
         nodes = []
+        workflow = manifest.get("workflow") or ""
         for item in manifest.get("nodes") or []:
             nid, rev = item["id"], int(item.get("rev") or 0)
             key = item.get("key") or nid
-            st = _read_json(layout.node_dir(self.ws, key) / "status.json")
-            fb = layout.node_feedback_dir(self.ws, key, nid)
+            st = _read_json(layout.node_dir(self.ws, layout.run_key(workflow, key)) / "status.json")
+            fb = layout.node_feedback_dir(self.ws, layout.run_key(workflow, key))
             nodes.append({"id": nid, "rev": rev, "key": key, "status": st.get("status", "pending"),
                           "round": st.get("round", 0),
                           "error": st.get("error", ""),
@@ -271,7 +264,8 @@ class WorkflowService:
     def feedback(self, node: str, rnd: int) -> str:
         if not node.replace("-", "").replace("_", "").replace("@", "").isalnum():
             raise ValueError("bad node id")
-        path = layout.node_feedback_path(self.ws, node, rnd, node)
+        workflow = _read_json(self.ws / "runs" / "_run" / "manifest.json").get("workflow") or ""
+        path = layout.node_feedback_path(self.ws, layout.run_key(workflow, node), rnd)
         if not path.is_file():
             raise FileNotFoundError(str(path))
         return path.read_text(encoding="utf-8")

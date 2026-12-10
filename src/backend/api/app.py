@@ -824,8 +824,9 @@ def workflow_agent_models_save(body: dict[str, Any]) -> dict[str, Any]:
     from backend.workflow import agent_models
 
     try:
-        data = agent_models.save(_workflow().root, str(body.get("node") or ""), str(body.get("agent") or ""),
-                                 str(body.get("model") or ""), str(body.get("thinking") or ""))
+        data = agent_models.save(_workflow().root, str(body.get("workflow") or ""), str(body.get("node") or ""),
+                                 str(body.get("agent") or ""), str(body.get("model") or ""),
+                                 str(body.get("thinking") or ""))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"agents": data}
@@ -844,7 +845,7 @@ def workflows_list() -> dict[str, Any]:
     for w in _workflow().workflows():
         mode = "revise" if w.get("start_rev") == "next" else "main" if w["id"] == "full-lca" else "demo"
         out.append({"name": w["id"], "id": w["id"], "title": w.get("title") or w["id"], "mode": mode,
-                    "file": f"workflows/{w['id']}.yaml"})
+                    "file": f"workflows/{w['id']}/workflow.yaml"})
     out.sort(key=lambda w: {"main": 0, "revise": 1}.get(w["mode"], 2))
     return {"workflows": out}
 
