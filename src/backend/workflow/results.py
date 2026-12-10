@@ -245,8 +245,6 @@ def _list_run_level_files(workspace_root: Path) -> list[dict[str, Any]]:
             relative = path.resolve().relative_to(base)
         except ValueError:
             continue
-        if relative.parts and relative.parts[0] == "handoffs":
-            continue
         items.append(
             {
                 "path": f"{prefix}/{relative.as_posix()}",

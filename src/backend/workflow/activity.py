@@ -30,6 +30,9 @@ NOTE_TEXT = {
     "queue_append": "回溯到 {target}，插入重做：{segment}",
     "redo_refused": "{label} 回溯被拒：{reason}",
     "host_checks": "{label} 交付物检查：{ok_text}",
+    "message_sent": "{label} / {frm} → {to}：{intent}",
+    "deliver": "{label} / 编排者交付：{exit}",
+    "check_failed": "{label} 产物校验未通过，退回编排者（第 {retries} 次）",
     "stop_requested": "收到中止请求",
     "requires_failed": "{label} 缺少输入",
     "run_end": "运行结束：{status}",
@@ -100,7 +103,7 @@ def _extend(events: list[dict[str, Any]], *, redo_of: dict, redo_count: dict, mo
             text = _fmt(NOTE_TEXT[kind], {**e, "label": node_label(node, redo), "segment": segment,
                                           "ok_text": ok_text})
             model_error = kind == "model_retry" or (kind == "turn_aborted" and "model_error" in str(e.get("detail", "")))
-            host_fail = kind == "host_checks" and not e.get("ok")
+            host_fail = (kind == "host_checks" and not e.get("ok")) or kind == "check_failed"
             out.append({**base, "kind": "note", "text": f"模型连接失败：{text}" if model_error else text,
                         "is_error": model_error or host_fail})
 
