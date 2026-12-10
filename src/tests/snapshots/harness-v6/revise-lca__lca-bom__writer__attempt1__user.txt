@@ -1,0 +1,54 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+- `<workspace>/artifacts/plan/main_plan.yaml`（文件，上游产物，只读）
+- `<workspace>/artifacts/plan/revise_plan.yaml`（文件，上游产物，只读）
+- `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
+</inputs>
+
+<deliverable_lca-bom>
+交付路径：
+- bom_json：`<workspace>/artifacts/bom/bom.json`（你负责写）
+- bom_md：`<workspace>/artifacts/bom/bom.md`（你负责写）
+
+交付说明见系统提示词中的 `<spec id=lca-bom>`。
+
+结构摘要（完整 schema：`harness/specs/lca-bom` 的 schema）：
+- (根): object
+- items（必填）: array
+- items（必填）[]: object
+- items（必填）[].item_id（必填）: string
+- items（必填）[].name（必填）: string
+- items（必填）[].quantity（必填）: ['number', 'null']
+- items（必填）[].unit（必填）: ['string', 'null']
+- items（必填）[].process（必填）: ['string', 'null']
+- items（必填）[].transport（必填）: ['object', 'null']
+- items（必填）[].transport（必填）.mode: ['string', 'null']
+- items（必填）[].transport（必填）.distance_km: ['number', 'null']
+- items（必填）[].geography（必填）: ['string', 'null']
+- items（必填）[].source_locations（必填）: array
+- items（必填）[].source_locations（必填）[]: string
+- items（必填）[].extraction_status（必填）: string
+- items（必填）[].gap: ['string', 'null']
+- items（必填）[].source_trace:
+</deliverable_lca-bom>
+
+你的工作目录（只有你能读写，中间文件写这里）：`<workspace>/runs/revise-lca/lca-bom/writer`。
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+<message from=orchestrator intent=dispatch seq=1>
+快照夹具派工：按交付说明完成你负责的部分。
+
+文件：
+- `artifacts/bom/bom.json`（可读写）
+- `artifacts/bom/bom.md`（可读写）
+</message>

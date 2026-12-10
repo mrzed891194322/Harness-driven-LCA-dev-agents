@@ -1,0 +1,145 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+- `<workspace>/artifacts/plan/revise_plan.yaml`（文件，上游产物，只读）
+- `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/mapping.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/LCI`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/lca_report.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/results.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/lca_report.md`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/raw`（文件，上游产物，只读）
+</inputs>
+
+<deliverable_lca-report>
+交付路径：
+- report_json：`<workspace>/artifacts/report/lca_report.json`（你负责写）
+- report_md：`<workspace>/artifacts/report/lca_report.md`（你负责写）
+- calc_plan：`<workspace>/artifacts/report/calculation-plan.json`（你负责写）
+- results：`<workspace>/artifacts/report/results.json`（你负责写）
+- raw_dir：`<workspace>/artifacts/report/raw`（你负责写）
+
+交付说明见系统提示词中的 `<spec id=lca-report>`。
+
+结构摘要（完整 schema：`harness/specs/lca-report` 的 schema）：
+- (根): object
+- schema_version（必填）: 
+- meta（必填）: object
+- meta（必填）.run_id（必填）: string
+- meta（必填）.product（必填）: string
+- goal_scope（必填）: object
+- goal_scope（必填）.functional_unit（必填）: string
+- goal_scope（必填）.system_boundary（必填）: string
+- goal_scope（必填）.impact_method（必填）: string
+- goal_scope（必填）.cut_off（必填）: string
+- functional_unit_alignment（必填）: array
+- functional_unit_alignment（必填）[]: object
+- functional_unit_alignment（必填）[].case（必填）: string
+- functional_unit_alignment（必填）[].functional_unit（必填）: string
+- functional_unit_alignment（必填）[].reference_flow（必填）: string
+- functional_unit_alignment（必填）[].unit（必填）: string
+- functional_unit_alignment（必填）[].basis（必填）: string
+- functional_unit_alignment（必填）[].amount（必填）: number
+- functional_unit_alignment（必填）[].item_ids（必填）: array
+- functional_unit_alignment（必填）[].item_ids（必填）[]: string
+- requirements_traceability（必填）: array
+- requirements_traceability（必填）[]: object
+- requirements_traceability（必填）[].req_id（必填）: string
+- requirements_traceability（必填）[].text（必填）: string
+- requirements_traceability（必填）[].source（必填）: object
+- requirements_traceability（必填）[].source（必填）.path（必填）: string
+- requirements_traceability（必填）[].source（必填）.locator（必填）: string
+- requirements_traceability（必填）[].required（必填）: boolean
+- requirements_traceability（必填）[].status（必填）: 
+- requirements_traceability（必填）[].sections（必填）: array
+- requirements_traceability（必填）[].sections（必填）[]: string
+- requirements_traceability（必填）[].evidence（必填）: array
+- requirements_traceability（必填）[].evidence（必填）[]: string
+- results_commentary（必填）: array
+- results_commentary（必填）[]: object
+- results_commentary（必填）[].case（必填）: string
+- results_commentary（必填）[].scenario（必填）: string
+- results_commentary（必填）[].product_system（必填）: string
+- results_commentary（必填）[].category（必填）: string
+- results_commentary（必填）[].commentary（必填）: string
+- results_commentary（必填）[].evidence（必填）: array
+- results_commentary（必填）[].evidence（必填）[]: string
+- comparisons_discussion（必填）: array
+- comparisons_discussion（必填）[]: object
+- comparisons_discussion（必填）[].comparison_id（必填）: string
+- comparisons_discussion（必填）[].commentary（必填）: string
+- comparisons_discussion（必填）[].evidence（必填）: array
+- comparisons_discussion（必填）[].evidence（必填）[]: string
+- sensitivity（必填）: array
+- sensitivity（必填）[]: object
+- sensitivity（必填）[].commentary（必填）: string
+- sensitivity（必填）[].evidence（必填）: array
+- sensitivity（必填）[].evidence（必填）[]: string
+- limitations_and_uncertainty（必填）: string
+- conclusions（必填）: array
+- conclusions（必填）[]: object
+- conclusions（必填）[].commentary（必填）: string
+- conclusions（必填）[].evidence（必填）: array
+- conclusions（必填）[].evidence（必填）[]: string
+- hotspots_and_contributions（必填）: array
+- hotspots_and_contributions（必填）[]: object
+- hotspots_and_contributions（必填）[].subject（必填）: string
+- hotspots_and_contributions（必填）[].discussion（必填）: string
+- hotspots_and_contributions（必填）[].provenance（必填）: 
+- hotspots_and_contributions（必填）[].evidence（必填）: array
+- hotspots_and_contributions（必填）[].evidence（必填）[]: string
+- hotspots_and_contributions（必填）[].limitations（必填）: string
+- hotspots_and_contributions（必填）[].data_nature: 
+- evidence（必填）: array
+- evidence（必填）[]: object
+- evidence（必填）[].id（必填）: string
+- evidence（必填）[].kind（必填）: 
+- evidence（必填）[].path（必填）: string
+- evidence（必填）[].locator（必填）: string
+- evidence（必填）[].title: string
+- evidence（必填）[].doi: string
+- evidence（必填）[].url: string
+- evidence（必填）[].dataset: 
+- evidence（必填）[].data_nature: 
+- provenance（必填）: array
+- provenance（必填）[]: object
+- provenance（必填）[].target（必填）: string
+- provenance（必填）[].class（必填）: 
+- provenance（必填）[].evidence（必填）: array
+- provenance（必填）[].evidence（必填）[]: string
+- provenance（必填）[].tool（必填）: string
+- provenance（必填）[].rationale（必填）: string
+- provenance（必填）[].based_on_plan_calc_id: string
+- provenance（必填）[].data_nature: 
+- sections（必填）: array
+- sections（必填）[]: object
+- sections（必填）[].section（必填）: integer
+- sections（必填）[].text（必填）: string
+- revision: ['object', 'null']
+- revision.summary（必填）: string
+- revision.comment_matrix（必填）: array
+- rev
+</deliverable_lca-report>
+
+你的工作目录（只有你能读写，中间文件写这里）：`<workspace>/runs/revise-lca/lca-report/writer`。
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+<message from=orchestrator intent=dispatch seq=1>
+快照夹具派工：按交付说明完成你负责的部分。
+
+文件：
+- `artifacts/report/lca_report.json`（可读写）
+- `artifacts/report/lca_report.md`（可读写）
+- `artifacts/report/calculation-plan.json`（可读写）
+- `artifacts/report/results.json`（可读写）
+- `artifacts/report/raw`（可读写）
+</message>
