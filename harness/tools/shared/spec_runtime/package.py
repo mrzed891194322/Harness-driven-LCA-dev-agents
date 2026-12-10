@@ -340,7 +340,9 @@ def load_message_package(root: Path, pkg_dir: Path | None = None) -> MessageSpec
             raise ConfigError(f"{where}: intents.{name} must be {{from, requires?}}")
         frm = meta.get("from")
         roles = [frm] if isinstance(frm, str) else frm
-        if not roles or any(r not in ("orchestrator", "worker", "reviewer") for r in roles):
+        from backend.workflow.config import KINDS  # closed set owner (lazy: config imports this module)
+
+        if not roles or any(r not in KINDS for r in roles):
             raise ConfigError(f"{where}: intents.{name}.from must name orchestrator/worker/reviewer")
         meta["from"] = list(roles)
         meta["requires"] = list(meta.get("requires") or [])

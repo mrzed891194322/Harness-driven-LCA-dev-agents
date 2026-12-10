@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""AST lint for harness/specs/**/checks/*.py (§3.6.4)."""
+"""AST lint for harness/specs/**/checks/*.py (§3.6.4; harness-arch-v6 I8).
+
+I8: a product check sees files only. It may read ``ctx.outputs / inputs / rev / workspace / repo_root /
+knowledge / params`` (``ProductCheckContext``) and nothing about roles, rounds, exits or review state; reading
+the process environment (``os.environ`` / ``os.getenv``) is forbidden too.
+"""
 from __future__ import annotations
 
 import argparse
@@ -18,11 +23,25 @@ FORBIDDEN_MODULES = frozenset({
     "control_openlca",
 })
 FORBIDDEN_ATTRS = frozenset({"system"})
+_FORBIDDEN_ATTRS = FORBIDDEN_ATTRS | frozenset({"getenv", "environ", "putenv"})
+
+
+def _ctx_fields() -> frozenset[str]:
+    """Public fields, properties and helpers of ProductCheckContext (the only thing a check may touch)."""
+    import dataclasses
+
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
+    from harness.tools.shared.spec_runtime.api import ProductCheckContext
+
+    names = {f.name for f in dataclasses.fields(ProductCheckContext)}
+    names |= {n for n in dir(ProductCheckContext) if not n.startswith("_")}
+    return frozenset(names)
+
+
+CTX_FIELDS = _ctx_fields()
 ALLOWED_TOP = frozenset({"jsonschema", "spec_runtime", "spec_runtime.api", "__future__"})
 
 try:
-    import sys
-
     _STDLIB = set(sys.stdlib_module_names)
 except AttributeError:  # pragma: no cover
     _STDLIB = set()
@@ -48,7 +67,15 @@ def _check_file(path: Path) -> list[str]:
     except SyntaxError as exc:
         return [f"{path}: syntax error: {exc}"]
     errors: list[str] = []
+    ctx_names = {fn.args.args[0].arg for fn in ast.walk(tree)
+                 if isinstance(fn, ast.FunctionDef) and fn.args.args and fn.args.args[0].arg in ("ctx", "context")}
     for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in ctx_names:
+            if node.attr not in CTX_FIELDS:
+                errors.append(f"{path}:{node.lineno}: I8: ctx.{node.attr} is not a ProductCheckContext field")
+        if (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "os"
+                and node.attr in ("environ", "getenv")):
+            errors.append(f"{path}:{node.lineno}: I8: checks must not read the environment (os.{node.attr})")
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
