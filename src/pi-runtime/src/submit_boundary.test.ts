@@ -80,7 +80,7 @@ async function harness(
 const call = (status: string, summary = "dispatch") => fauxToolCall("mcp__custom_ext__submit", { status, summary });
 const batch = (...calls: ReturnType<typeof fauxToolCall>[]) => fauxAssistantMessage(calls, { stopReason: "toolUse" });
 
-for (const submitTool of ["mcp__custom_ext__submit", "mcp__lca_harness__submit"]) {
+for (const submitTool of ["mcp__custom_ext__submit", "mcp__harness_control__send", "mcp__harness_control__deliver"]) {
   test(`SDK: first accepted dispatch via ${submitTool} ends the segment before siblings execute`, { timeout: 5000 }, async t => {
     const dispatch = (status: string, summary = "dispatch") => fauxToolCall(submitTool, { status, summary });
     const h = await harness(t, [batch(fauxToolCall("work", {}), dispatch("assign_executor"),
