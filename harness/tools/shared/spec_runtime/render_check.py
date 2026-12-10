@@ -4,7 +4,7 @@ import hashlib
 import json
 from types import ModuleType
 
-from backend.workflow.config import ConfigError
+from backend.workflow.errors import ConfigError
 from harness.tools.shared.spec_runtime.api import Finding
 from harness.tools.shared.spec_runtime.package import _rel_pkg
 
@@ -23,6 +23,7 @@ def load_renderer(root, spec, name):
 
 
 def render_consistency(root, spec, slot, paths, records=None):
+    """``paths`` maps slot -> resolved file path (rev included)."""
     name = spec.outputs[slot]["render"]
     block = spec.render[name]
     renderer = load_renderer(root, spec, name)

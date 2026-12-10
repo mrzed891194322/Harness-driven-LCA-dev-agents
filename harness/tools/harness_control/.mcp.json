@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "harness_control": {
+      "command": "uv",
+      "args": [
+        "run",
+        "python",
+        "${CLAUDE_PLUGIN_ROOT}/main.py"
+      ]
+    }
+  }
+}

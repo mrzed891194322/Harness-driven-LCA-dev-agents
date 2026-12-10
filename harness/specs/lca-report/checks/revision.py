@@ -5,6 +5,8 @@ from spec_runtime.api import Finding
 
 
 def check(ctx):
+    if ctx.rev == 0:
+        return []
     revision = ctx.read_json("report_json").get("revision")
     if not revision:
         return [Finding("revision_missing", "block", "修订轮需要 revision")]
@@ -19,8 +21,8 @@ def check(ctx):
             path = ctx.artifacts_root.resolve() / location
             if match and ".." not in rel.parts and not rel.is_absolute() and path.resolve() == path:
                 version = int(match[1] or 0)
-                if (field == "current_raw" and version == ctx.node.rev) or (
-                    field == "previous_raw" and version < ctx.node.rev
+                if (field == "current_raw" and version == ctx.rev) or (
+                    field == "previous_raw" and version < ctx.rev
                 ):
                     continue
             issues.append(Finding("revision_incomplete", "block", f"{field}: {rel}"))

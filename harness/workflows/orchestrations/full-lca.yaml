@@ -1,3 +1,0 @@
-id: full-lca
-max_redos: 2
-nodes: [harness/workflows/nodes/lca-bom.yaml, harness/workflows/nodes/lca-mapping.yaml, harness/workflows/nodes/lca-report.yaml]

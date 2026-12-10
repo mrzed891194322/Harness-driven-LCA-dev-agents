@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,8 +29,10 @@ _VAR_RE = re.compile(
 )
 _UNSUPPORTED_COMPONENT_DIRS = ("hooks", "commands", "agents")
 # Non-plugin entries under harness/tools/ — never treat as tool plugins.
-_RESERVED_TOOL_DIRS = frozenset({"shared", "skills", "_adapter", "__pycache__"})
-_HOST_BOUND_SERVER = "lca_harness"
+_RESERVED_TOOL_DIRS = frozenset({"shared", "_adapter", "__pycache__"})
+# Host-bound system tool server (D20): never mountable through an agent file ``tools:``.
+_HOST_BOUND_SERVER = "harness_control"
+SYSTEM_ACTIONS = frozenset({"send", "deliver", "node_status"})
 
 
 class PluginAdapterError(ValueError):
@@ -381,7 +383,8 @@ def is_plugin_dir(path: Path) -> bool:
     """True when a harness/tools child looks like a tool plugin."""
     if not path.is_dir() or path.name in _RESERVED_TOOL_DIRS or path.name.startswith("."):
         return False
-    return (path / ".mcp.json").is_file() or (path / ".claude-plugin" / "plugin.json").is_file()
+    return ((path / ".mcp.json").is_file() or (path / ".claude-plugin" / "plugin.json").is_file()
+            or any((path / "skills").glob("*/SKILL.md")))
 
 
 def list_plugins(repo_root: Path) -> list[str]:
@@ -404,7 +407,7 @@ def load_plugin(repo_root: Path, plugin_id: str, *, allow_host_binding: bool = F
     if not is_plugin_dir(root):
         raise PluginAdapterError(
             f"harness/tools/{raw_id} is not a tool plugin "
-            f"(need .mcp.json or .claude-plugin/plugin.json)"
+            f"(need .mcp.json, .claude-plugin/plugin.json or skills/*/SKILL.md)"
         )
 
     manifest_path = root / ".claude-plugin" / "plugin.json"
@@ -483,7 +486,7 @@ def resolve_plugins(repo_root: Path, plugin_ids: list[str]) -> list[ResolvedPlug
     for plugin_id in plugin_ids:
         if (plugin_id or "").strip() == _HOST_BOUND_SERVER:
             raise PluginAdapterError(
-                f"{_HOST_BOUND_SERVER!r} is host-bound and cannot appear in tools.plugins"
+                f"{_HOST_BOUND_SERVER!r} is host-bound and cannot appear in an agent's tools"
             )
         plugin = load_plugin(repo_root, plugin_id, allow_host_binding=False)
         for server in plugin.mcp_servers:

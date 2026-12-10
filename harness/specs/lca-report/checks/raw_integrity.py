@@ -57,7 +57,7 @@ def check(ctx):
     plan = {(p["product_system"], p["impact_method"]): p for p in plans}
     visited, raw_refs, impacts = set(), set(), {}
     for row in results["results"]:
-        key = _raw_key(row["raw"], ctx.node.rev)
+        key = _raw_key(row["raw"], ctx.rev)
         if key not in documents:
             problems.append(Finding("raw_ref_missing", "block", row["raw"]))
             continue

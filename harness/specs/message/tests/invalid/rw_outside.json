@@ -1,0 +1,1 @@
+{"sender": "orchestrator", "payload": {"to": "reviewer", "intent": "dispatch", "for_spec": "lca-bom", "body": "审核", "files": [{"path": "artifacts/bom/bom.json", "mode": "rw"}]}}

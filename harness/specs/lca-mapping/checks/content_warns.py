@@ -5,13 +5,11 @@ from collections import Counter
 from functools import cache
 from pathlib import Path
 
-from spec_runtime.api import CheckContext, Finding
+from spec_runtime.api import Finding, ProductCheckContext
 
 
 def _lci(ctx):
-    if ctx.escape:
-        raise RuntimeError("escape_check_reads_files")
-    return ctx.artifacts_root / "mapping" / (f"LCI.rev{ctx.node.rev}" if ctx.node.rev else "LCI")
+    return ctx.outputs["lci_dir"].root
 
 
 def _entities(ctx, kind):
@@ -35,7 +33,7 @@ def _inputs(process):
         yield from (x for x in exchanges if isinstance(x, dict) and x.get("isInput") is True)
 
 
-def check_emission_direction(ctx: CheckContext) -> list[Finding]:
+def check_emission_direction(ctx: ProductCheckContext) -> list[Finding]:
     flows = {x["@id"]: x for x in _entities(ctx, "flows") if isinstance(x.get("@id"), str)}
     findings = []
     for process in _entities(ctx, "processes"):
@@ -52,7 +50,7 @@ def check_emission_direction(ctx: CheckContext) -> list[Finding]:
     return findings
 
 
-def check_unassessed_disposal(ctx: CheckContext) -> list[Finding]:
+def check_unassessed_disposal(ctx: ProductCheckContext) -> list[Finding]:
     findings = []
     for item in ctx.read_json("mapping_json").get("items", []):
         if not isinstance(item, dict) or item.get("candidates") != []:
@@ -68,16 +66,15 @@ def check_unassessed_disposal(ctx: CheckContext) -> list[Finding]:
     return findings
 
 
-def check_ledger_counts(ctx: CheckContext) -> list[Finding]:
+def check_ledger_counts(ctx: ProductCheckContext) -> list[Finding]:
     findings = []
     ledger = _lci(ctx) / "human_readable_mapping.md"
     text = ledger.read_text(encoding="utf-8") if ledger.is_file() and ledger.resolve() == ledger else ""
     if not text.strip():
         findings.append(Finding("mapping_md_missing", "warn", "缺少非空 human_readable_mapping.md"))
-    requires = getattr(ctx.node, "requires", ())
-    rel = next((r for r in requires if re.fullmatch(r"bom/bom(?:\.rev\d+)?\.json", r)), "bom/bom.json")
-    bom = ctx.artifacts_root / rel
-    if bom.is_file() and bom.resolve() == bom:
+    upstream_bom = ctx.inputs.get("bom_json")
+    bom = upstream_bom.root if upstream_bom is not None else None
+    if bom is not None and bom.is_file() and bom.resolve() == bom:
         try:
             upstream = json.loads(bom.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -109,17 +106,9 @@ def check_ledger_counts(ctx: CheckContext) -> list[Finding]:
 
 
 def _upstream_bom(ctx):
-    folder = ctx.artifacts_root / "bom"
-    pattern = r"bom/bom(?:\.rev\d+)?\.json"
-    for rel in getattr(ctx.node, "requires", ()):
-        if re.fullmatch(pattern, rel):
-            return ctx.artifacts_root / rel
-    versions = [(0, folder / "bom.json")]
-    for path in folder.glob("bom.rev*.json"):
-        match = re.fullmatch(r"bom\.rev(\d+)\.json", path.name)
-        if match and path.is_file():
-            versions.append((int(match[1]), path))
-    return max(versions)[1]
+    """Upstream BOM resolved by the host / CLI through ``inputs`` (rev path included); None when absent."""
+    bom = ctx.inputs.get("bom_json")
+    return bom.root if bom is not None else None
 
 
 def _unverified_dois(ctx, dois):
@@ -182,7 +171,7 @@ def _entity_ids(path):
     return ids
 
 
-def check_mapping_lineage(ctx: CheckContext) -> list[Finding]:
+def check_mapping_lineage(ctx: ProductCheckContext) -> list[Finding]:
     findings = []
     citations = []
     folder = _lci(ctx)
@@ -195,6 +184,8 @@ def check_mapping_lineage(ctx: CheckContext) -> list[Finding]:
     @cache
     def bom_ids():
         path = _upstream_bom(ctx)
+        if path is None:
+            return None
         try:
             if path.is_file() and path.resolve() == path:
                 doc = json.loads(path.read_bytes())
@@ -209,7 +200,8 @@ def check_mapping_lineage(ctx: CheckContext) -> list[Finding]:
         trace = row.get("source_trace") or {}
         key = row.get("item_id")
         refs = trace.get("based_on_bom_items") or []
-        missing = [ref for ref in refs if ref not in bom_ids()]
+        known = bom_ids()
+        missing = [] if known is None else [ref for ref in refs if ref not in known]
         if missing:
             findings.append(Finding("mapping_bom_ref_missing", "warn", f"{key} 的上游 BOM 引用不存在：{missing}"))
         dataset = trace.get("dataset") or {}

@@ -1,24 +1,22 @@
-"""检查本轮 LCI 目录的结构和 JSON 可读性。"""
+"""检查 LCI 目录的结构和 JSON 可读性（只看文件）。"""
 import json
 
-from spec_runtime.api import CheckContext, Finding
+from spec_runtime.api import Finding, ProductCheckContext
 
 
-def check_lci_dir(ctx: CheckContext) -> list[Finding]:
-    if ctx.escape:
-        raise RuntimeError("escape_check_reads_files")
-    name = f"LCI.rev{ctx.node.rev}" if ctx.node.rev else "LCI"
-    folder = ctx.artifacts_root / "mapping" / name
+def check_lci_dir(ctx: ProductCheckContext) -> list[Finding]:
+    lci = ctx.outputs["lci_dir"]
+    folder = lci.root
     if not folder.is_dir() or folder.resolve() != folder:
-        return [Finding("lci_dir_missing", "block", f"缺少本轮 LCI 目录：{name}")]
-    files = sorted(path for path in folder.rglob("*") if path.is_file() and not path.is_symlink())
+        return [Finding("lci_dir_missing", "block", f"缺少 LCI 目录：{folder.name}")]
+    files = [rel for rel in lci.list_files() if not (folder / rel).is_symlink()]
     if not files:
-        return [Finding("lci_dir_empty", "block", f"{name} 无常规文件")]
+        return [Finding("lci_dir_empty", "block", f"{folder.name} 无常规文件")]
     findings = []
-    for path in files:
-        if path.suffix == ".json":
+    for rel in files:
+        if rel.endswith(".json"):
             try:
-                json.loads(path.read_text(encoding="utf-8"))
+                json.loads(lci.read_text(rel))
             except (OSError, ValueError) as exc:
-                findings.append(Finding("lci_json_invalid", "block", f"{path.relative_to(folder)}: {exc}"))
+                findings.append(Finding("lci_json_invalid", "block", f"{rel}: {exc}"))
     return findings

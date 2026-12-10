@@ -64,7 +64,7 @@ def check_path_args(params: dict[str, Any]) -> None:
 
     read = [str(anchored(Path(g))) for g in read]
     grants = []
-    for glob in _globs("WORKFLOW_RESULT_READ_GRANTS") or []:
+    for glob in _globs("WORKFLOW_READ_GRANTS") or []:
         root = Path(glob.removesuffix("/**"))
         resolved = root.resolve()
         if resolved == anchored(root):

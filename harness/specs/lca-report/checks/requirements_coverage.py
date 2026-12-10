@@ -36,7 +36,7 @@ def _readable_location(ctx, value, locator):
     if not value or ".." in rel.parts:
         return False
     repo = ctx.repo_root or ctx.workspace.parent
-    knowledge = repo / "harness/knowledge"
+    knowledge = ctx.knowledge or repo / "harness/knowledge"
     if rel.parts[:2] == ("harness", "knowledge"):
         path = repo / rel
     elif rel.parts[:1] == ("workspace",):
@@ -64,17 +64,8 @@ def _readable_location(ctx, value, locator):
 
 
 def _upstream_path(ctx, kind):
-    folder = ctx.artifacts_root / kind
-    pattern = rf"{kind}/{kind}(?:\.rev\d+)?\.json"
-    for rel in getattr(ctx.node, "requires", ()):
-        if re.fullmatch(pattern, rel):
-            return ctx.artifacts_root / rel
-    versions = [(0, folder / f"{kind}.json")]
-    for path in folder.glob(f"{kind}.rev*.json"):
-        match = re.fullmatch(rf"{kind}\.rev(\d+)\.json", path.name)
-        if match and path.is_file():
-            versions.append((int(match[1]), path))
-    return max(versions)[1]
+    reader = ctx.inputs.get(f"{kind}_json")
+    return reader.root if reader is not None else None
 
 
 def _unverified_dois(ctx, dois):
@@ -84,7 +75,7 @@ def _unverified_dois(ctx, dois):
     if not missing:
         return malformed
 
-    knowledge = (ctx.repo_root or ctx.workspace.parent) / "harness/knowledge"
+    knowledge = ctx.knowledge or (ctx.repo_root or ctx.workspace.parent) / "harness/knowledge"
     roots = (knowledge / "inputs", knowledge / "uploads", ctx.workspace / "knowledge/inputs",
              ctx.artifacts_root / "bom/references", ctx.artifacts_root / "mapping/references")
     paths = (
@@ -93,7 +84,7 @@ def _unverified_dois(ctx, dois):
         if not any(part.startswith(".") for part in path.relative_to(root).parts)
         and path.relative_to(root).as_posix().lower() not in {"reference-notes.json", "readme.md"}
     )
-    paths = chain(paths, (_upstream_path(ctx, kind) for kind in ("bom", "mapping")))
+    paths = chain(paths, (p for p in (_upstream_path(ctx, kind) for kind in ("bom", "mapping")) if p is not None))
     for path in paths:
         if path.suffix.lower() not in {
             ".txt", ".md", ".csv", ".tsv", ".json", ".jsonl", ".yaml", ".yml",

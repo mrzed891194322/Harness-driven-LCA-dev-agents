@@ -57,11 +57,15 @@ def _contract_from_raw(raw: dict, *, path: Path) -> McpV5Contract:
     binding = str(raw.get("binding") or "")
     lifecycle = tuple(str(t) for t in (raw.get("lifecycle_tools") or ()))
     host_env = tuple(str(t) for t in (raw.get("host_env") or ()))
-    if binding == "host" and server != "lca_harness":
-        raise ValueError(f"{path}: binding: host is reserved for lca_harness")
+    if binding == "host" and server != "harness_control":
+        raise ValueError(f"{path}: binding: host is reserved for harness_control")
     for field in ("readonly_tools", "write_tools", "deny_tools"):
-        if (set(lifecycle) | {"submit"}).intersection(raw.get(field) or ()):
+        if (set(lifecycle) | {"send", "deliver"}).intersection(raw.get(field) or ()):
             raise ValueError(f"{path}: lifecycle tool in {field}")
+    if binding != "host":
+        declared = set(lifecycle).union(*(raw.get(f) or () for f in ("readonly_tools", "write_tools", "deny_tools")))
+        if declared & {"send", "deliver", "node_status"}:
+            raise ValueError(f"{path}: user tool packages cannot declare system actions send/deliver/node_status (D20)")
     if set(host_env).intersection(raw.get("env") or {}):
         raise ValueError(f"{path}: env overrides host_env")
     return McpV5Contract(

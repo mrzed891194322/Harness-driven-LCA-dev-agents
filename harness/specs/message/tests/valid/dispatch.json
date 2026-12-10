@@ -1,0 +1,1 @@
+{"sender": "orchestrator", "payload": {"to": "writer", "intent": "dispatch", "for_spec": "lca-bom", "body": "按交付说明写 bom/bom.json 与 bom/bom.md。", "files": [{"path": "artifacts/bom/bom.json", "mode": "rw"}]}}

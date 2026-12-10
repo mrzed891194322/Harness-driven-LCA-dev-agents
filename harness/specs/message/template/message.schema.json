@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "message",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["to", "intent", "for_spec", "body"],
+  "properties": {
+    "to": {"type": "string", "minLength": 1, "description": "接收方 agent id：子 agent 只能填本节点编排者；编排者填某个子 agent。"},
+    "intent": {"type": "string", "enum": ["dispatch", "report", "review", "blocked"]},
+    "for_spec": {"type": "string", "minLength": 1, "description": "本节点产物 spec id。"},
+    "body": {"type": "string", "minLength": 1, "maxLength": 20000, "description": "正文。dispatch 写目标、要求与验收。"},
+    "files": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "mode"],
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 500, "description": "相对 workspace 的路径（如 artifacts/bom/bom.json、runs/<workflow>/<node>/<agent>/notes.md）。"},
+          "mode": {"type": "string", "enum": ["ro", "rw"]},
+          "note": {"type": "string", "maxLength": 1000}
+        }
+      }
+    },
+    "verdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision"],
+      "properties": {
+        "decision": {"type": "string", "enum": ["rework", "allow_submit"]},
+        "target": {"type": "string"},
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["where", "problem", "expected"],
+            "properties": {
+              "where": {"type": "string"},
+              "problem": {"type": "string"},
+              "expected": {"type": "string"}
+            }
+          }
+        },
+        "comment": {"type": "string", "maxLength": 4000}
+      }
+    },
+    "reason": {"type": "string", "maxLength": 4000}
+  }
+}
