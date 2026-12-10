@@ -6,7 +6,7 @@ prompt_items:
   - id: plan_readonly
     text: 只按 `<plan>` 中的计划工作；计划只读，不得修改。
   - id: write_boundary
-    text: 只能写入宿主授予的目录：本节点的 `workspace/runs/<节点>/` 和本节点交付物对应的 `workspace/artifacts/<类型>/`。越界读写会被宿主拦截并记录。
+    text: 只能写入宿主授予的路径：你声明了写权的交付物槽位，以及你自己的目录 `workspace/runs/<工作流>/<节点>/<你的 id>/`（只有声明了写权的 worker 有）。越界读写会被宿主拦截并记录。
   - id: openlca_scope
     text: openLCA 只能在分类 `{{project_category}}` 内新建、修改或删除，绝不触碰背景数据库和根目录。
   - id: network_sources

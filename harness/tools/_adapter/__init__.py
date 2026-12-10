@@ -7,7 +7,12 @@ from .adapter import (
     load_plugin,
     resolve_plugins,
 )
-from .v5_contract import McpRequire, McpV5Contract, load_plugin_contract, load_v5_contract
+from .v5_contract import (
+    McpRequire,
+    McpV5Contract,
+    load_plugin_contract,
+    load_v5_contract,
+)
 
 __all__ = [
     "PluginAdapterError",

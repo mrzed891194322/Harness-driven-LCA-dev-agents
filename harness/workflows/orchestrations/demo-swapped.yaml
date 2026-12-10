@@ -1,2 +1,0 @@
-id: demo-swapped
-nodes: [harness/workflows/nodes/summarize.yaml, harness/workflows/nodes/write-paragraph.yaml]

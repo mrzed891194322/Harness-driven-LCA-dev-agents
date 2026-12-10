@@ -1,6 +1,6 @@
 # 背景映射与 LCI
 
-为 BOM 中需要建模的活动选择背景数据并建立可导入 LCI，完成所有需要改变模型的必做情景。执行后审查，最多 3 轮；本阶段禁止导入。
+为 BOM 中需要建模的活动选择背景数据并建立可导入 LCI，完成所有需要改变模型的必做情景。本阶段禁止导入。
 
 ## 方法
 
@@ -10,7 +10,7 @@
 
 **M3 选定并说明取舍。** 以 `selection_reason` 说明选择，可将候选 UUID 或名称写入 `based_on_candidate`，用 `data_nature`、`representativeness_gap` 和有实据的 `citation` 说明适配情况。新建前景实体的名称和 UUID 明确标为本次创建；背景实体须正式查询。仅作范围记录或计划已允许排除的行，在 selection_reason 明说“不计入模型”及依据，不适用的实体字段可留空，不虚构 Provider。实际计入聚合过程的行须指出负荷承接关系。
 
-**M4 建模与预检。** 写入 `workspace/artifacts/mapping/LCI/`（修订轮为 `LCI.revN/`）。可用 `dataset` 记录数据集标识及实际承载该 UUID 的相对文件路径。最终用 `validate_providers_batch` 核对供应商链；只有真实验证结果才支持 `provider_validated`。LCI 目录保持 flows/、processes/、product_systems/ 中一文件一实体的 JSON-LD，以及 LCI 根目录的 `human_readable_mapping.md`。背景实体不作为 LCI 实体文件提交，只在前景过程的交换里引用其 UUID。
+**M4 建模与预检。** 写入 LCI 目录 `workspace/artifacts/mapping/LCI/`（修订时宿主会给出本轮路径）。可用 `dataset` 记录数据集标识及实际承载该 UUID 的相对文件路径。最终用 `validate_providers_batch` 核对供应商链；只有真实验证结果才支持 `provider_validated`。LCI 目录保持 flows/、processes/、product_systems/ 中一文件一实体的 JSON-LD，以及 LCI 根目录的 `human_readable_mapping.md`。背景实体不作为 LCI 实体文件提交，只在前景过程的交换里引用其 UUID。
 
 JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Process 恰好一个输出 isQuantitativeReference=true；需要供应过程的前景输入给 defaultProvider；Product System 使用 linkingMode=auto、preferDefaultProviders=true，不用 processLinks 预置待导入拓扑，不使用 input / quantitativeReference 别名；auto 模式不要写残缺 refExchange（仅 @type/@id、无 internalId），交给宿主/importer 从自动链接结果填参考流；若显式写 refExchange 则必须带可用 internalId。无法用当前导入契约表达的必做模型如实报告能力缺口，不改工具绕过。
 
@@ -26,8 +26,8 @@ JSON-LD 保持现有导入契约：exchange 显式布尔 isInput；每个 Proces
 
 - 每个 BOM item_id 的处理可追溯，功能适配、代表性、负荷覆盖和排除有依据，无关键未解决的错配或重复计算。
 - 所有必做模型情景齐全；数量换算链完整、可复算且与实际实体一致，不能把 targetAmount 文字当作计算依据的全部。
-- 背景实体有正式证据，新建前景 UUID 稳定一致；Provider–Flow 关系验证针对最终模型，后续修改后刷新失效证据。交卷前最后一步：LCI 和 mapping 定稿后，对最终模型调用一次 `validate_providers_batch` 覆盖全部背景 provider/flow 对；这之后不要再改 LCI 或 mapping，改了就必须重新验证。
-- 未导入；需要修改上游 BOM/计划时停止并交回上游审查，不在本阶段静默改已审输入。
+- 背景实体有正式证据，新建前景 UUID 稳定一致；Provider–Flow 关系验证针对最终模型，后续修改后刷新失效证据。交付前最后一步：LCI 和 mapping 定稿后，对最终模型调用一次 `validate_providers_batch` 覆盖全部背景 provider/flow 对；这之后不要再改 LCI 或 mapping，改了就必须重新验证。
+- 未导入；不在本阶段静默改已审的上游 BOM/计划。
 
 
 ## 交付物（本节点产出目录 `workspace/artifacts/mapping/`）

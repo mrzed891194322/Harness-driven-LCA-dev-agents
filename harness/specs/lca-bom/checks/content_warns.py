@@ -2,10 +2,10 @@
 import re
 from pathlib import Path
 
-from spec_runtime.api import CheckContext, Finding
+from spec_runtime.api import Finding, ProductCheckContext
 
 
-def check_bom_content_warns(ctx: CheckContext) -> list[Finding]:
+def check_bom_content_warns(ctx: ProductCheckContext) -> list[Finding]:
     items = ctx.read_json("bom_json").get("items", [])
     ledger = ctx.outputs["bom_md"].read_text()
     ids = set()

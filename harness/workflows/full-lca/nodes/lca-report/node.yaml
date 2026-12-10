@@ -1,0 +1,25 @@
+id: lca-report
+title: LCA计算与报告
+requires: [bom/bom.json, mapping/mapping.json, mapping/LCI]
+produces:
+  spec: lca-report
+  slots:
+    report_json: report/lca_report.json
+    report_md: report/lca_report.md
+    calc_plan: report/calculation-plan.json
+    results: report/results.json
+    raw_dir: report/raw
+inject:
+  - rules/delivery/provenance.yaml
+  - rules/lca/method.yaml
+  - rules/lca/interpretation.yaml
+  - rules/lca/openlca.yaml
+redo:
+  may_redo: [lca-bom, lca-mapping]
+budget:
+  max_dispatches: 10
+  max_rework: 3
+  max_check_retries: 3
+  on_exhausted: failed
+orchestrator: orchestrator
+agents: [writer, reviewer]

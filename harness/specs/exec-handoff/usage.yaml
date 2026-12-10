@@ -1,8 +1,0 @@
-- id: assistant-handoff
-  title: 助手交接回执
-  order: 10
-  prompt_items:
-    - id: handoff_done
-      text: 完成本轮交办任务后调用 `{{submit_tool}}` 提交 `status=done`（含 `summary`，需向下一跳传递交接说明时附非空字符串 `handoff`），不传 `artifacts`。
-    - id: handoff_blocked
-      text: 受阻无法继续时调用 `{{submit_tool}}` 提交 `status=blocked` 并写明 `reason`；不要不交卷直接结束回合。

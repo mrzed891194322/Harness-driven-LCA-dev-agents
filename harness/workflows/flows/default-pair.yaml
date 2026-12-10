@@ -1,9 +1,0 @@
-start: executor
-edges:
-  - {from: executor, when: done, to: reviewer}
-  - {from: executor, when: blocked, to: blocked}
-  - {from: executor, when: redo_upstream, to: reviewer}
-  - {from: reviewer, when: approve, to: done}
-  - {from: reviewer, when: reject, to: executor, max: 3}
-  - {from: reviewer, when: approve_redo_upstream, to: redo_upstream}
-  - {from: reviewer, when: terminate, to: failed}

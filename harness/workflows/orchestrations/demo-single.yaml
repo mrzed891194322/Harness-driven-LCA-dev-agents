@@ -1,2 +1,0 @@
-id: demo-single
-nodes: [harness/workflows/nodes/summarize.yaml]

@@ -1,0 +1,23 @@
+id: lca-mapping
+title: 背景映射与 LCI
+requires: [bom/bom.json]
+produces:
+  spec: lca-mapping
+  slots:
+    mapping_json: mapping/mapping.json
+    lci_dir: mapping/LCI
+inject:
+  - rules/delivery/provenance.yaml
+  - rules/lca/method.yaml
+  - rules/lca/inventory.yaml
+  - rules/lca/mapping.yaml
+  - rules/lca/openlca.yaml
+redo:
+  may_redo: [lca-bom]
+budget:
+  max_dispatches: 10
+  max_rework: 3
+  max_check_retries: 3
+  on_exhausted: failed
+orchestrator: orchestrator
+agents: [mapper, reviewer]

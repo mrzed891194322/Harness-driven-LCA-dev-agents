@@ -1,12 +1,10 @@
-"""Public types for harness spec check scripts (§3.6.1–3.6.2)."""
+"""Public types for product spec check scripts (harness-arch-v6 §7.2)."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
-Purpose = Literal["submit", "node_gate", "validate", "review_approve", "terminal"]
-Mode = Literal["tool", "host"]
 Severity = Literal["block", "warn"] | None
 
 
@@ -96,69 +94,51 @@ class OutputReaders:
 
 
 @dataclass
-class ReviewView:
-    status: str | None = None
-    mode: str = "review"
-    target_digest: str = ""
-    approved_digest: str | None = None
+class ProductCheckContext:
+    """What a product check may see: files only (harness-arch-v6 §7.2, I8, D22 O3).
 
+    ``outputs`` / ``inputs`` are already resolved to their actual paths (rev included). ``rev`` is read from
+    the ``.rev<N>`` suffix of the output paths. ``workspace`` / ``repo_root`` / ``knowledge`` only locate files.
+    """
 
-@dataclass
-class CheckContext:
-    mode: Mode
-    purpose: Purpose
-    workspace: Any
-    artifacts_root: Any
-    node: Any
-    spec: Any
-    specs: dict[str, Any]
     outputs: dict[str, OutputReaders]
-    params: dict[str, Any] = field(default_factory=dict)
-    outcome: str | None = None
-    submit: dict[str, Any] | None = None
-    outputs_digest: str = ""
-    escape: bool = False
-    review_approve_fn: Callable[..., list[str]] | None = None
-    pending_redo: dict[str, Any] | None = None
-    review: ReviewView | None = None
-    entered_from: dict[str, Any] | None = None
+    inputs: dict[str, OutputReaders | None] = field(default_factory=dict)
+    rev: int = 0
+    workspace: Path | None = None
     repo_root: Path | None = None
-    _gate_cache: dict[str, GateResult] = field(default_factory=dict, repr=False)
+    knowledge: Path | None = None
+    params: dict[str, Any] = field(default_factory=dict)
 
-    def node_gate(self, purpose: Purpose = "node_gate") -> GateResult:
-        if self.escape:
-            raise RuntimeError("escape_check_reads_files")
-        key = purpose
-        if key in self._gate_cache:
-            return self._gate_cache[key]
-        from harness.tools.shared.spec_runtime.evaluate import node_gate as _ng
+    @property
+    def artifacts_root(self) -> Path | None:
+        return None if self.workspace is None else Path(self.workspace) / "artifacts"
 
-        result = _ng(
-            self.workspace,
-            self.node,
-            self.specs,
-            mode=self.mode,
-            purpose=purpose,  # type: ignore[arg-type]
-            review_approve_fn=self.review_approve_fn,
-            repo_root=self.repo_root,
-        )
-        self._gate_cache[key] = result
-        return result
+    def _reader(self, slot: str) -> OutputReaders:
+        if slot in self.outputs:
+            return self.outputs[slot]
+        reader = self.inputs.get(slot)
+        if reader is None:
+            raise KeyError(slot)
+        return reader
 
     def read_json(self, slot: str, rel: str = "") -> Any:
         import json
 
-        raw = self.outputs[slot].read_text(rel)
-        return json.loads(raw)
+        return json.loads(self._reader(slot).read_text(rel))
 
     def read_yaml(self, slot: str, rel: str = "") -> Any:
         import yaml
 
-        raw = self.outputs[slot].read_text(rel)
-        return yaml.safe_load(raw)
+        return yaml.safe_load(self._reader(slot).read_text(rel))
 
     def sha256(self, slot: str, rel: str = "") -> str:
         import hashlib
 
-        data = self.outputs[slot].read_bytes(rel)
-        return hashlib.sha256(data).hexdigest()
+        return hashlib.sha256(self._reader(slot).read_bytes(rel)).hexdigest()
+
+
+# Attributes product checks must not touch (I8; lint_spec_checks enforces).
+FORBIDDEN_CONTEXT_ATTRS = frozenset({
+    "node", "spec", "specs", "outcome", "submit", "escape", "pending_redo", "review", "entered_from",
+    "node_gate", "mode", "purpose", "outputs_digest",
+})

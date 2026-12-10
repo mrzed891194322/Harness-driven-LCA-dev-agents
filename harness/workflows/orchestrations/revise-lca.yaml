@@ -1,8 +1,0 @@
-id: revise-lca
-title: 修订 LCA
-# Revises the latest artifacts: originals stay untouched; every node starts at rev = 1 + its highest
-# existing rev (writes <name>.rev<k>.<ext>, runs/<node>@rev<k>/) and reads the latest version of every input.
-start_rev: next
-max_redos: 1
-plan_file: revise_plan.yaml
-nodes: [harness/workflows/nodes/lca-bom-revise.yaml, harness/workflows/nodes/lca-mapping-revise.yaml, harness/workflows/nodes/lca-report-revise.yaml]

@@ -1,6 +1,6 @@
 # 前景清单（BOM）
 
-从声明资料提取可追溯 BOM 及建模所需的数量依据。本阶段不查询 openLCA、不写 LCI；执行后审查，最多 3 轮。
+从声明资料提取可追溯 BOM 及建模所需的数量依据。本阶段不查询 openLCA、不写 LCI。
 
 ## 方法
 
@@ -22,12 +22,11 @@
 - 研究范围和全部必做情景有可核查的清单覆盖；“后续交付”必须能辨认其输入依据，不能作为漏提清单的理由。
 - 数值可回链原文或有依据的推导，JSON 与 Markdown 一致，数量基准与量纲正确；已知零、未知和排除不混淆。
 - 不存在未经授权排除或无依据补齐的关键缺口；工序列名不能冒充负荷已覆盖。mapping 节点 才能决定的背景匹配留档交接，不在本阶段查库。
-- reviewer 按清单规则独立核对；缺少产物、执行失败或 blocked 不得视为完成。
 
 
 ## 交付物（本节点产出目录 `workspace/artifacts/bom/`）
 
-- `bom.json`：权威结构化清单，符合 `harness/specs/lca-bom/template/bom.schema.json`（宿主提交后做 schema 检查，不通过直接返工）。
+- `bom.json`：权威结构化清单，符合 `harness/specs/lca-bom/template/bom.schema.json`（宿主做 schema 检查）。
 - `bom.md`：同批 Markdown（清单表 + 上述三部分说明）。
 
-返工时保持稳定 item_id，修正指出的问题及其关联行、合计和说明，重新写完整产物。无法有据解决的关键缺口以 `blocked` 说明原因；需要修订已审上游产物时按契约提交 `redo_upstream`。
+返工时保持稳定 item_id，修正指出的问题及其关联行、合计和说明，重新写完整产物。

@@ -263,7 +263,7 @@ def get_flow_providers(
         "inspect the active database and target category, and list "
         "create/overwrite/delete scope. This tool performs no database writes. "
         "lci_dir must be readable by the caller and operation_dir must be inside the "
-        "caller's own workspace/runs/<node>/ directory; the returned preflight_id is "
+        "caller's own workspace/runs/<workflow>/<node>/<agent>/ directory; the returned preflight_id is "
         "required by import_lci. "
         "Optional timeout_sec (300-7200) sets the IPC session budget for slow databases."
     ),

@@ -5,20 +5,11 @@ from spec_runtime.api import Finding
 
 
 def _upstream_ids(ctx, kind):
-    folder = ctx.artifacts_root / kind
-    if folder.resolve() != ctx.artifacts_root.resolve() / kind:
+    """Item ids of the upstream ``<kind>_json`` input (rev path resolved by the host / CLI, D22 O3)."""
+    reader = ctx.inputs.get(f"{kind}_json")
+    if reader is None or not reader.root.is_file():
         return None
-    versions = []
-    for path in folder.glob(f"{kind}*.json"):
-        match = re.fullmatch(rf"{kind}(?:\.rev(\d+))?\.json", path.name)
-        if match and path.is_file() and path.resolve() == folder.resolve() / path.name:
-            versions.append((int(match[1] or 0), path))
-    if not versions:
-        return None
-    selected = max(versions)[1] if ctx.node.rev else folder / f"{kind}.json"
-    if not any(selected == path for _, path in versions):
-        return None
-    rows = json.loads(selected.read_bytes()).get("items", [])
+    rows = json.loads(reader.read_bytes()).get("items", [])
     return {r.get("item_id") for r in rows if isinstance(r, dict)}
 
 

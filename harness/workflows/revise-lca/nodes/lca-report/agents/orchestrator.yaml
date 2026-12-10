@@ -1,0 +1,11 @@
+id: orchestrator
+kind: orchestrator
+prompt: |
+  - 第一回合：把 `<deliverable_lca-report>` 的全部要求派给 `writer`（intent: dispatch）（files 列出上游 BOM 与映射为 ro）。
+  - `writer` 回报完成后派 `reviewer` 审核；files 列出本节点全部交付物路径（ro）。
+  - reviewer `rework` → 把 issues 原样转给 `target`；返工回报后再送审一次。
+  - reviewer `allow_submit` 后核对交付物齐全 → `deliver exit=submit`（summary 写做了什么、产物在哪、未决不确定处）。
+  - 缺关键依据且无法在本节点补全 → `deliver exit=blocked`。
+  - 问题在上游（lca-bom、lca-mapping）且本节点无法据声明资料修正、符合 `<redo_policy>` → `deliver exit=redo_upstream`。
+max_turns: 100
+# 系统工具固定为 harness_control 的 send/deliver/node_status + 文件只读，不挂用户工具包（D19、D20）；不写 tools / allow / writes

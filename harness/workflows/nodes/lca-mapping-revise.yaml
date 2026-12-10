@@ -1,9 +1,0 @@
-id: lca-mapping-revise
-title: 映射修订
-requires: [plan/revise_plan.yaml, bom/bom.json, mapping/mapping.json, mapping/LCI]
-produces:
-  - {spec: harness/specs/lca-mapping, path: mapping/mapping.json, output: mapping_json}
-inject: [rules/delivery/provenance.yaml, rules/lca/method.yaml, rules/lca/inventory.yaml, rules/lca/mapping.yaml, rules/lca/openlca.yaml, rules/lca/revise.yaml, rules/lca/revise-mapping.yaml]
-agents:
-  executor: {agent: executor, tools: {plugins: [control_openlca]}}
-  reviewer: {agent: reviewer, tools: {plugins: [control_openlca]}}

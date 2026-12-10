@@ -1,0 +1,1 @@
+{"sender": "reviewer", "payload": {"to": "orchestrator", "intent": "review", "for_spec": "lca-bom", "body": "两处问题", "verdict": {"decision": "rework", "target": "writer", "issues": [{"where": "bom/bom.json items[0]", "problem": "缺单位", "expected": "kg"}]}}}

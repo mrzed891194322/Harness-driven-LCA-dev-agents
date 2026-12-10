@@ -1,0 +1,5 @@
+{
+  "name": "harness-control",
+  "version": "2.0.0",
+  "description": "Host-bound system tools: send / deliver / node_status (+ writer spec helpers)"
+}

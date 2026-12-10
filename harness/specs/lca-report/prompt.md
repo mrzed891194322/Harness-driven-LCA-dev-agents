@@ -4,8 +4,8 @@
 
 ## 步骤
 
-1. **R1 核对计划与模型。** 对照 `workspace/artifacts/plan/main_plan.yaml` 及适用修订，核对全部必做情景和分析；缺模型按交卷契约提交阻断或上游返工请求。首次访问 IPC 调 `health_check`。
-2. `preflight_import_lci`：`lci_dir` = `workspace/artifacts/mapping/LCI`，`operation_dir` = 本节点 runs 目录下的 `import-operations`（`workspace/runs/<本节点 id>/import-operations`，如 lca-report、lca-report-revise），`scope_id` 用本次运行固定值。
+1. **R1 核对计划与模型。** 对照 `workspace/artifacts/plan/main_plan.yaml` 及适用修订，核对全部必做情景和分析；缺模型时如实回报。首次访问 IPC 调 `health_check`。
+2. `preflight_import_lci`：`lci_dir` = `workspace/artifacts/mapping/LCI`，`operation_dir` = 你自己的 runs 目录下的 `import-operations`（`workspace/runs/<工作流 id>/<节点 id>/<你的 agent id>/import-operations`，如 `workspace/runs/full-lca/lca-report/writer/import-operations`），`scope_id` 用本次运行固定值。
 3. `import_lci`（稳定 `request_id` + 本次 `preflight_id`）。超时用 `get_import_operation` 查询，不盲目重导；`partial_failure` 时 `import_lci(resume_operation_id=...)`。模型或范围变化必须停止。
 4. 导入后用 `get_model_graph` 核对每个 Product System、新建前景实体及连接；按需回读参考过程与流，核实数量基准。有实际读回依据时，可在计算计划或计算项的 `source_trace` 记录 `based_on_plan_locator`、`based_on_mapping_items` 和 `model_graph_checked`。
 5. **R2 编制计划并计算。** 换算或引用系数可在计划的 `source_trace` 记录 `data_nature`、`derivation_note` 与有据的 `citation`。写计算计划 `calculation-plan.json`，逐项调用 `calculate_product_system`，把每次调用的完整返回原样保存为 `raw/<product_system_uuid>__<method_uuid>.json`，汇总到 `results.json`。
@@ -61,3 +61,7 @@ product_system 使用导入后正式确认的 UUID，impact_method 必须正式�
 - `lca_report.json`、`lca_report.md`（必需）、`calculation-plan.json`、`results.json`、`raw/`（每次计算的完整工具返回）。
 
 上游：`workspace/artifacts/bom/`、`workspace/artifacts/mapping/`（只读）。
+
+## 报告生成
+
+用 spec_scaffold 创建 report_json 骨架，填写权威 JSON，再用 spec_render 生成 report_md。内容变动后重新渲染，不手改 Markdown。用 spec_validate 自检后再回报。

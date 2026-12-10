@@ -1,18 +1,25 @@
-"""Spec package loading and validation kernel (v2.1 §3.1, §5.4–5.5)."""
+"""Spec runtime (harness-arch-v6 §7, §5): product packages checked on files + the one message spec."""
+import importlib.util as _ilu
+import sys as _sys
+from pathlib import Path as _Path
 
-from harness.tools.shared.spec_runtime.binding import compile_binding
+if _ilu.find_spec("backend") is None:  # standalone CLI: make the host package importable
+    _sys.path.insert(0, str(_Path(__file__).resolve().parents[4] / "src"))
+
 from harness.tools.shared.spec_runtime.digest import outputs_digest
-from harness.tools.shared.spec_runtime.evaluate import evaluate_outputs, node_gate
-from harness.tools.shared.spec_runtime.package import load_spec_package, scan_spec_id_conflicts
-from harness.tools.shared.spec_runtime.submit_evaluate import Decision, evaluate
+from harness.tools.shared.spec_runtime.package import (
+    load_message_package,
+    load_product_spec,
+    load_spec_package,
+    scan_spec_id_conflicts,
+)
+from harness.tools.shared.spec_runtime.product import check_product
 
 __all__ = [
-    "compile_binding",
-    "Decision",
-    "evaluate",
-    "evaluate_outputs",
+    "check_product",
+    "load_message_package",
+    "load_product_spec",
     "load_spec_package",
-    "node_gate",
     "outputs_digest",
     "scan_spec_id_conflicts",
 ]

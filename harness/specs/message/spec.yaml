@@ -1,0 +1,14 @@
+id: message
+kind: message
+version: 1.0.0
+format: spec-package/v2
+title: 节点内通讯
+prompt: prompt.md
+schema: template/message.schema.json
+intents:
+  dispatch: {from: orchestrator}
+  report: {from: [worker, reviewer]}
+  review: {from: reviewer, requires: [verdict]}
+  blocked: {from: [worker, reviewer], requires: [reason]}
+checks:
+  - {entry: checks/message.py:well_formed, severity: block}

@@ -1,2 +1,0 @@
-id: demo-write
-nodes: [harness/workflows/nodes/write-paragraph.yaml, harness/workflows/nodes/summarize.yaml]
