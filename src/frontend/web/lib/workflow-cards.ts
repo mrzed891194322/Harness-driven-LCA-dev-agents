@@ -132,7 +132,7 @@ export function workflowForMode(list: WorkflowCard[], mode: "new" | "revise"): W
 }
 
 /** Plan-page preset picker. Other orchs stay in the catalog for the canvas default and a live run. */
-export const PLAN_PRESET_IDS = ["full-lca"] as const;
+export const PLAN_PRESET_IDS = ["full-lca", "bom", "bom-lci"] as const;
 
 export function presetWorkflows(list: WorkflowCard[]): WorkflowCard[] {
   return PLAN_PRESET_IDS.flatMap((id) => {

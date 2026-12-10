@@ -26,8 +26,9 @@ def test_snapshot_reproducible_and_matches_committed(tmp_path):
 
 def test_snapshot_covers_every_agent_and_has_no_legacy_protocol():
     manifest = json.loads((COMMITTED / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["workflows"] == ["full-lca", "revise-lca"]
-    assert len(manifest["files"]) == 2 * 2 * 3 * 3  # system+user × workflows × nodes × agents
+    assert manifest["workflows"] == ["bom", "bom-lci", "full-lca", "revise-lca"]
+    # system+user per agent: bom 3 + bom-lci 6 + full-lca 9 + revise-lca 9 = 27 agents → 54 files
+    assert len(manifest["files"]) == 54
     for name in manifest["files"]:
         text = (COMMITTED / name).read_text(encoding="utf-8")
         for word in LEGACY:

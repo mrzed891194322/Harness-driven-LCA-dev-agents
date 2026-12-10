@@ -3,7 +3,7 @@ title: 完整 LCA
 title_en: Full LCA
 description: 完整 LCA 计划表单（研究对象到特殊要求）。
 description_en: Full LCA plan form from study object through special requirements.
-align_workflows: [full-lca, revise-lca]
+align_workflows: [full-lca, revise-lca, bom-lci]
 sections:
   - {id: study-sec-subject, required: true}
   - {id: study-sec-basis, required: true}

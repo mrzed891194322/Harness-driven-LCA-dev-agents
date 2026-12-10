@@ -1,5 +1,23 @@
 {
   "files": [
+    "bom-lci__lca-bom__orchestrator__attempt1__system.txt",
+    "bom-lci__lca-bom__orchestrator__attempt1__user.txt",
+    "bom-lci__lca-bom__reviewer__attempt1__system.txt",
+    "bom-lci__lca-bom__reviewer__attempt1__user.txt",
+    "bom-lci__lca-bom__writer__attempt1__system.txt",
+    "bom-lci__lca-bom__writer__attempt1__user.txt",
+    "bom-lci__lca-mapping__mapper__attempt1__system.txt",
+    "bom-lci__lca-mapping__mapper__attempt1__user.txt",
+    "bom-lci__lca-mapping__orchestrator__attempt1__system.txt",
+    "bom-lci__lca-mapping__orchestrator__attempt1__user.txt",
+    "bom-lci__lca-mapping__reviewer__attempt1__system.txt",
+    "bom-lci__lca-mapping__reviewer__attempt1__user.txt",
+    "bom__lca-bom__orchestrator__attempt1__system.txt",
+    "bom__lca-bom__orchestrator__attempt1__user.txt",
+    "bom__lca-bom__reviewer__attempt1__system.txt",
+    "bom__lca-bom__reviewer__attempt1__user.txt",
+    "bom__lca-bom__writer__attempt1__system.txt",
+    "bom__lca-bom__writer__attempt1__user.txt",
     "full-lca__lca-bom__orchestrator__attempt1__system.txt",
     "full-lca__lca-bom__orchestrator__attempt1__user.txt",
     "full-lca__lca-bom__reviewer__attempt1__system.txt",
@@ -39,6 +57,8 @@
   ],
   "layout": "harness-v6",
   "workflows": [
+    "bom",
+    "bom-lci",
     "full-lca",
     "revise-lca"
   ]

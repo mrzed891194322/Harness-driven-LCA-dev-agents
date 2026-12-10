@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ResultFile } from "../../app/results/load-files";
 import { MarkdownView } from "../markdown-view";
+import { JsonlTreeView, JsonTreeView } from "./json-tree-view";
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from "lucide-react";
 
 const MAX_ARTIFACT_ROWS = 200;
 
 import { KIND_LABEL, RESULT_KINDS, resultKind, VERDICT_LABEL, type ArtifactCategory, type ResultKind } from "../../lib/result-kind";
+import { resolveResultHref } from "../../lib/result-preview";
 import { useLocale } from "../../lib/i18n/locale-context";
 
 export { resultKind, type ResultKind };
@@ -34,11 +36,28 @@ export type Preview =
   | ResultFile
   | { path: string; kind: "group"; size: number; text: ""; count: number };
 
+const PREVIEW_KIND_LABEL: Record<"markdown" | "json" | "jsonl" | "text", string> = {
+  markdown: "results.previewMarkdown",
+  json: "results.previewJson",
+  jsonl: "results.previewJsonl",
+  text: "results.previewText",
+};
+
 function handoffPath(item: Handoff): string {
   if (item.name.includes("/")) {
     return `workspace/${item.name}`;
   }
   return `workspace/runs/${item.name}`;
+}
+
+function handoffTone(status?: string, nodeStatus?: string): "pass" | "fail" | "run" | "other" {
+  const value = (nodeStatus || status || "").toLowerCase();
+  if (["pass", "passed", "accept", "ok", "completed"].includes(value)) return "pass";
+  if (["fail", "failed", "reject", "error", "blocked", "aborted", "interrupted"].includes(value)) {
+    return "fail";
+  }
+  if (["running", "pending", "idle"].includes(value)) return "run";
+  return "other";
 }
 
 function baseName(filePath: string): string {
@@ -112,7 +131,7 @@ function FileTree({
   selected,
   formatSize,
   onOpen,
-  defaultOpen = true,
+  defaultOpen = false,
 }: {
   items: Artifact[];
   selected: string;
@@ -257,24 +276,35 @@ export function ArtifactsBrowser({
           {kind === "work" ? (
             <>
               {handoffs.length ? (
-                <section>
+                <section className="results-handoff-section">
                   <h3>{t("results.handoff")}</h3>
-                  <ul>
+                  <ul className="results-handoff-list">
                     {handoffs.map((item) => {
                       const filePath = handoffPath(item);
+                      const tone = handoffTone(item.status, item.node_status);
+                      const badge = item.node_status || item.status;
                       return (
                         <li key={filePath}>
                           <button
                             type="button"
+                            className="results-handoff-item"
                             aria-current={selected === filePath ? "page" : undefined}
                             onClick={() => onOpen(filePath)}
                           >
-                            <strong>{item.node || item.name}
-                              {item.node_status ? ` · ${VERDICT_LABEL[item.node_status] || item.node_status}` : ""}</strong>
-                            <span>
+                            <div className="results-handoff-top">
+                              <strong>{item.node || item.name}</strong>
+                              {badge ? (
+                                <span className={`results-handoff-badge is-${tone}`}>
+                                  {VERDICT_LABEL[badge] || badge}
+                                </span>
+                              ) : null}
+                            </div>
+                            <span className="results-handoff-meta">
                               {item.agent || t("results.handoff")}
                               {item.attempt != null ? t("results.attempt", { n: item.attempt }) : ""}
-                              {item.status ? ` · ${VERDICT_LABEL[item.status] || item.status}` : ""}
+                              {item.status && item.status !== item.node_status
+                                ? ` · ${VERDICT_LABEL[item.status] || item.status}`
+                                : ""}
                             </span>
                           </button>
                         </li>
@@ -324,9 +354,15 @@ export function ArtifactsBrowser({
           <>
             <header className="results-view-head">
               <strong className="results-path">{preview.path}</strong>
+              {preview.kind === "markdown" ||
+              preview.kind === "json" ||
+              preview.kind === "jsonl" ||
+              preview.kind === "text" ? (
+                <span className="results-kind-badge">{t(PREVIEW_KIND_LABEL[preview.kind])}</span>
+              ) : null}
               {preview.kind !== "group" ? <span>{formatSize(preview.size)}</span> : null}
             </header>
-            <div className="results-view-body">
+            <div className="results-view-body" data-kind={preview.kind}>
               {preview.kind === "group" ? (
                 <p className="settings-help">
                   {t("results.midGroup", { count: preview.count, size: formatSize(preview.size) })}
@@ -334,7 +370,17 @@ export function ArtifactsBrowser({
               ) : preview.kind === "too-large" ? (
                 <p className="settings-help">{t("results.fileTooLarge", { size: formatSize(preview.size) })}</p>
               ) : preview.kind === "markdown" ? (
-                <MarkdownView source={preview.text} />
+                <MarkdownView
+                  source={preview.text}
+                  onOpen={(href) => {
+                    const next = resolveResultHref(preview.path, href);
+                    if (next) onOpen(next);
+                  }}
+                />
+              ) : preview.kind === "json" && preview.text ? (
+                <JsonTreeView text={preview.text} />
+              ) : preview.kind === "jsonl" && preview.text ? (
+                <JsonlTreeView text={preview.text} />
               ) : preview.text ? (
                 <pre className="results-source">
                   <code>{preview.text}</code>

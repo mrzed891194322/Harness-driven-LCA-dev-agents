@@ -1,0 +1,10 @@
+id: orchestrator
+kind: orchestrator
+prompt: |
+  - 第一回合：把 `<deliverable_lca-bom>` 的全部要求派给 `writer`（intent: dispatch）。
+  - `writer` 回报完成后派 `reviewer` 审核；files 列出本节点全部交付物路径（ro）。
+  - reviewer `rework` → 把 issues 原样转给 `target`；返工回报后再送审一次。
+  - reviewer `allow_submit` 后核对交付物齐全 → `deliver exit=submit`（summary 写做了什么、产物在哪、未决不确定处）。
+  - 缺关键依据且无法在本节点补全 → `deliver exit=blocked`。
+max_turns: 100
+# 系统工具固定为 harness_control 的 send/deliver/node_status + 文件只读，不挂用户工具包（D19、D20）；不写 tools / allow / writes

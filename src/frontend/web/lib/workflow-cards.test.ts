@@ -27,9 +27,16 @@ test("plan mode picks full-lca / the revise workflow", () => {
   assert.equal(workflowForMode([wf("demo-single")], "revise"), undefined);
 });
 
-test("plan preset picker keeps only full-lca", () => {
-  const list = [wf("bom-extract-01"), wf("full-lca"), wf("revise-lca", "full-lca"), wf("demo-single")];
-  assert.deepEqual(presetWorkflows(list).map((w) => w.id), ["full-lca"]);
+test("plan preset picker keeps full-lca, bom, and bom-lci", () => {
+  const list = [
+    wf("bom-extract-01"),
+    wf("bom-lci"),
+    wf("full-lca"),
+    wf("bom"),
+    wf("revise-lca", "full-lca"),
+    wf("demo-single"),
+  ];
+  assert.deepEqual(presetWorkflows(list).map((w) => w.id), ["full-lca", "bom", "bom-lci"]);
   assert.deepEqual(presetWorkflows([wf("demo-single")]), []);
 });
 

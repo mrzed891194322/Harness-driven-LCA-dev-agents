@@ -1,0 +1,19 @@
+id: lca-bom
+title: 前景清单（BOM）
+produces:
+  spec: lca-bom
+  slots:
+    bom_json: bom/bom.json
+    bom_md: bom/bom.md
+inject:
+  - rules/delivery/provenance.yaml
+  - rules/lca/method.yaml
+  - rules/lca/knowledge-files.yaml
+  - rules/lca/inventory.yaml
+budget:
+  max_dispatches: 10
+  max_rework: 3
+  max_check_retries: 3
+  on_exhausted: failed
+orchestrator: orchestrator
+agents: [writer, reviewer]

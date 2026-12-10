@@ -1,6 +1,6 @@
 export type ResultFile = {
   path: string;
-  kind: "markdown" | "json" | "text" | "too-large";
+  kind: "markdown" | "json" | "jsonl" | "text" | "too-large";
   size: number;
   text: string;
 };

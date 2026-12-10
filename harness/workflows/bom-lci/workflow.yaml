@@ -1,0 +1,7 @@
+id: bom-lci
+format: workflow-package/v1
+title: BOM-LCI
+plan_file: main_plan.yaml
+start_rev: zero
+max_redos: 2
+nodes: [lca-bom, lca-mapping]

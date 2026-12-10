@@ -62,14 +62,17 @@ class Results:
             return {"path": rel, "kind": "too-large", "size": size, "text": ""}
         text = path.read_text(encoding="utf-8", errors="replace")
         kind = "text"
-        if path.suffix.lower() == ".md":
+        suffix = path.suffix.lower()
+        if suffix == ".md":
             kind = "markdown"
-        elif path.suffix.lower() == ".json":
+        elif suffix == ".json":
             kind = "json"
             try:
                 text = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
             except json.JSONDecodeError:
                 kind = "text"
+        elif suffix == ".jsonl":
+            kind = "jsonl"
         return {"path": rel, "kind": kind, "size": size, "text": text}
 
     def archive_outputs(self) -> bytes:

@@ -22,3 +22,8 @@ test("reviewer verdict pass/fail have labels", async () => {
   assert.equal(VERDICT_LABEL.pass, "通过");
   assert.equal(VERDICT_LABEL.fail, "退回");
 });
+
+test("sidebar tabs are 工作记录 / 最终交付", async () => {
+  const { RESULT_KINDS } = await import("./result-kind.ts");
+  assert.deepEqual(RESULT_KINDS, ["work", "final"]);
+});

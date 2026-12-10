@@ -1,0 +1,48 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+（本节点没有上游产物）
+</inputs>
+
+<deliverable_lca-bom>
+审核对象：
+
+交付路径：
+- bom_json：`<workspace>/artifacts/bom/bom.json`
+- bom_md：`<workspace>/artifacts/bom/bom.md`
+
+交付说明见系统提示词中的 `<spec id=lca-bom>`。
+
+结构摘要（完整 schema：`workspace/input/specs/lca-bom` 的 schema）：
+- (根): object
+- items（必填）: array
+- items（必填）[]: object
+- items（必填）[].item_id（必填）: string
+- items（必填）[].name（必填）: string
+- items（必填）[].quantity（必填）: ['number', 'null']
+- items（必填）[].unit（必填）: ['string', 'null']
+- items（必填）[].process（必填）: ['string', 'null']
+- items（必填）[].transport（必填）: ['object', 'null']
+- items（必填）[].transport（必填）.mode: ['string', 'null']
+- items（必填）[].transport（必填）.distance_km: ['number', 'null']
+- items（必填）[].geography（必填）: ['string', 'null']
+- items（必填）[].source_locations（必填）: array
+- items（必填）[].source_locations（必填）[]: string
+- items（必填）[].extraction_status（必填）: string
+- items（必填）[].gap: ['string', 'null']
+- items（必填）[].source_trace:
+</deliverable_lca-bom>
+
+<redo_policy>
+本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+</redo_policy>
+
+<message from=orchestrator intent=dispatch seq=1>
+快照夹具派工：按交付说明完成你负责的部分。
+</message>

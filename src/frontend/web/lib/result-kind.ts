@@ -1,7 +1,7 @@
 import { translate } from "./i18n/messages";
 import { uiLang } from "./run-status";
 
-/** Results sidebar: 工作记录 | 最终交付 (no 中间产物 tab). */
+/** Results sidebar: 工作记录 | 最终交付. */
 export type ResultKind = "work" | "final";
 /** Backend artifact category; ``work``/``intermediate`` both map to 工作记录. */
 export type ArtifactCategory = "intermediate" | "deliverable" | "work";

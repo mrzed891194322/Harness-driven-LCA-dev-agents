@@ -38,7 +38,12 @@ REFERENCE_STORAGE: dict[str, Path] = {
     "previous": STAGING_ROOT / "previous",
 }
 DEFAULT_WORKFLOW_NAME = "full-lca"
-PLAN_BY_WORKFLOW = {"full-lca": PLAN_RELATIVE, "revise-lca": REVISE_PLAN_RELATIVE}
+PLAN_BY_WORKFLOW = {
+    "full-lca": PLAN_RELATIVE,
+    "bom": PLAN_RELATIVE,
+    "bom-lci": PLAN_RELATIVE,
+    "revise-lca": REVISE_PLAN_RELATIVE,
+}
 MAX_PLAN_BYTES = 2 * 1024 * 1024
 UPLOAD_SUFFIXES = {".yaml", ".yml"}
 SPECIAL_TYPES = frozenset({"database", "lcia"})

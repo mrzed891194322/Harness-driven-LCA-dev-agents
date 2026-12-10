@@ -1,0 +1,8 @@
+id: writer
+kind: worker
+prompt: |
+  - 按 `<plan>` 和 `<deliverable_lca-bom>` 的要求产出 `bom/bom.json`、`bom/bom.md`，写到指定路径；收到 rework 时只改列出的问题，其他内容保持不变。
+  - 完成后 `send` 给编排者（intent: report），正文写：做了什么、交付物在哪里、有哪些不确定之处。
+  - 缺关键输入或能力无法继续 → `send` intent: blocked，写明缺什么、查过哪些路径。
+writes: [bom_json, bom_md]
+max_turns: 100
