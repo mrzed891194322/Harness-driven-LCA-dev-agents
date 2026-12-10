@@ -25,3 +25,5 @@ P10b 成对切换报告与修订节点时，修订节点可直接要求上一版
 - 派生文件须通过 `render_mismatch`、`render_stale` 校验。清单的 `render.lca-report-md.sha256` 与尾注及审计中的 `renderer_sha256` 仅锁定渲染脚本本身。
 - 五槽位的 `outputs_digest`、审核目标 `target_digest` 及路由契约指纹 `binding_hash` 继续生效。t75u 的 spec 内容哈希禁令仍适用，`package_hash`、`rules_hash` 保持退役。
 - 内容覆盖类 checks 保持 warn。P11 获授权前，保留旧 submit 工具、旧单文件规格、共享 LCA 模板、兼容适配模块及冻结的 `head-50662373/`、`fixtures/runs/`。
+
+> 2026-12-10 harness-arch-v6 更新：旧 submit 工具、`head-50662373/` 快照与 `src/tests/fixtures/{runs,submits,spec_roots,workflows}` 已删除；提示词快照改为 `src/tests/snapshots/harness-v6/`，交付改为编排者 `mcp__harness_control__deliver`。本文其余内容为历史记录。

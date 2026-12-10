@@ -34,22 +34,25 @@
 
 未证实：SessionManager.inMemory 的 entries 规范构造方式；新 loader 续跑时分段差异的实际表现（需实测）。
 
-## C6 implementation (v5 PiDriver)
+## PiDriver implementation (paths updated for harness-arch-v6)
 
-- `src/backend/v5/pi_driver.py` calls pi-runtime `session.create/resume/run_turn/release` directly with a `SessionLaunchSpec`
+- `src/backend/workflow/pi_driver.py` calls pi-runtime `session.create/resume/run_turn/release` directly with a `SessionLaunchSpec`
   (bypasses the old injection snapshot enforcement in `PiRuntimeSessionClient`).
-- System prompt = one section `v5_system` (Injector.system). Tools are explicit: executor `read ls grep find write edit`,
-  reviewer `read ls grep find write`; no bash (`deny_shell`). PathGuard globs come from `v5.access.compute_scope`.
-- MCP: tool plugins via `tools.plugins` → `harness/tools/<id>/` (`.mcp.json` + `harness.yaml`; adapter expands `${CLAUDE_PLUGIN_*}` then same `mcp_bindings`), launched with the host python, `exposure: direct`; the
+- System prompt = global rules + the kind prompt (`harness/specs/message/prompts/{orchestrator,subagent,reviewer}.md`)
+  + the agent prompt + the product `<spec>` (`backend/workflow/inject.py`). Built-in tools are explicit; writers also get
+  `write edit`; no bash (`deny_shell`). PathGuard globs come from `backend/workflow/access.py: compute_scope`
+  (own agent dir, per-file slot writes, message `files` grants; D22 O5/O7).
+- MCP: tool packages via the agent file's `tools: [<id>]` + `allow:` → `harness/tools/<id>/` (`.mcp.json` + `harness.yaml`; adapter expands `${CLAUDE_PLUGIN_*}` then same `mcp_bindings`), launched with the host python, `exposure: direct`; the
   runtime does createMcpExtension + bindExtensions + readiness check before the first prompt.
-  `deny_tools` (control_openlca: `cleanup_output`) are never exposed; reviewers get `readonly_tools` only.
-- Fixed `submit` MCP (`harness/tools/submit/main.py`, bound by the host, not in the catalog): writes
-  `runs/<node>/<role>/submit.json`; the driver moves it to `submit_round_N.json` after the turn.
+  `deny_tools` (control_openlca: `cleanup_output`) are never exposed; only `allow`-listed tools are exposed.
+- System server `harness_control` (`harness/tools/harness_control/main.py`, bound by the host, not in the catalog):
+  `send` / `deliver` / `node_status` / `spec_*`, filtered by agent kind (`access.system_tools`). `deliver` writes
+  `runs/<workflow>/<node>/<orchestrator>/submit.json`; the driver archives it to `attempt_N/submit.json`.
 - Resume: a live session is reused; after a host restart an existing session file is reopened with `session.resume` and a
   freshly built launch spec, so tools and MCP are restored (test `test_resume_restores_tools_from_new_launch_spec`).
 - Model auth preflight (`PiDriver.preflight`): one no-tool turn, logged as `model_preflight`; auth errors (401/403/api key)
   are fatal for the run. `outcome.stop_reason == aborted` is reported as `TurnResult.aborted`.
-- `agent.thinking` → `model_profile.parameters.thinking` → pi `thinkingLevel` (off…max; unknown ignored).
+- Thinking is a host-side agent setting (GUI), not a YAML key; it maps to pi `thinkingLevel` (off…max; unknown ignored).
 
 ## End-of-node decision (Commit B)
 
@@ -57,19 +60,19 @@
   { entries?: SessionBoundaryDraft[]; continue?: boolean }`; `agent_settled` carries `{ aborted: boolean }`;
   `turn_end` extends `BoundaryState` (`entries`, `continue`, `context`, `outcome`); `ExtensionContext.abort()` exists.
 - `src/pi-runtime/src/settle_guard.ts` (wired in `session_host.ts` when `turn_context.settle` is set): on
-  `agent_before_settle` without `submit.json`, append a `custom_message` (`customType: v5_nudge`) and return
-  `continue: true`, up to `deliver.max_nudges`; then let it settle. Counts `turn_end` against `max_turns` and arms a
+  `agent_before_settle` without a required `deliver`/`send` result (`require_submit` in the contract), append a `custom_message` (`customType: v5_nudge`) and return
+  `continue: true`, up to the agent's `max_nudges`; then let it settle. Counts `turn_end` against `max_turns` and arms a
   `timeout_min` wall clock per host turn; either limit calls `abort()` and records `abort_reason`.
   `session.run_turn` returns `settle: {submitted, nudges, turns, abort_reason, log}`.
-- The submit tool validates executor deliverables (exist, non-empty, JSON schema) before accepting; rejections go to
-  `runs/<node>/<role>/submit_rejections.jsonl` and are returned to the agent.
+- `harness_control` validates calls (message schema, routing, exits) before accepting; rejections go to
+  `runs/<workflow>/<node>/<agent>/submit_rejections.jsonl` and are returned to the agent.
 - Host: events `nudge`, `no_submit`, `turn_aborted`, `submit_rejected`; `agent_settled` carries `nudges` and
   `abort_reason`. No accepted submit ⇒ node `failed` with `reason` = `no_submit` | `max_turns` | `timeout` | `aborted`.
 
-## max_rejections (deliver)
+## max_rejections
 
-- `deliver.max_rejections` (default 5, ≥1). Each rejected submit (schema/deliverable check in the submit MCP) appends a
-  line to `runs/<node>/<role>/submit_rejections.jsonl`; the file spans all rounds of the node.
+- Agent-file `max_rejections` (default 5, ≥1). Each rejected `send`/`deliver` appends a
+  line to `runs/<workflow>/<node>/<agent>/submit_rejections.jsonl`; the file spans all rounds of the node.
 - A rejection does **not** spend a nudge: at settle the guard sends a "fix and resubmit" reminder (`rejected_retry`
   log) and continues.
 - When the count reaches `max_rejections` without an accepted submit, the turn is aborted (checked at `turn_end` and

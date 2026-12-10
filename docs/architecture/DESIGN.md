@@ -1,4 +1,4 @@
-# harness v5 设计草稿 v2：目录 · 注入 · GUI（2026-10-20 讨论整理）
+# harness 设计（v5 草稿 v2；第五、九节已按 v6 更新）：目录 · 注入 · GUI（2026-10-20 讨论整理）
 
 > 状态说明：【已定】是 Du Yuan 明确同意的；【建议】是 Grok Bot 提出、尚待确认的。
 > v2 相对 v1 的主要变化：会话注入顺序、统一反馈文件、角色目录化（prompt.md + access.yaml）、权限用默认值 + GUI 开关、agent 卡片布局。
@@ -58,13 +58,14 @@
 | 最简起步 | 【已定】先最简：读写文件的基础工具 + openLCA MCP。【建议】openLCA MCP 先由代码编写专家导出工具清单逐个定去留：读、查、在本项目分类内建或改的保留；碰背景库、根目录或删除的去掉或由宿主拦截。旧的 artifact 相关 MCP 看清单再定。之后按顺序加：结构化校验 MCP、格式化操作 MCP、代码执行 MCP（受限 Python，只写本节点目录）。 |
 | GUI | 【已定】agent 卡片“工具”块多选 MCP 和技能。 |
 
-## 五、workflows（工作流、节点、agent）
+## 五、workflows（工作流、节点、agent）—— v6（harness-arch-v6，2026-12-10）
 | 层面 | 内容 |
 |---|---|
-| harness 目录 | 【已定】主工作流 YAML 只列节点名；节点 YAML 在 `workflows/nodes/`，含 requires、produces、inject、agents、flow、accept。工作流严格线性；节点停了整体重跑；修订模式以后再做。 |
-| 注入 / 运行 | 【已定】每个节点执行者 + 审核者各一个 pi 会话，通过文件交接；审核结论为通过、送回、停止；流程表有最多轮数。开跑前预检 requires，缺失、为空或无法解析就快速失败。workspace 不设 run_id，每次开跑先清空再生成计划。写权限 = 本节点 `runs/<节点>/` + produces 对应的 artifacts 子目录，重跑时一起清空。【建议】用 agent_settled（含 aborted）判断节点结束。 |
-| 返工反馈 | 【已定】三种来源统一成反馈文件：宿主检查不过、审核者送回、以后的用户修订要求。每轮一份 `runs/<节点>/feedback/round_N.md`，全部保留并写日志。下一轮开始前宿主把最新一份注入 `<rework>` 分段，并写明“只改这些问题，其他保持不变”；第 1 轮不注入。送回时执行者沿用同一个会话；节点中途停了就整体重跑、开新会话，并清掉旧反馈。用户修订模式以后做，格式相同。 |
-| GUI | 【已定】预置的工作流 YAML 可在编辑器里选；流程表先写 YAML，以后再做 GUI 编辑。【已定】节点详情里按轮次查看每份反馈文件。 |
+| harness 目录 | 【已定】一个工作流 = 一个包 `harness/workflows/<id>/`：`workflow.yaml`（只列节点 id 与工作流级字段 `plan_file`/`start_rev`/`max_redos`）→ `nodes/<node>/node.yaml`（requires、produces、inject、redo、budget、`orchestrator:` 与 `agents:` 引用）→ `nodes/<node>/agents/<id>.yaml`（每个 agent 一个文件：kind、prompt、model、tools、allow、writes、access 等）。上层只写引用，权限只写在 agent 文件；各级键集合严格（`backend/workflow/config.py`），包内不允许其他文件（I9，`lint_workflow_packages.py`）。不再有 orchestrations/ nodes/ agents/ flows/ 共享目录、引用或内联覆盖。 |
+| 注入 / 运行 | 【已定】每个节点是星形：1 个编排者（kind orchestrator，统一提示词 `harness/specs/message/prompts/orchestrator.md`，不写自己的 prompt）+ ≥1 个子 agent（worker / reviewer）。子 agent 只能向编排者 `send`；编排者用 `send` 派工、收集结果，最后用 `deliver` 以 submit / blocked / failed / redo_upstream 结束节点。预算 `budget: {max_dispatches, max_rework, max_check_retries, on_exhausted}`。产物 checks 在 `deliver(submit)` 时由宿主执行，不过就把 `<check_failure>` 送回编排者。工作流严格线性；跨节点回溯由 `redo.may_redo` + 工作流级 `max_redos` 约束。 |
+| 目录与权限 | 【已定】运行目录 `workspace/runs/<workflow>/<node>[@revN]/<agent>/`，每个 agent 只能读自己的目录（其余同节点 agent 目录默认拒读）；他人文件只能经消息 `files` 授权读取；只有写者（有 `writes`）可写自己的目录与列出的产物槽位文件（按文件授权），非写者不写任何文件；`runs/<node>/**` 整体授权已取消（D22 O5–O7）。保留 agent id：`messages`、`results`、`_run`、`status`、`attempt_*`、`host` 与终态名。 |
+| 返工反馈 | 【已定】宿主检查不过 → `runs/<wf>/<node>/messages/check_failures/round_N.md`，作为 `<check_failure>` 交给编排者；审核者送回意见通过消息回到编排者，由编排者再派工。 |
+| GUI | 【已定】预置工作流包在编辑器里选；节点卡片显示编排者与子 agent 列表。前端适配见 harness-arch-v6 §11 第 3 步（未实施）。 |
 
 ## 六、权限（access）
 | 层面 | 内容 |
@@ -104,15 +105,10 @@
 ## Update (Commit A)
 Rules, roles and specs are YAML files, not Markdown: see COMMIT_PLAN.md › Commit A.
 
-## 九、目录重组（2026-10-22，Du Yuan 已定，I-50）
-- 【已定】`harness/workflows/` 分三级子目录：`orchestrations/`（编排：节点有序列表）→ `nodes/`（节点）→ `agents/`（agent 模板：prompt / access / deliver）。
-- 【已定】原 `harness/rules/roles/*.yaml` 移到 `harness/workflows/agents/`，`rules/roles/` 删除。`rules/` 只放注入的规则正文（`global/`、`lca/`），节点 `inject:` 写法不变。
-- 【已定】三级都可「引用或内联」，不用 `$ref` 路径：
-  - 编排 `nodes: [lca-bom, {id: bom, ...}]`：字符串 = `nodes/<名>.yaml`，对象 = 内联节点。
-  - 节点 `agents: {executor: executor, reviewer: reviewer}`：字符串 = `agents/<名>.yaml`；对象含 `prompt` = 内联 agent；对象含 `agent: <名>` = 引用模板并在节点上覆盖（model、thinking、max_turns、tools、rules、access）。
-  - 未知短名、内联缺字段：报错带文件和行号（能定位时）。
-  - 【已定】`{agent: executor, max_turns: ..., tools: ...}` 的覆盖只作用于本节点，绝不修改 agent 模板文件或其他节点加载到的模板。
-- 【已定】技能一律放 `harness/tools/`（LCA 规格类、编程/计算类都在这里），不建 `harness/skills/`。
-- 【已定】GUI 文案「角色说明」改为「agent 说明」，只改文字，样式按 599ed0a 不变。
-- 上文第一节 `rules/roles/<角色>/` 的写法以本节为准。
-- 【已定】`rules/lca/openlca.yaml` 只留红线（只在项目分类内增删改、不碰背景库和根目录、无法确认结果就停止）；调用顺序、预检后导入、续导等操作步骤写在 control_openlca 各工具说明里（I-51）。
+## 九、目录重组（v6 取代 2026-10-22 的 I-50 三级共享目录）
+- 【已定】`harness/workflows/` 每个子目录是一个自包含的工作流包（见第五节），不同工作流之间不共享节点或 agent 文件；复用靠 `harness-edit` 技能从模板或现有包复制。
+- 【已定】agent 模型键为 `{workflow}/{node}.{agent}`（`backend/workflow/agent_models.py`），不做旧键迁移。
+- 【已定】系统工具 server 为 `harness_control`（`send`/`deliver`/`node_status` + `spec_*`），由宿主按 agent kind 暴露；用户工具包放 `harness/tools/<id>/`，agent 文件用 `tools: [<id>]` + `allow:` 显式列出，不支持通配。`harness/tools/skills/` 已删除（D19）。
+- 【已定】`results` 交付形态（结果区、`<result>` 块）已删除（D8）。
+- 【已定】`rules/` 只放注入的规则正文（`global/`、`lca/`、`delivery/`），节点 `inject:` 写法不变。`rules/lca/openlca.yaml` 只留红线（I-51）。
+- 【已定】GUI 文案「角色说明」改为「agent 说明」，样式按 599ed0a 不变。
