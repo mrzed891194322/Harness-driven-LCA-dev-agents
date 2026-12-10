@@ -33,8 +33,8 @@ def test_mapping_source_trace(project, case, code):
     bom.write_text('{"items":[{"item_id":"B1"}]}')
     stage = Stage(project, "lca-mapping", rev=2)
     folder, fixture = stage.folder, stage.fixture
-    source = bom.parent / "references/factor.txt"
-    source.parent.mkdir()
+    source = project / "workspace/input/bom/factor.txt"
+    source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("出处 10.1234/fixture")
     if case != "legacy":
         example = "invalid" if case == "bad_schema" else "valid"

@@ -31,21 +31,26 @@ def check(ctx):
 
 
 def _readable_location(ctx, value, locator):
-    """Resolve the project, workspace and artifact spellings used in citations."""
+    """Resolve citations under workspace/input (and artifacts); harness/knowledge is no longer valid (K4)."""
     rel = Path(value)
     if not value or ".." in rel.parts:
         return False
-    repo = ctx.repo_root or ctx.workspace.parent
-    knowledge = ctx.knowledge or repo / "harness/knowledge"
+    knowledge = ctx.knowledge
     if rel.parts[:2] == ("harness", "knowledge"):
-        path = repo / rel
-    elif rel.parts[:1] == ("workspace",):
+        return False
+    if rel.parts[:1] == ("workspace",):
         path = ctx.workspace.joinpath(*rel.parts[1:])
+    elif rel.parts[:1] == ("input",):
+        path = ctx.workspace / rel
     elif rel.parts[:1] in (("artifacts",), ("knowledge",)):
+        # legacy "knowledge/..." under workspace is rejected; artifacts still ok
+        if rel.parts[:1] == ("knowledge",):
+            return False
         path = ctx.workspace / rel
     else:
         path = ctx.artifacts_root / rel
-    if not (path.is_relative_to(ctx.workspace) or path.is_relative_to(knowledge)):
+    allowed = [p for p in (ctx.workspace, knowledge) if p is not None]
+    if not any(path.is_relative_to(base) for base in allowed):
         return False
     try:
         if path.resolve() != path or not path.is_file():
@@ -75,9 +80,9 @@ def _unverified_dois(ctx, dois):
     if not missing:
         return malformed
 
-    knowledge = ctx.knowledge or (ctx.repo_root or ctx.workspace.parent) / "harness/knowledge"
-    roots = (knowledge / "inputs", knowledge / "uploads", ctx.workspace / "knowledge/inputs",
-             ctx.artifacts_root / "bom/references", ctx.artifacts_root / "mapping/references")
+    knowledge = ctx.knowledge
+    roots = ((knowledge,) if knowledge else ()) + (
+             (ctx.workspace / "input/bom", ctx.workspace / "input/lci") if ctx.workspace else ())
     paths = (
         path for root in roots if root.is_dir() and root.resolve() == root
         for path in root.rglob("*")

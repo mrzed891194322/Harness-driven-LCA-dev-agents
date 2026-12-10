@@ -26,8 +26,8 @@ from tests.t_harness.spec_runtime.lca_gate import Stage, project  # noqa: F401
 def test_bom_source_trace(project, case, code):
     stage = Stage(project, "lca-bom")
     folder, fixture = stage.folder, stage.fixture
-    source = project / "harness/knowledge/inputs/meter.md"
-    source.parent.mkdir(parents=True)
+    source = project / "workspace/input/knowledge/uploads/meter.md"
+    source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text("批量 2 件\n2000 g，合成系数 10.1234/fixture\n")
     if case == "empty_trace":
         doc = json.loads((folder / "bom.json").read_bytes())
@@ -41,9 +41,9 @@ def test_bom_source_trace(project, case, code):
         if case == "zero":
             trace.update(raw_basis={"raw_text_or_value": 0}, based_on_items=[], derivation_note="")
         if case == "lines":
-            row["source_locations"] = ["harness/knowledge/inputs/meter.md#L1-L3"]
+            row["source_locations"] = ["workspace/input/knowledge/uploads/meter.md#L1-L3"]
         if case == "missing_path":
-            row["source_locations"] = ["harness/knowledge/inputs/missing.md#p3"]
+            row["source_locations"] = ["workspace/input/knowledge/uploads/missing.md#p3"]
         if case == "empty_locations":
             row["source_locations"] = []
         if case in ("self_ref", "missing_ref"):

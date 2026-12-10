@@ -1,6 +1,6 @@
 id: lca-bom
 title: 清单修订
-requires: [plan/main_plan.yaml, plan/revise_plan.yaml, bom/bom.json]
+requires: [plan/revise_plan.yaml, previous/bom/bom.json]
 produces:
   spec: lca-bom
   slots:

@@ -1,6 +1,6 @@
 id: lca-mapping
 title: 映射修订
-requires: [plan/revise_plan.yaml, bom/bom.json, mapping/mapping.json, mapping/LCI]
+requires: [plan/revise_plan.yaml, bom/bom.json, previous/mapping/mapping.json, previous/mapping/LCI]
 produces:
   spec: lca-mapping
   slots:

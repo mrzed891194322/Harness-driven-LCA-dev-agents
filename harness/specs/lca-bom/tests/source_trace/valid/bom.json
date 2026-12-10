@@ -9,7 +9,7 @@
       "transport": null,
       "geography": null,
       "source_locations": [
-        "harness/knowledge/inputs/meter.md#L1-L2"
+        "workspace/input/knowledge/uploads/meter.md#L1-L2"
       ],
       "extraction_status": "extracted",
       "source_trace": {
@@ -25,7 +25,7 @@
       "transport": null,
       "geography": null,
       "source_locations": [
-        "harness/knowledge/inputs/meter.md#L1-L2"
+        "workspace/input/knowledge/uploads/meter.md#L1-L2"
       ],
       "extraction_status": "extracted",
       "source_trace": {
@@ -47,7 +47,7 @@
         },
         "tool_ref": {
           "tool": "read",
-          "output_path": "harness/knowledge/inputs/meter.md",
+          "output_path": "workspace/input/knowledge/uploads/meter.md",
           "locator": "#L1-L2"
         }
       }
