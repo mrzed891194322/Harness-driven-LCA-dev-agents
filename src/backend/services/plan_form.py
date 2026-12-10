@@ -106,9 +106,9 @@ def _section_plan_item(section_id: str) -> PlanItem | None:
     if key == "study-sec-place":
         return PlanItem(title="地域与时间", content="")
     if key == "study-sec-database":
-        return PlanItem(type="database", enable=True, title=SPECIAL_TITLES["database"])
+        return PlanItem(type="database", enable=False, title=SPECIAL_TITLES["database"])
     if key == "study-sec-lcia":
-        return PlanItem(type="lcia", enable=True, title=SPECIAL_TITLES["lcia"], content="")
+        return PlanItem(type="lcia", enable=False, title=SPECIAL_TITLES["lcia"], content="")
     if key == "study-sec-impact":
         return PlanItem(title="关注的环境影响", content="")
     if key == "study-sec-special":
@@ -138,8 +138,8 @@ def items_for_template(root: Path, template_id: str) -> tuple[PlanItem, ...]:
             PlanItem(title="计算基准（功能单位）", content=""),
             PlanItem(title="生命周期范围", content=""),
             PlanItem(title="地域与时间", content=""),
-            PlanItem(type="database", enable=True, title=SPECIAL_TITLES["database"]),
-            PlanItem(type="lcia", enable=True, title=SPECIAL_TITLES["lcia"], content=""),
+            PlanItem(type="database", enable=False, title=SPECIAL_TITLES["database"]),
+            PlanItem(type="lcia", enable=False, title=SPECIAL_TITLES["lcia"], content=""),
             PlanItem(title="关注的环境影响", content=""),
             PlanItem(title="特殊要求", content=""),
         )
@@ -526,12 +526,11 @@ def list_references(root: Path) -> list[dict[str, object]]:
             if not _is_reference_file(folder, path):
                 continue
             relative = path.relative_to(folder).as_posix()
-            note_key = _note_key(ref_type, relative)
             rows.append(
                 _reference_record(
                     path,
                     relative,
-                    notes.get(note_key, notes.get(relative, "") if ref_type == "knowledge" else ""),
+                    _lookup_note(notes, ref_type, relative),
                     ref_type,
                 )
             )
@@ -572,8 +571,7 @@ def save_references(
         temporary = path.with_name(path.name + ".uploading")
         temporary.write_bytes(data)
         temporary.replace(path)
-        note_key = _note_key(ref_type, relative)
-        saved.append(_reference_record(path, relative, notes.get(note_key, ""), ref_type))
+        saved.append(_reference_record(path, relative, _lookup_note(notes, ref_type, relative), ref_type))
     return saved
 
 
@@ -585,12 +583,9 @@ def save_reference_note(root: Path, filename: str, note: str, *, ref_type: str |
     notes = _read_notes(root)
     note_key = _note_key(ref_type, relative)
     text = note.strip()
+    _clear_note_keys(notes, ref_type, relative)
     if text:
         notes[note_key] = text
-    else:
-        notes.pop(note_key, None)
-        if ref_type == "knowledge":
-            notes.pop(relative, None)
     _write_notes(root, notes)
     return _reference_record(path, relative, notes.get(note_key, ""), ref_type)
 
@@ -603,8 +598,7 @@ def save_reference_type(root: Path, filename: str, ref_type: str, *, current_typ
     current, path, relative = located
     if current == target:
         notes = _read_notes(root)
-        note_key = _note_key(current, relative)
-        return _reference_record(path, relative, notes.get(note_key, ""), current)
+        return _reference_record(path, relative, _lookup_note(notes, current, relative), current)
     dest = _reference_path(root, relative, ref_type=target)
     if dest.exists():
         raise PlanFormError(f"不能改为「{target}」：目标位置已有同名文件")
@@ -613,10 +607,7 @@ def save_reference_type(root: Path, filename: str, ref_type: str, *, current_typ
     folder = _storage_dir(root, current)
     _prune_empty_dirs(folder, path.parent)
     notes = _read_notes(root)
-    old_key = _note_key(current, relative)
-    note = notes.pop(old_key, None)
-    if current == "knowledge":
-        note = notes.pop(relative, note)
+    note = _pop_note(notes, current, relative)
     if note:
         notes[_note_key(target, relative)] = note
     _write_notes(root, notes)
@@ -653,11 +644,7 @@ def delete_reference(root: Path, filename: str, *, ref_type: str | None = None) 
         path.unlink()
     _prune_empty_dirs(folder, path.parent)
     notes = _read_notes(root)
-    note_key = _note_key(ref_type, relative)
-    if note_key in notes:
-        notes.pop(note_key, None)
-    if ref_type == "knowledge" and relative in notes:
-        notes.pop(relative, None)
+    _clear_note_keys(notes, ref_type, relative)
     _write_notes(root, notes)
 
 
@@ -704,9 +691,44 @@ def _reference_record(path: Path, relative: str, note: str, ref_type: str) -> di
 
 
 def _note_key(ref_type: str, relative: str) -> str:
+    """Key in reference-notes.json: path relative to workspace/input/ after copy."""
+    rel = relative.replace("\\", "/").lstrip("/")
     if ref_type == DEFAULT_REFERENCE_TYPE:
-        return relative
-    return f"{ref_type}/{relative}"
+        return f"knowledge/uploads/{rel}"
+    if ref_type == PREVIOUS_REFERENCE_TYPE:
+        return f"previous/{rel}"
+    return f"{ref_type}/{rel}"
+
+
+def _legacy_note_keys(ref_type: str, relative: str) -> tuple[str, ...]:
+    """Older note keys still accepted when reading staging notes."""
+    if ref_type == DEFAULT_REFERENCE_TYPE:
+        # Pre-migration: knowledge notes were keyed relative to uploads/ only.
+        return (relative.replace("\\", "/").lstrip("/"),)
+    return ()
+
+
+def _lookup_note(notes: dict[str, str], ref_type: str, relative: str) -> str:
+    key = _note_key(ref_type, relative)
+    if key in notes:
+        return notes[key]
+    for legacy in _legacy_note_keys(ref_type, relative):
+        if legacy in notes:
+            return notes[legacy]
+    return ""
+
+
+def _clear_note_keys(notes: dict[str, str], ref_type: str, relative: str) -> None:
+    notes.pop(_note_key(ref_type, relative), None)
+    for legacy in _legacy_note_keys(ref_type, relative):
+        notes.pop(legacy, None)
+
+
+def _pop_note(notes: dict[str, str], ref_type: str, relative: str) -> str | None:
+    note = notes.pop(_note_key(ref_type, relative), None)
+    for legacy in _legacy_note_keys(ref_type, relative):
+        note = notes.pop(legacy, note)
+    return note
 
 
 def _storage_dir_raw(root: Path, ref_type: str) -> Path:

@@ -11,7 +11,7 @@ import type { StudyWork } from "./study-form";
 import { apiFetch } from "../../lib/api";
 import { label } from "../../lib/labels";
 import { PromptModal, type PreviewAgent } from "./injection-preview";
-import { workflowForMode, type WorkflowCard } from "../../lib/workflow-cards";
+import { nodeDispatchBudget, workflowForMode, type WorkflowCard } from "../../lib/workflow-cards";
 import { useLocale } from "../../lib/i18n/locale-context";
 import { translate } from "../../lib/i18n/messages";
 import { uiLang } from "../../lib/run-status";
@@ -134,7 +134,7 @@ export function PreviewBoard({
                   <div className="preview-stage-head">
                     <span>{String(index + 1).padStart(2, "0")}</span>
                     <strong>{node.title || node.id}</strong>
-                    <small>{t("preview.maxRounds", { n: node.max_rounds })}</small>
+                    <small>{t("preview.maxRounds", { n: nodeDispatchBudget(node) ?? "—" })}</small>
                   </div>
                   <ul>
                     {Object.keys(node.agents).map((name) => (

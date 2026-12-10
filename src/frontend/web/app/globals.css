@@ -2092,6 +2092,70 @@ input.study-area.study-line {
   scroll-margin-top: 8px;
 }
 
+.study-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.92rem;
+  cursor: pointer;
+}
+
+.study-toggle-title {
+  margin-top: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 650;
+  color: inherit;
+}
+
+.study-toggle input {
+  accent-color: var(--accent);
+}
+
+.study-openlca-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #f7f8f6;
+  display: grid;
+  gap: 14px;
+}
+
+.study-openlca-field h4 {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 650;
+}
+
+.study-openlca-field > p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.study-openlca-field > select,
+.study-openlca-field > input[type="text"] {
+  width: 100%;
+  margin-top: 10px;
+  color: var(--ink);
+}
+
+.study-openlca-field > input.study-area.study-line {
+  margin-top: 10px;
+}
+
 .study-nav {
   list-style: none;
   margin: 12px 0 0;

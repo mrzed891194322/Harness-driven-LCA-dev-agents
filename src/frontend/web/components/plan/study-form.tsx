@@ -6,6 +6,7 @@ import { Eraser } from "lucide-react";
 import { apiFetch } from "../../lib/api";
 import {
   emptyPlanFields,
+  ensureOpenlcaItems,
   filterValidItems,
   isSpecialItem,
   itemContent,
@@ -41,34 +42,72 @@ export type StudyWork = {
   plan: PlanFields;
 };
 
-function visibleItems(items: PlanItem[]): { item: PlanItem; index: number }[] {
+/** Form / nav blocks: text items + one openLCA host (database); lcia is nested. */
+function studyBlocks(items: PlanItem[]): { item: PlanItem; index: number }[] {
   return items
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => !isSpecialItem(item) || item.enable);
+    .filter(({ item }) => !(isSpecialItem(item) && item.type === "lcia"));
 }
 
-function buildWork(plan: PlanFields, databaseLabel: string): StudyWork {
-  const legalPlan: PlanFields = { ...plan, items: filterValidItems(plan.items) };
-  const rows = visibleItems(legalPlan.items).map(({ item, index }, order) => {
-    const label = `${order + 1} ${itemTitle(item)}`;
-    let value = itemContent(item);
+function buildWork(plan: PlanFields, databaseLabel: string, useDbLabel: string, unusedLabel: string): StudyWork {
+  const legalPlan: PlanFields = { ...plan, items: ensureOpenlcaItems(filterValidItems(plan.items)) };
+  const rows: WorkRow[] = [];
+  let order = 0;
+  legalPlan.items.forEach((item, index) => {
+    if (isSpecialItem(item) && item.type === "lcia") return;
     if (isSpecialItem(item) && item.type === "database") {
-      value = databaseLabel;
+      order += 1;
+      const lcia = legalPlan.items.find((entry) => isSpecialItem(entry) && entry.type === "lcia");
+      if (!item.enable) {
+        rows.push({
+          id: `item-${index}`,
+          label: `${order} ${useDbLabel}`,
+          value: unusedLabel,
+          required: false,
+          gaps: [],
+        });
+        return;
+      }
+      const manual = itemContent(item).trim();
+      rows.push({
+        id: `item-${index}`,
+        label: `${order} ${itemTitle(item)}`,
+        value: manual || databaseLabel,
+        required: false,
+        gaps: [],
+      });
+      if (lcia && isSpecialItem(lcia)) {
+        order += 1;
+        const lciaIndex = legalPlan.items.indexOf(lcia);
+        const value = itemContent(lcia);
+        rows.push({
+          id: `item-${lciaIndex}`,
+          label: `${order} ${itemTitle(lcia)}`,
+          value,
+          required: true,
+          gaps: value.trim() ? [] : [itemTitle(lcia)],
+        });
+      }
+      return;
     }
+    order += 1;
+    const value = itemContent(item);
     const empty = !value.trim();
-    return {
+    const title = itemTitle(item);
+    const optional = title.includes("特殊") || title.includes("环境影响");
+    rows.push({
       id: `item-${index}`,
-      label,
+      label: `${order} ${title}`,
       value,
-      required: !(isSpecialItem(item) ? false : item.title.includes("特殊") || item.title.includes("环境影响")),
-      gaps: empty && !(itemTitle(item).includes("特殊") || itemTitle(item).includes("环境影响")) ? [itemTitle(item)] : [],
-    };
+      required: !optional,
+      gaps: empty && !optional ? [title] : [],
+    });
   });
   return { rows, plan: legalPlan };
 }
 
 export function emptyStudyWork(): StudyWork {
-  return buildWork(emptyPlanFields(), "");
+  return buildWork(emptyPlanFields(), "", "是否使用LCA数据库", "未使用");
 }
 
 function scrollContainer(main: HTMLElement) {
@@ -87,7 +126,7 @@ export function StudyForm({
   source: PlanFields;
   sourceKey: number;
   onWork?: (work: StudyWork) => void;
-  /** Kept for parent wiring; items come from uploaded / saved plan. */
+  /** Kept for parent wiring; openLCA block is template-independent. */
   templateId?: string;
   templateSections?: PlanTemplateSection[];
 }) {
@@ -117,7 +156,7 @@ export function StudyForm({
     void refreshOpenLca();
   }, []);
 
-  const shown = visibleItems(plan.items);
+  const shown = studyBlocks(plan.items);
 
   useEffect(() => {
     const root = mainRef.current;
@@ -163,21 +202,32 @@ export function StudyForm({
         }
         return { ...item, ...partial, title: (partial as PlanTextPatch).title ?? item.title } as PlanItem;
       });
-      return { ...prev, items };
+      return { ...prev, items: ensureOpenlcaItems(items) };
     });
   }
 
   type PlanTextPatch = { title?: string; content?: string };
 
+  function setOpenlcaEnabled(next: boolean) {
+    setPlan((prev) => ({
+      ...prev,
+      items: ensureOpenlcaItems(
+        prev.items.map((item) => (isSpecialItem(item) ? { ...item, enable: next } : item)),
+      ),
+    }));
+  }
+
   function clearPlan() {
     setPlan((prev) => ({
       ...prev,
-      items: prev.items.map((item) => {
-        if (isSpecialItem(item)) {
-          return item.type === "lcia" ? { ...item, content: "" } : { ...item };
-        }
-        return { ...item, content: "" };
-      }),
+      items: ensureOpenlcaItems(
+        prev.items.map((item) => {
+          if (isSpecialItem(item)) {
+            return { ...item, content: "" };
+          }
+          return { ...item, content: "" };
+        }),
+      ),
     }));
   }
 
@@ -196,20 +246,13 @@ export function StudyForm({
     (openlcaOk ? t("study.dbConnectedNoName") : openlcaOk === false ? t("study.disconnected") : t("study.reading"));
 
   useEffect(() => {
-    // Persist live database name into the special item content for save/preview.
-    const nextItems = plan.items.map((item) => {
-      if (isSpecialItem(item) && item.type === "database" && item.enable) {
-        return { ...item, content: databaseName };
-      }
-      return item;
-    });
-    const nextPlan = { ...plan, template_id: templateId || plan.template_id, items: nextItems };
-    const work = buildWork(nextPlan, databaseLabel);
+    const nextPlan = { ...plan, template_id: templateId || plan.template_id, items: ensureOpenlcaItems(plan.items) };
+    const work = buildWork(nextPlan, databaseLabel, t("study.useDb"), t("study.dbUnused"));
     const json = JSON.stringify(work);
     if (json === lastWorkJson.current) return;
     lastWorkJson.current = json;
     onWorkRef.current?.(work);
-  }, [plan, databaseLabel, databaseName, templateId]);
+  }, [plan, databaseLabel, templateId, t]);
 
   return (
     <div className="plan-study">
@@ -218,60 +261,83 @@ export function StudyForm({
           const id = `item-${index}`;
           const title = itemTitle(item);
           if (isSpecialItem(item) && item.type === "database") {
+            const lciaIndex = plan.items.findIndex((entry) => isSpecialItem(entry) && entry.type === "lcia");
+            const lciaItem = lciaIndex >= 0 ? plan.items[lciaIndex] : null;
             return (
               <section className="study-block" id={id} key={id}>
                 <div className="study-block-head">
                   <h3>
                     <span className="study-num">{order + 1}</span>
-                    {title}
+                    <label className="study-toggle study-toggle-title">
+                      <input
+                        type="checkbox"
+                        checked={item.enable}
+                        aria-controls={item.enable ? `${id}-openlca-panel` : undefined}
+                        aria-expanded={item.enable}
+                        onChange={(event) => setOpenlcaEnabled(event.target.checked)}
+                      />
+                      <span>{t("study.useDb")}</span>
+                    </label>
+                    <em>{t("study.useDbHint")}</em>
                   </h3>
-                  <span className={`study-link${openlcaOk ? " on" : ""}`}>
-                    {checking ? t("study.checking") : openlcaOk ? t("study.olcaOk") : t("study.olcaDown")}
-                    <button type="button" onClick={() => void refreshOpenLca()} disabled={checking}>
-                      {t("study.refresh")}
-                    </button>
-                  </span>
                 </div>
-                <p>{t("study.dbChangeHint")}</p>
-                <input
-                  className="study-locked"
-                  type="text"
-                  readOnly
-                  aria-readonly="true"
-                  aria-label={title}
-                  value={databaseLabel}
-                />
-              </section>
-            );
-          }
-          if (isSpecialItem(item) && item.type === "lcia") {
-            return (
-              <section className="study-block" id={id} key={id}>
-                <div className="study-block-head">
-                  <h3>
-                    <span className="study-num">{order + 1}</span>
-                    {title || SPECIAL_TITLES.lcia}
-                  </h3>
-                  <span className={`study-link${openlcaOk ? " on" : ""}`}>
-                    {checking ? t("study.checking") : openlcaOk ? t("study.olcaOk") : t("study.olcaDown")}
-                    <button type="button" onClick={() => void refreshOpenLca()} disabled={checking}>
-                      {t("study.refresh")}
-                    </button>
-                  </span>
-                </div>
-                <p>{t("study.lciaHelp")}</p>
-                <select
-                  aria-label={t("study.method")}
-                  value={item.content || ""}
-                  onChange={(event) => patchItem(index, { content: event.target.value })}
-                >
-                  <option value="">{t("study.pickMethod")}</option>
-                  {LCIA_METHODS.map((method) => (
-                    <option key={method} value={method}>
-                      {method}
-                    </option>
-                  ))}
-                </select>
+                {item.enable ? (
+                  <div className="study-openlca-panel" id={`${id}-openlca-panel`} role="region" aria-label={t("study.openlcaOptions")}>
+                    <div className="study-openlca-field">
+                      <div className="study-block-head">
+                        <h4>{SPECIAL_TITLES.database}</h4>
+                        <span className={`study-link${openlcaOk ? " on" : ""}`}>
+                          {checking ? t("study.checking") : openlcaOk ? t("study.olcaOk") : t("study.olcaDown")}
+                          <button type="button" onClick={() => void refreshOpenLca()} disabled={checking}>
+                            {t("study.refresh")}
+                          </button>
+                        </span>
+                      </div>
+                      <p>{t("study.dbChangeHint")}</p>
+                      {databaseName ? (
+                        <input
+                          className="study-locked"
+                          type="text"
+                          readOnly
+                          aria-readonly="true"
+                          aria-label={t("study.dbConnectedName")}
+                          value={databaseName}
+                        />
+                      ) : null}
+                    </div>
+                    <div className="study-openlca-field">
+                      <h4>{SPECIAL_TITLES.lcia}</h4>
+                      <p>{t("study.lciaHelp")}</p>
+                      <select
+                        aria-label={t("study.method")}
+                        value={lciaItem && isSpecialItem(lciaItem) ? lciaItem.content || "" : ""}
+                        onChange={(event) => {
+                          if (lciaIndex < 0) return;
+                          patchItem(lciaIndex, { content: event.target.value, enable: true });
+                        }}
+                      >
+                        <option value="">{t("study.pickMethod")}</option>
+                        {LCIA_METHODS.map((method) => (
+                          <option key={method} value={method}>
+                            {method}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="study-openlca-field">
+                      <h4>{t("study.dbManual")}</h4>
+                      <p>{t("study.dbManualHelp")}</p>
+                      <input
+                        className="study-area study-line"
+                        type="text"
+                        aria-label={t("study.dbManual")}
+                        placeholder={t("study.dbManualPh")}
+                        value={item.content || ""}
+                        onChange={(event) => patchItem(index, { content: event.target.value, enable: true })}
+                      />
+                    </div>
+                  </div>
+                ) : null}
               </section>
             );
           }
@@ -307,7 +373,18 @@ export function StudyForm({
             {shown.map(({ item, index }, order) => {
               const id = `item-${index}`;
               let summary = itemContent(item);
-              if (isSpecialItem(item) && item.type === "database") summary = databaseLabel;
+              let label = itemTitle(item);
+              if (isSpecialItem(item) && item.type === "database") {
+                label = t("study.useDb");
+                if (!item.enable) {
+                  summary = t("study.dbUnused");
+                } else {
+                  const lcia = plan.items.find((entry) => isSpecialItem(entry) && entry.type === "lcia");
+                  const method = lcia && isSpecialItem(lcia) ? itemContent(lcia) : "";
+                  const manual = itemContent(item).trim();
+                  summary = [manual || databaseLabel, method].filter(Boolean).join(" · ");
+                }
+              }
               return (
                 <li key={id}>
                   <button
@@ -318,7 +395,7 @@ export function StudyForm({
                   >
                     <strong>
                       <span className="study-num">{order + 1}</span>
-                      {itemTitle(item)}
+                      {label}
                     </strong>
                     <span className={summary ? undefined : "is-empty"}>{summary || t("study.unfilled")}</span>
                   </button>

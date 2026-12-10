@@ -59,6 +59,7 @@ from backend.services.plan_form import (
     PlanFormError,
     delete_reference,
     import_plan_bytes,
+    items_for_template,
     list_references,
     read_plan_document,
     save_plan,
@@ -965,9 +966,13 @@ def plan_templates() -> dict[str, Any]:
 @app.get("/api/plan/templates/{template_id}")
 def plan_template_detail(template_id: str) -> dict[str, Any]:
     try:
-        return get_plan_template(PROJECT_ROOT, template_id)
+        detail = get_plan_template(PROJECT_ROOT, template_id)
     except PlanTemplateError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    tid = str(detail.get("id") or template_id)
+    items = [item.as_dict() for item in items_for_template(PROJECT_ROOT, tid)]
+    detail["fields"] = {"template_id": tid, "items": items}
+    return detail
 
 
 @app.post("/api/plan/import")
