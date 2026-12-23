@@ -1,4 +1,4 @@
-"""Deterministic Markdown projection of the three authority inputs."""
+"""Deterministic Markdown projection of the approved results, analysis and report."""
 
 import hashlib
 import json
@@ -74,7 +74,7 @@ def render_full(inputs):
             ["情景", "功能单位", "参考流与单位", "amount", "条目", "换算依据"],
             [
                 (
-                    r["case"],
+                    r["case"] + ("/" + r["scenario"] if "scenario" in r else ""),
                     r["functional_unit"],
                     r["reference_flow"] + " " + r["unit"],
                     _fmt_num(r["amount"]),
@@ -143,6 +143,23 @@ def render_full(inputs):
         discussion([r])
     discussion(report["sensitivity"])
     section(6, "解释、限制与未解决项")
+    if analysis := inputs.get("analysis_json"):
+        parts.extend([
+            "### 情景解释与质量评价",
+            _table(
+                ["案例", "情景", "产品系统", "解释", "证据", "依据类型"],
+                [(r["case"], r["scenario"], r["product_system"], r["interpretation"],
+                  r["evidence"], r["provenance"]) for r in analysis["cases"]],
+            ),
+            _table(
+                ["评价维度", "审核结果"],
+                [(label, analysis["quality"][key]) for label, key in (
+                    ("完整性", "completeness"), ("一致性", "consistency"),
+                    ("敏感性", "sensitivity"), ("不确定性", "uncertainty"))],
+            ),
+            "上游结论：" + analysis["conclusions"],
+            "适用限制：" + analysis["limitations"],
+        ])
     parts.append(report["limitations_and_uncertainty"])
     for r in report["hotspots_and_contributions"]:
         parts.append(
@@ -191,8 +208,8 @@ def render_full(inputs):
     trailer = dict(
         body_sha256=_sha(body.encode()),
         inputs={k: _sha(_canonical(v)) for k, v in inputs.items()},
-        renderer="lca-report-md@1.0.0",
+        renderer="lca-report-md@2.0.0",
         renderer_sha256=_sha(Path(__file__).read_bytes()),
-        schema_version="1.0.0",
+        schema_version="3.0.0",
     )
     return body + "<!-- harness-render " + _canonical(trailer).decode() + " -->\n"

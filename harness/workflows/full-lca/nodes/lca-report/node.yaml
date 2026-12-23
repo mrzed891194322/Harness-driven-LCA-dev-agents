@@ -1,21 +1,17 @@
 id: lca-report
-title: LCA计算与报告
-requires: [bom/bom.json, mapping/mapping.json, mapping/LCI]
+title: 报告生成与交付
+requires: [bom/bom.json, bom/bom.md, mapping/mapping.json, mapping/LCI, mapping/model-validation.json, report/calculation-plan.json, report/results.json, report/raw, report/analysis.json]
 produces:
   spec: lca-report
   slots:
     report_json: report/lca_report.json
     report_md: report/lca_report.md
-    calc_plan: report/calculation-plan.json
-    results: report/results.json
-    raw_dir: report/raw
 inject:
   - rules/delivery/provenance.yaml
   - rules/lca/method.yaml
-  - rules/lca/interpretation.yaml
-  - rules/lca/openlca.yaml
+  - rules/lca/report.yaml
 redo:
-  may_redo: [lca-bom, lca-mapping]
+  may_redo: [lca-bom, lca-mapping, lca-analysis]
 budget:
   max_dispatches: 10
   max_rework: 3

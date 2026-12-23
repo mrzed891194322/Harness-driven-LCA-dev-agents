@@ -200,7 +200,7 @@ def _topologically_sort_process_items(
     for item in processes:
         consumer_id = item["id"]
         for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
                 continue
             provider_id = _exchange_provider_id(exchange)
             if not provider_id or provider_id not in process_ids:
@@ -303,8 +303,12 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
     foreground_flow_ids = {
         item["id"] for item in inventory if item["entity_type"] == "Flow"
     }
+    foreground_flow_types = _foreground_flow_types(inventory)
     foreground_process_ids = _foreground_process_ids(inventory)
     foreground_outputs: dict[str, set[str]] = {
+        process_id: set() for process_id in foreground_process_ids
+    }
+    foreground_waste_inputs: dict[str, set[str]] = {
         process_id: set() for process_id in foreground_process_ids
     }
 
@@ -354,9 +358,14 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
                 continue
             flow = exchange.get("flow")
             flow_id = flow.get("@id") if isinstance(flow, dict) else None
+            flow_type = (
+                foreground_flow_types.get(flow_id)
+                if isinstance(flow_id, str)
+                else None
+            )
             if exchange.get("isQuantitativeReference") is True:
                 quantitative_references.append(index)
-                if is_input is not False:
+                if is_input is not False and flow_type != "WASTE_FLOW":
                     errors.append(
                         f"{item['path']}: exchanges[{index}] quantitative "
                         "reference must be an output exchange"
@@ -368,6 +377,8 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
                     )
             if is_input is False and isinstance(flow_id, str):
                 foreground_outputs[item["id"]].add(flow_id)
+            if is_input is True and isinstance(flow_id, str) and flow_type == "WASTE_FLOW":
+                foreground_waste_inputs[item["id"]].add(flow_id)
         if len(quantitative_references) != 1:
             errors.append(
                 f"{item['path']}: Process requires exactly one output exchange "
@@ -379,13 +390,50 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
         if item["entity_type"] != "Process":
             continue
         for index, exchange in enumerate(item["data"].get("exchanges", []), start=1):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
+                continue
+            is_input = exchange.get("isInput")
+            if not isinstance(is_input, bool):
                 continue
             flow = exchange.get("flow")
             flow_id = flow.get("@id") if isinstance(flow, dict) else None
             provider = exchange.get("defaultProvider")
             provider_id = provider.get("@id") if isinstance(provider, dict) else None
             if flow_id not in foreground_flow_ids:
+                continue
+            flow_type = foreground_flow_types.get(flow_id)
+            if flow_type == "WASTE_FLOW":
+                if is_input is True:
+                    if provider_id:
+                        errors.append(
+                            f"{item['path']}: exchanges[{index}] foreground waste flow "
+                            f"{flow_id} with defaultProvider must be an output exchange "
+                            "(isInput: false), not an input (isInput: true)"
+                        )
+                    continue
+                if not provider_id:
+                    continue
+                if isinstance(provider, dict) and provider.get("@type") != "Process":
+                    errors.append(
+                        f"{item['path']}: exchanges[{index}].defaultProvider must "
+                        "reference @type Process"
+                    )
+                if provider_id not in foreground_process_ids:
+                    continue
+                if flow_id not in foreground_waste_inputs.get(provider_id, set()):
+                    errors.append(
+                        f"{item['path']}: exchanges[{index}].defaultProvider "
+                        f"Process {provider_id} 未以废物输入接收前景废物流 {flow_id}；"
+                        "请核对废物处理 provider 过程的输入 exchange 与废物流一致"
+                    )
+                continue
+            if is_input is not True:
+                if provider_id:
+                    errors.append(
+                        f"{item['path']}: exchanges[{index}] foreground {flow_type or 'product'} flow "
+                        f"{flow_id} with defaultProvider must be an input exchange "
+                        "(isInput: true), not an output (isInput: false)"
+                    )
                 continue
             if not provider_id:
                 errors.append(
@@ -509,6 +557,17 @@ def _foreground_flow_ids(inventory: list[dict[str, Any]]) -> set[str]:
     return {item["id"] for item in inventory if item["entity_type"] == "Flow"}
 
 
+def _foreground_flow_types(inventory: list[dict[str, Any]]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for item in inventory:
+        if item["entity_type"] != "Flow":
+            continue
+        flow_type = item["data"].get("flowType")
+        if isinstance(flow_type, str) and flow_type:
+            result[item["id"]] = flow_type.strip().upper()
+    return result
+
+
 def _is_technosphere_input(
     exchange: dict[str, Any], foreground_flow_ids: set[str]
 ) -> bool:
@@ -554,8 +613,9 @@ def _foreground_technosphere_missing_providers(
     inventory: list[dict[str, Any]],
     process_ids: list[str],
 ) -> list[str]:
-    """Foreground-flow technosphere inputs that lack defaultProvider."""
+    """Foreground-flow technosphere product inputs that lack defaultProvider."""
     foreground_flow_ids = _foreground_flow_ids(inventory)
+    foreground_flow_types = _foreground_flow_types(inventory)
     allowed = set(process_ids)
     missing: list[str] = []
     for item in inventory:
@@ -567,6 +627,8 @@ def _foreground_technosphere_missing_providers(
                 continue
             flow_id = _exchange_flow_id(exchange)
             if flow_id not in foreground_flow_ids:
+                continue
+            if foreground_flow_types.get(flow_id) == "WASTE_FLOW":
                 continue
             if not _exchange_provider_id(exchange):
                 missing.append(f"{path}: exchanges[{index}]")
@@ -580,28 +642,39 @@ def _preflight_foreground_provider_reference_errors(
 ) -> list[str]:
     """Offline checks for foreground defaultProvider references in LCI JSON."""
     foreground_process_ids = _foreground_process_ids(inventory)
+    foreground_flow_types = _foreground_flow_types(inventory)
     background_ids = background_process_ids or set()
     foreground_outputs: dict[str, set[str]] = {
+        process_id: set() for process_id in foreground_process_ids
+    }
+    foreground_waste_inputs: dict[str, set[str]] = {
         process_id: set() for process_id in foreground_process_ids
     }
     for item in inventory:
         if item["entity_type"] != "Process":
             continue
         for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is True:
+            if not isinstance(exchange, dict):
                 continue
-            if exchange.get("isQuantitativeReference") is True:
-                flow = exchange.get("flow")
-                flow_id = flow.get("@id") if isinstance(flow, dict) else None
-                if isinstance(flow_id, str) and flow_id:
+            flow = exchange.get("flow")
+            flow_id = flow.get("@id") if isinstance(flow, dict) else None
+            if not isinstance(flow_id, str) or not flow_id:
+                continue
+            if exchange.get("isInput") is not True:
+                if exchange.get("isQuantitativeReference") is True:
                     foreground_outputs[item["id"]].add(flow_id)
+            elif foreground_flow_types.get(flow_id) == "WASTE_FLOW":
+                foreground_waste_inputs[item["id"]].add(flow_id)
     errors: list[str] = []
     foreground_flow_ids = _foreground_flow_ids(inventory)
     for item in inventory:
         if item["entity_type"] != "Process":
             continue
         for index, exchange in enumerate(item["data"].get("exchanges", []), start=1):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
+                continue
+            is_input = exchange.get("isInput")
+            if not isinstance(is_input, bool):
                 continue
             flow = exchange.get("flow")
             flow_id = flow.get("@id") if isinstance(flow, dict) else None
@@ -613,8 +686,19 @@ def _preflight_foreground_provider_reference_errors(
                 continue
             if not provider_id:
                 continue
+            flow_type = foreground_flow_types.get(flow_id)
             if provider_id in foreground_process_ids:
-                if flow_id not in foreground_outputs.get(provider_id, set()):
+                if flow_type == "WASTE_FLOW":
+                    if is_input is False and flow_id not in foreground_waste_inputs.get(
+                        provider_id, set()
+                    ):
+                        errors.append(
+                            f"{item['path']}: exchanges[{index}] 前景废物处理 provider Process "
+                            f"{provider_id} 未以输入交换接收废物流 {flow_id}"
+                        )
+                elif is_input is True and flow_id not in foreground_outputs.get(
+                    provider_id, set()
+                ):
                     errors.append(
                         f"{item['path']}: exchanges[{index}] 前景 provider Process "
                         f"{provider_id} 未以定量参考输出流 {flow_id}"
@@ -634,9 +718,10 @@ def _exchange_needs_foreground_provider_repair(
     *,
     flow_id: str,
     provider_id: str,
+    is_input: bool = True,
 ) -> bool:
     for exchange in list(getattr(saved, "exchanges", None) or []):
-        if getattr(exchange, "is_input", None) is not True:
+        if getattr(exchange, "is_input", None) is not is_input:
             continue
         ex_flow = getattr(getattr(exchange, "flow", None), "id", None)
         if ex_flow != flow_id:
@@ -658,9 +743,12 @@ def _repair_foreground_process_providers(
         if item["entity_type"] != "Process":
             continue
         process_id = item["id"]
-        expected: list[tuple[str, str]] = []
+        expected: list[tuple[str, str, bool]] = []
         for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
+                continue
+            is_input = exchange.get("isInput")
+            if not isinstance(is_input, bool):
                 continue
             flow = exchange.get("flow") or {}
             flow_id = flow.get("@id")
@@ -672,7 +760,7 @@ def _repair_foreground_process_providers(
                 or provider_id not in foreground_process_ids
             ):
                 continue
-            expected.append((flow_id, provider_id))
+            expected.append((flow_id, provider_id, is_input))
         if not expected:
             continue
         saved = client.get(olca_schema.Process, process_id)
@@ -693,9 +781,9 @@ def _repair_foreground_process_providers(
             continue
         needs_repair = any(
             _exchange_needs_foreground_provider_repair(
-                saved, flow_id=flow_id, provider_id=provider_id
+                saved, flow_id=flow_id, provider_id=provider_id, is_input=is_input
             )
-            for flow_id, provider_id in expected
+            for flow_id, provider_id, is_input in expected
         )
         if not needs_repair:
             continue
@@ -708,9 +796,9 @@ def _repair_foreground_process_providers(
                 f"修复 defaultProvider 后无法读回 Process {process_id} ({item['path']})"
             )
             continue
-        for flow_id, provider_id in expected:
+        for flow_id, provider_id, is_input in expected:
             if _exchange_needs_foreground_provider_repair(
-                saved_after, flow_id=flow_id, provider_id=provider_id
+                saved_after, flow_id=flow_id, provider_id=provider_id, is_input=is_input
             ):
                 errors.append(
                     f"Process {process_id} ({item['name']}) 交换 flow={flow_id} "

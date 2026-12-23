@@ -131,7 +131,7 @@ def _rel(path: Path, base: Path | None) -> str:
     return path.relative_to(base).as_posix() if base and path.is_relative_to(base) else path.name
 
 
-def _derived_findings(root: Path, spec: ProductSpec, outputs: dict[str, Path]) -> list[Finding]:
+def _derived_findings(root: Path, spec: ProductSpec, outputs: dict[str, Path], inputs: dict[str, Path | None]) -> list[Finding]:
     from harness.tools.shared.spec_runtime.render_check import render_consistency
 
     findings: list[Finding] = []
@@ -139,7 +139,7 @@ def _derived_findings(root: Path, spec: ProductSpec, outputs: dict[str, Path]) -
         if meta.get("role") != "derived" or slot not in outputs:
             continue
         try:
-            findings.extend(render_consistency(root, spec, slot, outputs))
+            findings.extend(render_consistency(root, spec, slot, {**inputs, **outputs}))
         except Exception as exc:  # noqa: BLE001 — surface as a finding
             findings.append(Finding("render_invalid", "block", f"{slot}: {exc}"))
     return findings
@@ -182,12 +182,21 @@ def run_checks(root: Path, spec: ProductSpec, ctx: ProductCheckContext) -> list[
 def check_product(root: Path, spec: ProductSpec, *, outputs: dict[str, Path], inputs: dict[str, Path | None] | None = None,
                   workspace: Path | None = None, repo_root: Path | None = None, checks: bool = True) -> GateResult:
     """Schema + shape + derived consistency for every slot, then the package checks (when the shape passes)."""
+    # Older offline callers passed all files in one map. Inputs never enter the output digest.
+    inputs = dict(inputs or {})
+    outputs = dict(outputs)
+    for key in spec.inputs:
+        if key in outputs:
+            inputs.setdefault(key, outputs.pop(key))
     missing = [s for s in spec.required_slots() if s not in outputs]
     base = (Path(workspace) / "artifacts") if workspace else None
     findings = [Finding("slot_unbound", "block", f"产物槽位未绑定路径：{s}") for s in missing]
+    for key, meta in spec.inputs.items():
+        if not meta.get("optional") and (not inputs.get(key) or not inputs[key].exists()):
+            findings.append(Finding("input_unbound", "block", f"缺少上游产物：{key}"))
     findings.extend(_schema_findings(root, spec, outputs, base))
     if not findings:
-        findings.extend(_derived_findings(root, spec, outputs))
+        findings.extend(_derived_findings(root, spec, outputs, inputs or {}))
     if checks and not findings:
         ctx = build_context(spec, outputs, dict(inputs or {}), workspace=workspace, repo_root=repo_root or root)
         findings.extend(run_checks(root, spec, ctx))

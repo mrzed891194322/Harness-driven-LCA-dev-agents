@@ -25,7 +25,15 @@ def render(work, slot):
     block = spec.render[name]
     inputs = {}
     for key in block["inputs"]:
-        _, _, src = slot_target(work, key)
+        if key in spec.inputs:
+            ref = work.context.get("inputs", {}).get(key)
+            if not ref and spec.inputs[key].get("optional"):
+                continue
+            if not ref:
+                raise ValueError(f"missing upstream input {key!r}")
+            src = Path(ref)
+        else:
+            _, _, src = slot_target(work, key)
         if not work.guard.can_read(src.relative_to(work.guard.repo) if src.is_relative_to(work.guard.repo) else src):
             raise PermissionError(src)
         inputs[key] = json.loads(src.read_text(encoding="utf-8"))

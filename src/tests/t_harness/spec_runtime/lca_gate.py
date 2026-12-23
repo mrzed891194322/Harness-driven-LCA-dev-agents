@@ -16,12 +16,14 @@ from harness.tools.shared.spec_runtime.render_check import load_renderer
 REPO = Path(__file__).resolve().parents[4]
 SLOTS = {
     "lca-bom": {"bom_json": "bom/bom.json", "bom_md": "bom/bom.md"},
-    "lca-mapping": {"mapping_json": "mapping/mapping.json", "lci_dir": "mapping/LCI"},
-    "lca-report": {"report_json": "report/lca_report.json", "report_md": "report/lca_report.md",
+    "lca-mapping": {"mapping_json": "mapping/mapping.json", "lci_dir": "mapping/LCI", "validation_json": "mapping/model-validation.json"},
+    "lca-analysis": {"calc_plan": "report/calculation-plan.json", "results": "report/results.json",
+                     "raw_dir": "report/raw", "analysis_json": "report/analysis.json"},
+    "lca-report": {"analysis_json": "report/analysis.json", "report_json": "report/lca_report.json", "report_md": "report/lca_report.md",
                    "calc_plan": "report/calculation-plan.json", "results": "report/results.json",
                    "raw_dir": "report/raw"},
 }
-VALID = {"lca-bom": "valid", "lca-mapping": "valid", "lca-report": "valid/full"}
+VALID = {"lca-analysis": "valid", "lca-bom": "valid", "lca-mapping": "valid", "lca-report": "valid/full"}
 
 
 @pytest.fixture
@@ -67,7 +69,15 @@ class Stage:
         self.paths[slot].write_text(fn(inputs), encoding="utf-8")
 
     def gate(self, inputs: dict[str, Path | None] | None = None) -> dict:
-        g = check_product(self.root, self.spec, outputs=self.paths, inputs=inputs or {}, workspace=self.ws,
+        upstream = {s: path for s, path in self.paths.items() if s in self.spec.inputs}
+        outputs = {s: path for s, path in self.paths.items() if s in self.spec.outputs}
+        if self.spec_id == "lca-report":
+            defaults = {"validation_json": ("lca-mapping", "model-validation.json"),
+                        "bom_json": ("lca-bom", "bom.json"), "mapping_json": ("lca-mapping", "mapping.json")}
+            for name, (owner, filename) in defaults.items():
+                upstream[name] = self.pkg.parent / owner / "tests/valid" / filename
+        upstream.update(inputs or {})
+        g = check_product(self.root, self.spec, outputs=outputs, inputs=upstream, workspace=self.ws,
                           repo_root=self.root)
         findings = [asdict(f) for f in g.items]
         return {"accepted": g.block_count == 0, "findings": findings,

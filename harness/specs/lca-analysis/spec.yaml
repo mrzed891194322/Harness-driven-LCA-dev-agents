@@ -1,0 +1,20 @@
+id: lca-analysis
+kind: product
+version: 1.0.0
+format: spec-package/v2
+title: 计算、结果解释与质量评价
+prompt: prompt.md
+outputs:
+  calc_plan: {role: authority, schema: template/calculation-plan.schema.json}
+  results: {role: authority, schema: template/results.schema.json, frozen: true}
+  raw_dir: {role: dir, nonempty: true, json_parseable: true}
+  analysis_json: {role: authority, schema: template/analysis.schema.json}
+inputs:
+  validation_json: {spec: lca-mapping, slot: validation_json}
+  bom_json: {spec: lca-bom, slot: bom_json}
+  mapping_json: {spec: lca-mapping, slot: mapping_json}
+  lci_dir: {spec: lca-mapping, slot: lci_dir}
+shared_rules: [rules/lca/interpretation.yaml, rules/lca/openlca.yaml]
+checks:
+  - {entry: checks/raw_integrity.py:check, severity: block}
+  - {entry: checks/analysis.py:check, severity: block}

@@ -141,6 +141,7 @@ class Runner:
             self.ws,
             workflow_id=self.workflow.id,
             plan_file=self.workflow.plan_file,
+            plan_text=plans.get(self.workflow.plan_file),
         )
         self.events.emit("input_copied", **copied)
 
@@ -355,13 +356,7 @@ class Runner:
     # ---------- redo ----------
     def _redo_targets(self, item: QueueItem) -> dict[str, list[str]]:
         """Earlier nodes this item may ask to redo: {node: [slot paths]} (``node.yaml redo.may_redo`` narrows)."""
-        if self.workflow.max_redos == 0:
-            return {}
-        node = self.nodes[item.node]
-        earlier = self.order[: self.order.index(item.node)]
-        allowed = node.redo.may_redo
-        return {n: list(self.nodes[n].produces.slots.values()) for n in earlier
-                if allowed is None or n in allowed}
+        return self.workflow.redo_targets(self.nodes[item.node], self.nodes)
 
     def _inputs(self, node: Node) -> dict[str, Path | None]:
         """Resolve the product spec ``inputs`` to the latest slot files of the nearest earlier node (§7.1)."""

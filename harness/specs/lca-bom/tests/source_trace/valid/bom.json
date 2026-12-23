@@ -52,5 +52,18 @@
         }
       }
     }
+  ],
+  "functional_unit": "一件",
+  "scenarios": [
+    {
+      "case": "容器",
+      "scenario": "基准",
+      "reference_flow": "一个容器",
+      "basis": "每件一个容器",
+      "item_ids": [
+        "B2",
+        "B1"
+      ]
+    }
   ]
 }

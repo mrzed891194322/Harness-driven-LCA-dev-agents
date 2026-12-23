@@ -1,9 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  presetWorkflows,
   starFlowFromNode,
-  workflowForMode,
+  standardWorkflow,
   type WorkflowAgent,
   type WorkflowCard,
   type WorkflowNode,
@@ -20,24 +19,9 @@ const agent = (kind: string): WorkflowAgent => ({
   write: [],
 });
 
-test("plan mode picks full-lca / the revise workflow", () => {
-  const list = [wf("demo-single"), wf("full-lca"), wf("revise-lca", "full-lca")];
-  assert.equal(workflowForMode(list, "new")?.id, "full-lca");
-  assert.equal(workflowForMode(list, "revise")?.id, "revise-lca");
-  assert.equal(workflowForMode([wf("demo-single")], "revise"), undefined);
-});
-
-test("plan preset picker keeps full-lca, bom, and bom-lci", () => {
-  const list = [
-    wf("bom-extract-01"),
-    wf("bom-lci"),
-    wf("full-lca"),
-    wf("bom"),
-    wf("revise-lca", "full-lca"),
-    wf("demo-single"),
-  ];
-  assert.deepEqual(presetWorkflows(list).map((w) => w.id), ["full-lca", "bom", "bom-lci"]);
-  assert.deepEqual(presetWorkflows([wf("demo-single")]), []);
+test("plan only offers the standard workflow", () => {
+  assert.equal(standardWorkflow([wf("bom"), wf("full-lca")])?.id, "full-lca");
+  assert.equal(standardWorkflow([wf("demo-single"), wf("revise-lca")]), undefined);
 });
 
 test("star flow matches v6 LangGraph hub routing", () => {

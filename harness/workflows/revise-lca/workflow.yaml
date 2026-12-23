@@ -1,9 +1,0 @@
-# Fresh revise-lca starts at rev 0 after a whole-workspace wipe (D24).
-# Previous-round artifacts are read from workspace/input/previous/ (copied from staging).
-id: revise-lca
-format: workflow-package/v1
-title: 修订 LCA
-plan_file: revise_plan.yaml
-start_rev: zero
-max_redos: 1
-nodes: [lca-bom, lca-mapping, lca-report]

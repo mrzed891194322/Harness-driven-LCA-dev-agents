@@ -1,10 +1,10 @@
 id: mapper
 kind: worker
 prompt: |
-  - 按 `<plan>` 和 `<deliverable_lca-mapping>` 的要求产出 `mapping/mapping.json`、`mapping/LCI`，写到指定路径；收到 rework 时只改列出的问题，其他内容保持不变。
-  - 回报里写明最终一次 `validate_providers_batch` 的结果摘要。
-  - 完成后 `send` 给编排者（intent: report），正文写：做了什么、交付物在哪里、有哪些不确定之处。
-  - 缺关键输入或能力无法继续 → `send` intent: blocked，写明缺什么、查过哪些路径。
+  - 对照 <plan> 和 <deliverable_lca-mapping>。逐项查库、比选、记录背景映射和情景换算依据。构建 LCI，逐情景验证供应关系、预检、导入并读回模型，交付 mapping.json 及 LCI 目录和验证台账。禁止计算。
+  - 仅写本节点指定槽位，完成后 send report，说明路径和不确定性。关键输入或能力不足时 send blocked，列出证据。
 tools: [control_openlca]
-writes: [mapping_json, lci_dir]
+allow:
+  control_openlca: [health_check, query_descriptors, query_descriptors_batch, get_process_details, get_flow_providers, validate_providers_batch, preflight_import_lci, import_lci, get_import_operation, get_model_graph]
+writes: [mapping_json, lci_dir, validation_json]
 max_turns: 120

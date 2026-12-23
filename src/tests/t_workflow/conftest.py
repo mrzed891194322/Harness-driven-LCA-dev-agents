@@ -121,7 +121,7 @@ def wf_root(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def lca_root(tmp_path: Path) -> Path:
-    """A throwaway project root with the real full-lca / revise-lca packages and LCA specs."""
+    """A throwaway project root with the standard full-lca package and LCA specs."""
     root = tmp_path / "lca"
     ignore = shutil.ignore_patterns("__pycache__")
     for rel in ("harness/rules", "harness/specs", "harness/workflows", "harness/knowledge"):
@@ -155,3 +155,24 @@ def _isolated_env_file(tmp_path, monkeypatch):
     for key in ("HARNESS_LANGUAGE", "OPENLCA_PROJECT_CATEGORY", "PI_MODEL_RETRY_DELAYS_S"):
         monkeypatch.delenv(key, raising=False)
     return env
+
+
+@pytest.fixture
+def revision_root(lca_root):
+    """Build a revision-only test package without shipping a second workflow."""
+    base = lca_root / "harness/workflows"
+    folder = base / "revise-lca"
+    shutil.copytree(base / "full-lca", folder)
+    path = folder / "workflow.yaml"
+    wf = yaml.safe_load(path.read_text())
+    wf.update(id="revise-lca", plan_file="revise_plan.yaml", max_redos=1)
+    write_yaml(path, wf)
+    node = folder / "nodes/lca-bom/node.yaml"
+    data = yaml.safe_load(node.read_text())
+    data["requires"] = ["plan/revise_plan.yaml", "previous/bom/bom.json"]
+    write_yaml(node, data)
+    mapping = folder / "nodes/lca-mapping/node.yaml"
+    data = yaml.safe_load(mapping.read_text())
+    data["requires"].append("previous/mapping/mapping.json")
+    write_yaml(mapping, data)
+    return lca_root

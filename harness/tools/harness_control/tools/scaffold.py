@@ -17,8 +17,12 @@ def scaffold(work, slot):
     spec, meta, target = slot_target(work, slot)
     if not meta.get("skeleton"):
         raise ValueError("slot has no skeleton")
-    source = _rel_pkg(work.root / spec.path, meta["skeleton"])
     path = work.guard.write_target(target)
+    from harness.tools.shared.lca_report import programmatic_report, scaffold_report
+
+    if programmatic_report(spec.id, slot=slot):
+        return scaffold_report(work, path)
+    source = _rel_pkg(work.root / spec.path, meta["skeleton"])
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("xb") as out:
         out.write(source.read_bytes())

@@ -16,7 +16,9 @@ from .ipc_failure import on_ipc_transport_failure
 from .timeout_policy import ipc_read_scope, product_system_read_sec
 from .protocols import OlcaDescriptor, OpenLcaClient
 from .readonly import (
+    _flow_type_name,
     _provider_output_unit,
+    _resolve_flow_type,
     category_outside_project,
 )
 from .lci_inventory import (
@@ -26,6 +28,7 @@ from .lci_inventory import (
     _deserialize_entity,
     _exchange_provider_id,
     _foreground_flow_ids,
+    _foreground_flow_types,
     _foreground_technosphere_missing_providers,
     _is_technosphere_input,
     _lci_semantic_errors,
@@ -75,6 +78,14 @@ def _all_foreground_technosphere_have_providers(
     return not _foreground_technosphere_missing_providers(inventory, process_ids)
 
 
+def _is_linked_waste_output(exchange: dict[str, Any]) -> bool:
+    return (
+        exchange.get("isInput") is False
+        and exchange.get("isQuantitativeReference") is not True
+        and bool(_exchange_provider_id(exchange))
+    )
+
+
 def _foreground_has_technosphere_inputs(
     inventory: list[dict[str, Any]], process_ids: list[str]
 ) -> bool:
@@ -84,8 +95,9 @@ def _foreground_has_technosphere_inputs(
         if item["entity_type"] != "Process" or item["id"] not in allowed:
             continue
         for exchange in item["data"].get("exchanges", []):
-            if isinstance(exchange, dict) and _is_technosphere_input(
-                exchange, foreground_flow_ids
+            if isinstance(exchange, dict) and (
+                _is_technosphere_input(exchange, foreground_flow_ids)
+                or _is_linked_waste_output(exchange)
             ):
                 return True
     return False
@@ -126,11 +138,12 @@ def _match_saved_input_exchange(
     flow_id: str,
     provider_id: str,
     amount: object,
+    is_input: bool = True,
 ) -> olca_schema.Exchange:
     matches: list[olca_schema.Exchange] = []
     same_flow: list[tuple[olca_schema.Exchange, str | None]] = []
     for exchange in list(getattr(saved, "exchanges", None) or []):
-        if getattr(exchange, "is_input", None) is not True:
+        if getattr(exchange, "is_input", None) is not is_input:
             continue
         ex_flow = getattr(getattr(exchange, "flow", None), "id", None)
         ex_provider = getattr(getattr(exchange, "default_provider", None), "id", None)
@@ -265,47 +278,50 @@ def _build_explicit_product_system(
         for exchange in item["data"].get("exchanges", []):
             if not isinstance(exchange, dict):
                 continue
-            if exchange.get("isInput") is not True:
-                if (
-                    item["id"] == ref_process_id
-                    and exchange.get("isQuantitativeReference") is True
-                ):
-                    flow = exchange.get("flow") or {}
-                    flow_id = flow.get("@id")
-                    saved_out = _match_saved_output_exchange(
-                        saved_process,
-                        process_id=item["id"],
-                        flow_id=flow_id,
-                        amount=exchange.get("amount", 1.0),
+            is_input = exchange.get("isInput") is True
+            if (
+                item["id"] == ref_process_id
+                and exchange.get("isQuantitativeReference") is True
+            ):
+                flow = exchange.get("flow") or {}
+                flow_id = flow.get("@id")
+                saved_out = _match_saved_output_exchange(
+                    saved_process,
+                    process_id=item["id"],
+                    flow_id=flow_id,
+                    amount=exchange.get("amount", 1.0),
+                )
+                internal_id = getattr(saved_out, "internal_id", None)
+                if internal_id is None:
+                    raise ValueError(
+                        f"quantitative-reference on {item['id']} lacks internal_id"
                     )
-                    internal_id = getattr(saved_out, "internal_id", None)
-                    if internal_id is None:
-                        raise ValueError(
-                            f"quantitative-reference on {item['id']} lacks internal_id"
-                        )
-                    ref_exchange = olca_schema.Exchange(
-                        internal_id=internal_id,
-                        flow=olca_schema.Ref(
-                            id=flow_id,
-                            name=flow.get("name"),
-                        ),
-                        is_input=False,
-                        amount=exchange.get("amount", 1.0),
-                        flow_property=getattr(saved_out, "flow_property", None),
-                        unit=getattr(saved_out, "unit", None),
-                    )
+                ref_exchange = olca_schema.Exchange(
+                    internal_id=internal_id,
+                    flow=olca_schema.Ref(
+                        id=flow_id,
+                        name=flow.get("name"),
+                    ),
+                    is_input=is_input,
+                    amount=exchange.get("amount", 1.0),
+                    flow_property=getattr(saved_out, "flow_property", None),
+                    unit=getattr(saved_out, "unit", None),
+                )
                 continue
-            if not _is_technosphere_input(exchange, foreground_flow_ids):
+            if is_input:
+                if not _is_technosphere_input(exchange, foreground_flow_ids):
+                    continue
+            elif not _is_linked_waste_output(exchange):
                 continue
             flow = exchange.get("flow") or {}
             flow_id = flow.get("@id")
             provider = exchange.get("defaultProvider") or {}
             provider_id = provider.get("@id")
             if not isinstance(flow_id, str) or not flow_id:
-                raise ValueError(f"technosphere input on {item['id']} lacks flow @id")
+                raise ValueError(f"technosphere exchange on {item['id']} lacks flow @id")
             if not isinstance(provider_id, str) or not provider_id:
                 raise ValueError(
-                    f"technosphere input flow {flow_id} on {item['id']} "
+                    f"technosphere exchange flow {flow_id} on {item['id']} "
                     "requires defaultProvider"
                 )
             amount = exchange.get("amount", 1.0)
@@ -315,6 +331,7 @@ def _build_explicit_product_system(
                 flow_id=flow_id,
                 provider_id=provider_id,
                 amount=amount,
+                is_input=is_input,
             )
             internal_id = getattr(saved_in, "internal_id", None)
             if internal_id is None:
@@ -386,12 +403,16 @@ def _provider_requirements(
     foreground_process_ids = {
         item["id"] for item in inventory if item["entity_type"] == "Process"
     }
-    requirements: dict[tuple[str, str], dict[str, Any]] = {}
+    foreground_flow_types = _foreground_flow_types(inventory)
+    requirements: dict[tuple[str, str, bool], dict[str, Any]] = {}
     for item in inventory:
         if item["entity_type"] != "Process":
             continue
         for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
+                continue
+            is_input = exchange.get("isInput")
+            if not isinstance(is_input, bool):
                 continue
             provider = exchange.get("defaultProvider")
             flow = exchange.get("flow")
@@ -407,12 +428,15 @@ def _provider_requirements(
                 or not flow_id
             ):
                 continue
-            key = (provider_id, flow_id)
+            flow_type = _flow_type_name(flow) or foreground_flow_types.get(flow_id)
+            key = (provider_id, flow_id, is_input)
             requirements[key] = {
                 "provider_id": provider_id,
                 "provider_name": provider.get("name"),
                 "flow_id": flow_id,
                 "flow_name": flow.get("name"),
+                "flow_type": flow_type,
+                "foreground_is_input": is_input,
                 "expected_geography": exchange.get("expectedProviderGeography"),
                 "source_process_id": item["id"],
                 "source_path": item["path"],
@@ -422,6 +446,7 @@ def _provider_requirements(
         key=lambda item: (
             item["provider_id"],
             item["flow_id"],
+            item["foreground_is_input"],
             item["source_process_id"],
         ),
     )
@@ -440,8 +465,11 @@ def _provider_checks(
     checks: list[dict[str, Any]] = []
     errors: list[str] = []
     provider_cache: dict[str, Any] = {}
+    flow_type_cache: dict[str, str | None] = {}
     for requirement in _provider_requirements(inventory):
         provider_id = requirement["provider_id"]
+        flow_id = requirement["flow_id"]
+        fg_is_input = requirement.get("foreground_is_input", True)
         descriptor = descriptor_by_id.get(provider_id)
         check = {
             **requirement,
@@ -481,27 +509,85 @@ def _provider_checks(
         location = _ref_record(getattr(provider, "location", None))
         check["location"] = location
         check["provider_content_hash"] = stable_hash(provider.to_dict())
-        output_flow_ids = sorted(
-            flow_id
-            for exchange in list(getattr(provider, "exchanges", None) or [])
-            if getattr(exchange, "is_input", None) is not True
-            for flow_id in [getattr(getattr(exchange, "flow", None), "id", None)]
-            if flow_id is not None
+        flow_type = _resolve_flow_type(
+            client,
+            flow_id,
+            provider,
+            fallback_flow_type=requirement.get("flow_type"),
+            flow_type_cache=flow_type_cache,
         )
-        check["provider_unit"] = _provider_output_unit(provider, requirement["flow_id"])
-        check["output_flow_count"] = len(output_flow_ids)
-        check["output_flow_match"] = requirement["flow_id"] in output_flow_ids
-        check["matched_flow_id"] = (
-            requirement["flow_id"] if check["output_flow_match"] else None
-        )
-        check["diagnostic_flow_ids"] = (
-            [] if check["output_flow_match"] else output_flow_ids[:10]
-        )
-        if not check["output_flow_match"]:
-            errors.append(
-                f"{requirement['source_path']}: provider {provider_id} does not "
-                f"output referenced flow {requirement['flow_id']}"
+        check["flow_type"] = flow_type
+        provider_exchanges = list(getattr(provider, "exchanges", None) or [])
+        direction_error: str | None = None
+        if flow_type == "ELEMENTARY_FLOW":
+            candidate_flow_ids: list[str] = []
+            direction_error = (
+                f"{requirement['source_path']}: elementary flow {flow_id} "
+                f"cannot reference defaultProvider {provider_id}"
             )
+        elif fg_is_input is True and flow_type == "WASTE_FLOW":
+            candidate_flow_ids = []
+            direction_error = (
+                f"{requirement['source_path']}: waste flow {flow_id} with "
+                f"defaultProvider {provider_id} must be an output exchange "
+                "(isInput: false) sent to treatment, not an input (isInput: true)"
+            )
+        elif fg_is_input is False and flow_type == "PRODUCT_FLOW":
+            candidate_flow_ids = []
+            direction_error = (
+                f"{requirement['source_path']}: product flow {flow_id} with "
+                f"defaultProvider {provider_id} must be an input exchange "
+                "(isInput: true), not an output (isInput: false)"
+            )
+        elif fg_is_input is False:
+            # Waste output sent to treatment: provider must accept flow as input.
+            candidate_flow_ids = sorted(
+                ex_flow_id
+                for exchange in provider_exchanges
+                if getattr(exchange, "is_input", None) is True
+                and getattr(exchange, "is_avoided_product", None) is not True
+                for ex_flow_id in [getattr(getattr(exchange, "flow", None), "id", None)]
+                if ex_flow_id is not None
+            )
+        else:
+            # Product input: provider must supply flow as output.
+            candidate_flow_ids = sorted(
+                ex_flow_id
+                for exchange in provider_exchanges
+                if getattr(exchange, "is_input", None) is not True
+                and getattr(exchange, "is_avoided_product", None) is not True
+                for ex_flow_id in [getattr(getattr(exchange, "flow", None), "id", None)]
+                if ex_flow_id is not None
+            )
+        matched = direction_error is None and flow_id in candidate_flow_ids
+        check["provider_direction"] = "input" if fg_is_input is False else "output"
+        check["provider_unit"] = (
+            _provider_output_unit(
+                provider,
+                flow_id,
+                flow_type="WASTE_FLOW" if fg_is_input is False else flow_type,
+            )
+            if matched
+            else None
+        )
+        check["output_flow_count"] = len(candidate_flow_ids)
+        check["output_flow_match"] = matched
+        check["matched_flow_id"] = flow_id if matched else None
+        check["diagnostic_flow_ids"] = [] if matched else candidate_flow_ids[:10]
+        if direction_error is not None:
+            errors.append(direction_error)
+        elif not matched:
+            if fg_is_input is False:
+                errors.append(
+                    f"{requirement['source_path']}: waste treatment provider "
+                    f"{provider_id} does not accept waste flow {flow_id} as an "
+                    "input exchange"
+                )
+            else:
+                errors.append(
+                    f"{requirement['source_path']}: provider {provider_id} does not "
+                    f"output referenced flow {flow_id}"
+                )
         expected_geography = requirement["expected_geography"]
         if isinstance(expected_geography, str) and expected_geography.strip():
             actual_values = {
@@ -565,7 +651,7 @@ def _transport_unit_pass(
         if item["entity_type"] != "Process":
             continue
         for index, exchange in enumerate(item["data"].get("exchanges", []), start=1):
-            if not isinstance(exchange, dict) or exchange.get("isInput") is not True:
+            if not isinstance(exchange, dict):
                 continue
             provider = exchange.get("defaultProvider")
             flow = exchange.get("flow")
@@ -753,7 +839,12 @@ def _inspect_import(
                 "target_category": category,
                 "planned_entities": [],
                 "overwrite_delete_scope": [],
-                "counts": {"planned": 0, "overwrite_or_delete": 0},
+                "retained_project_entities": [],
+                "counts": {
+                    "planned": 0,
+                    "overwrite_or_delete": 0,
+                    "retained_project_entities": 0,
+                },
                 "errors": errors,
                 "preflight_hash": None,
                 "timestamp": utc_now(),
@@ -794,11 +885,24 @@ def _inspect_import(
         }
         for item in inventory
     ]
-    overwrite_scope = [
+    # Import no longer clears the target category. The full target-category
+    # snapshot (same shape as the former overwrite_scope, including the legacy
+    # "action": "delete" marker) still feeds target_scope_fingerprint and thus
+    # preflight_hash, so the stale-preflight check is unchanged. Entities in the
+    # target category that are not in this round's LCI are reported read-only.
+    target_scope = [
         {**_descriptor_record(entity_type, descriptor), "action": "delete"}
         for entity_type, descriptor in target_descriptors
     ]
-    overwrite_scope.sort(key=lambda item: (item["entity_type"], str(item["id"] or "")))
+    target_scope.sort(key=lambda item: (item["entity_type"], str(item["id"] or "")))
+    inventory_keys = {
+        (str(item.get("entity_type")), str(item.get("id"))) for item in inventory
+    }
+    retained_entities = [
+        {**record, "action": "retain"}
+        for record in target_scope
+        if (str(record["entity_type"]), str(record["id"])) not in inventory_keys
+    ]
     provider_checks, provider_errors = _provider_checks(
         ipc_client,
         inventory,
@@ -830,7 +934,7 @@ def _inspect_import(
                 f"elementary input flow={entry.get('flow_id')} has no defaultProvider"
             )
     lci_fingerprint = stable_hash(planned_entities)
-    target_scope_fingerprint = stable_hash(overwrite_scope)
+    target_scope_fingerprint = stable_hash(target_scope)
     background_provider_fingerprint = stable_hash(provider_checks)
     hash_payload = {
         "version": "1.1",
@@ -863,10 +967,12 @@ def _inspect_import(
             "lci_dir": str(root),
             "target_category": category,
             "planned_entities": planned_entities,
-            "overwrite_delete_scope": overwrite_scope,
+            "overwrite_delete_scope": [],
+            "retained_project_entities": retained_entities,
             "counts": {
                 "planned": len(planned_entities),
-                "overwrite_or_delete": len(overwrite_scope),
+                "overwrite_or_delete": 0,
+                "retained_project_entities": len(retained_entities),
             },
             "errors": provider_errors,
             "unit_conversions": unit_conversions,
@@ -1027,8 +1133,9 @@ def _explicit_link_provider_ids(
         if item["entity_type"] != "Process" or item["id"] not in set(expected_ids):
             continue
         for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict) or not _is_technosphere_input(
-                exchange, foreground_flow_ids
+            if not isinstance(exchange, dict) or not (
+                _is_technosphere_input(exchange, foreground_flow_ids)
+                or _is_linked_waste_output(exchange)
             ):
                 continue
             provider_id = _exchange_provider_id(exchange)
@@ -1259,70 +1366,10 @@ def _execute_import(
     plan_lookup = _plan_by_id(plan)
     providers_repaired = False
 
-    if not resume:
-
-        def progress(*extra: object) -> None:
-            if on_progress is not None:
-                on_progress(records, imported, failed, deleted, errors)
-
-        for entity_type in ENTITY_DELETE_ORDER:
-            for current_type, descriptor in target_descriptors:
-                if current_type != entity_type:
-                    continue
-                entity_id = getattr(descriptor, "id", None)
-                entity_name = getattr(descriptor, "name", None)
-                transport_failed = False
-                try:
-                    reference = descriptor.to_ref()
-                    client.delete(reference)
-                    deleted += 1
-                    output(
-                        f"  [已删除] {entity_type}: {entity_name} (UUID: {entity_id})"
-                    )
-                    records.append(
-                        {
-                            "path": "openlca://active-database",
-                            "entity_type": entity_type,
-                            "id": entity_id,
-                            "name": entity_name,
-                            "action": "delete",
-                            "status": "success",
-                            "error": None,
-                        }
-                    )
-                except Exception as exc:
-                    failed += 1
-                    transport_failed = is_transport_error(exc)
-                    message = f"delete {entity_type} {entity_id}: {exc}"
-                    errors.append(message)
-                    output(f"  [错误] {message}")
-                    if transport_failed and host is not None and port is not None:
-                        on_ipc_transport_failure(
-                            host,
-                            port,
-                            exc,
-                            operation="delete",
-                            entity={
-                                "path": "openlca://active-database",
-                                "entity_type": entity_type,
-                                "id": entity_id,
-                                "name": entity_name,
-                            },
-                        )
-                    records.append(
-                        {
-                            "path": "openlca://active-database",
-                            "entity_type": entity_type,
-                            "id": entity_id,
-                            "name": entity_name,
-                            "action": "delete",
-                            "status": "failed",
-                            "error": str(exc),
-                        }
-                    )
-                progress()
-                if transport_failed:
-                    return records, imported, failed, deleted, errors
+    # No category-wide delete on fresh or resume imports: entities whose UUID is
+    # in this round's LCI are created/overwritten by client.put below; every
+    # other target-category entity is left untouched. ``resume`` and
+    # ``target_descriptors`` are kept for caller compatibility only.
 
     for item in inventory:
         plan_entry = plan_lookup.get(item["id"])

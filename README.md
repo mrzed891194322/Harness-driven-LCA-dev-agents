@@ -4,6 +4,12 @@
 
 ![控制面板主页面：项目状态](docs/assets/images/readme/main_page.png)
 
+## 从任务计划到报告
+
+在控制面板的「任务计划」中填写研究设计，或上传自定义 Markdown。可选的[研究计划模板](harness/plan-templates/full-lifecycle.md)覆盖功能单位、参考流、系统边界、生产情景、分配与截断等要素。研究设计由用户在启动前提供。
+
+[标准工作流](harness/workflows/README.md)依次执行 **前景清单 → 背景数据映射、模型构建与验证 → 计算、结果解释与质量评价 → 报告生成与交付**。最后一步只读已审核的计算与分析，交付 JSON 和 Markdown 报告。
+
 ## 前置要求
 
 控制面板在 **Linux、macOS 和原生 Windows** 上运行。需要：

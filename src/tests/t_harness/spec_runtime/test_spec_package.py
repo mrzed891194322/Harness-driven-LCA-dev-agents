@@ -30,7 +30,7 @@ def _edit(pkg, **changes):
 
 
 def test_real_product_packages_load():
-    for sid in ("lca-bom", "lca-mapping", "lca-report"):
+    for sid in ("lca-analysis", "lca-bom", "lca-mapping", "lca-report"):
         spec = load_product_spec(REPO, sid)
         assert spec.id == sid and spec.prompt_template.strip() and spec.checks
         assert spec_kind(REPO / "harness/specs" / sid) == "product"

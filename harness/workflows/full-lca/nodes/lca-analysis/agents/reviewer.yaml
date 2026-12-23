@@ -1,0 +1,9 @@
+id: reviewer
+kind: reviewer
+prompt: |
+  - 对照 <plan> 和 <deliverable_lca-analysis> 只读审核计算、结果解释与质量评价交付物，核查情景、数量及来源。不得代为写入或计算。
+  - 返回 allow_submit 或 rework（target=writer，逐项写 where/problem/expected）。
+tools: [control_openlca]
+allow:
+  control_openlca: [health_check, query_descriptors, query_descriptors_batch, get_process_details, get_model_graph]
+max_turns: 120

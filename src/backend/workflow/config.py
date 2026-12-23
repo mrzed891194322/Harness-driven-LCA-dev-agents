@@ -162,6 +162,14 @@ class Workflow(_Strict):
     max_redos: int = Field(default=2, ge=0, le=20)
     nodes: list[str]
 
+    def redo_targets(self, node: Node, by_id: dict[str, Node]) -> dict[str, list[str]]:
+        """Upstream deliverables available for redo in both the preview and the running workflow."""
+        if not self.max_redos:
+            return {}
+        earlier = self.nodes[:self.nodes.index(node.id)]
+        allowed = node.redo.may_redo
+        return {n: list(by_id[n].produces.slots.values()) for n in earlier if allowed is None or n in allowed}
+
     @model_validator(mode="after")
     def _nodes(self) -> Workflow:
         if not self.nodes:

@@ -244,6 +244,7 @@ def copy_inputs_for_run(
     *,
     workflow_id: str,
     plan_file: str,
+    plan_text: str | None = None,
 ) -> dict[str, Any]:
     """Populate ``workspace/input/`` from workspace-external sources. Target must already be empty."""
     ensure_staging_dirs(root)
@@ -283,10 +284,14 @@ def copy_inputs_for_run(
 
     plan_count = 0
     src_plan = root / layout.PLAN_SOURCE / plan_file
-    if src_plan.is_file() and not src_plan.is_symlink():
+    # Pin the submitted draft even if the editor saves a new version during launch.
+    if plan_text is not None or (src_plan.is_file() and not src_plan.is_symlink()):
         dest = workspace / "input" / "plan" / plan_file
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_plan, dest)
+        if plan_text is not None:
+            dest.write_text(plan_text, encoding="utf-8")
+        else:
+            shutil.copy2(src_plan, dest)
         plan_count = 1
     counts["plan"] = plan_count
 

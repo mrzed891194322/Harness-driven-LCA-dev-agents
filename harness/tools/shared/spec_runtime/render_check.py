@@ -27,7 +27,8 @@ def render_consistency(root, spec, slot, paths, records=None):
     name = spec.outputs[slot]["render"]
     block = spec.render[name]
     renderer = load_renderer(root, spec, name)
-    inputs = {k: json.loads(paths[k].read_bytes()) for k in block["inputs"]}
+    inputs = {k: json.loads(paths[k].read_bytes()) for k in block["inputs"]
+              if paths.get(k) is not None or not spec.inputs.get(k, {}).get("optional")}
     actual = paths[slot].read_bytes()
     tail = actual.splitlines()[-1:] or [b""]
     prefix, suffix = b"<!-- harness-render ", b" -->"

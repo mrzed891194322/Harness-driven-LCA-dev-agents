@@ -43,9 +43,6 @@ def _workspace(tmp: Path) -> Path:
     if plan_src.exists():
         plan_dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(plan_src), str(plan_dst))
-    plan = plan_dst / "main_plan.md"
-    if plan.is_file():
-        plan.rename(plan.with_suffix(".yaml"))
     return ws
 
 
@@ -61,12 +58,16 @@ def write_snapshots(root: Path, out_dir: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="snapshot-ws-") as tmp:
         ws = _workspace(Path(tmp))
         injector = Injector(root, workspace=ws)
+        # Official harness/workflows only; .benchmark eval packages are out of snapshot scope.
         for wid in list_workflows(root):
-            _, nodes = load_workflow(root, wid)
+            if not (root / "harness/workflows" / wid / "workflow.yaml").is_file():
+                continue
+            wf, nodes = load_workflow(root, wid)
+            by_id = {node.id: node for node in nodes}
             for node in nodes:
                 for agent in node.all_agents:
                     base = f"{wid}__{node.id}__{agent}__attempt1"
-                    context = {"inputs": {}, "redo_targets": {}}
+                    context = {"inputs": {}, "redo_targets": wf.redo_targets(node, by_id)}
                     if agent != node.orchestrator:
                         context["message"] = _dispatch(node, agent)
                     system = injector.system(node, agent).replace(str(ws), "<workspace>").replace(str(root), "<repo>")
@@ -75,7 +76,9 @@ def write_snapshots(root: Path, out_dir: Path) -> list[str]:
                     (out_dir / f"{base}__system.txt").write_text(system, encoding="utf-8")
                     (out_dir / f"{base}__user.txt").write_text(user, encoding="utf-8")
                     written += [f"{base}__system.txt", f"{base}__user.txt"]
-    manifest = {"layout": "harness-v6", "workflows": list_workflows(root), "files": sorted(written)}
+    official = [w for w in list_workflows(root)
+                if (root / "harness/workflows" / w / "workflow.yaml").is_file()]
+    manifest = {"layout": "harness-v6", "workflows": official, "files": sorted(written)}
     (out_dir / MANIFEST).write_text(_canonical_json(manifest), encoding="utf-8")
     return sorted(written) + [MANIFEST]
 

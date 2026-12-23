@@ -109,23 +109,10 @@ export default function RunsPage() {
     setRestarting(true);
     setError("");
     try {
-      const planResponse = await apiFetch("/api/plan");
-      const plan = (await planResponse.json()) as {
-        fields?: Record<string, string>;
-        detail?: string;
-      };
-      if (!planResponse.ok) throw new Error(plan.detail || t("runs.planFailHttp", { status: planResponse.status }));
-      const fields = plan.fields || {};
       const response = await apiFetch("/api/workflow/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workflow: taskId,
-          subject: fields.subject || "",
-          functional_unit: fields.functional_unit || "",
-          life_cycle_stages: fields.life_cycle_stages || "",
-          conditions: fields.conditions || "",
-        }),
+        body: JSON.stringify({ workflow: taskId }),
       });
       const data = (await response.json()) as { detail?: string };
       if (!response.ok) throw new Error(data.detail || t("runs.startFailHttp", { status: response.status }));

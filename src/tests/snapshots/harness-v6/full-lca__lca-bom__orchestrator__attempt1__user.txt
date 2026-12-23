@@ -17,7 +17,7 @@ fixture
 
 交付说明见系统提示词中的 `<spec id=lca-bom>`。
 
-结构摘要（完整 schema：`workspace/input/specs/lca-bom` 的 schema）：
+bom_json 结构摘要（完整 schema：`workspace/input/specs/lca-bom/template/bom.schema.json`）
 - (根): object
 - items（必填）: array
 - items（必填）[]: object
@@ -32,9 +32,18 @@ fixture
 - items（必填）[].geography（必填）: ['string', 'null']
 - items（必填）[].source_locations（必填）: array
 - items（必填）[].source_locations（必填）[]: string
-- items（必填）[].extraction_status（必填）: string
+- items（必填）[].extraction_status（必填）: "extracted" | "partial" | "unreadable"
 - items（必填）[].gap: ['string', 'null']
-- items（必填）[].source_trace:
+- items（必填）[].source_trace: #/$defs/bom_source_trace
+- functional_unit（必填）: string
+- scenarios（必填）: array
+- scenarios（必填）[]: object
+- scenarios（必填）[].case（必填）: string
+- scenarios（必填）[].scenario（必填）: string
+- scenarios（必填）[].reference_flow（必填）: string
+- scenarios（必填）[].basis（必填）: string
+- scenarios（必填）[].item_ids（必填）: array
+- scenarios（必填）[].item_ids（必填）[]: string
 </deliverable_lca-bom>
 
 <redo_policy>

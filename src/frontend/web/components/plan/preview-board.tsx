@@ -5,13 +5,10 @@
 import { Bot, Play } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { WorkMode } from "./workflow-board";
-import type { PlanFields } from "./plan-fields";
-import type { StudyWork } from "./study-form";
 import { apiFetch } from "../../lib/api";
 import { label } from "../../lib/labels";
 import { PromptModal, type PreviewAgent } from "./injection-preview";
-import { nodeDispatchBudget, workflowForMode, type WorkflowCard } from "../../lib/workflow-cards";
+import { nodeDispatchBudget, standardWorkflow, type WorkflowCard } from "../../lib/workflow-cards";
 import { useLocale } from "../../lib/i18n/locale-context";
 import { translate } from "../../lib/i18n/messages";
 import { uiLang } from "../../lib/run-status";
@@ -29,23 +26,13 @@ function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function PreviewBoard({
-  mode,
-  work,
-  references,
-  workflowId = null,
-}: {
-  mode: WorkMode;
-  work: StudyWork;
+export function PreviewBoard({ plan, references, busy, beforeStart }: {
+  plan: string;
   references: ReferenceFile[];
-  /** Preset picked on 工作流编排; null = mode default (full-lca / revise-lca). */
-  workflowId?: string | null;
+  busy: boolean;
+  beforeStart: () => Promise<void>;
 }) {
   const { t } = useLocale();
-  const MODE_LABEL: Record<WorkMode, string> = {
-    new: t("plan.modeNew"),
-    revise: t("plan.modeRevise"),
-  };
   const [workflow, setWorkflow] = useState<WorkflowCard | null>(null);
   const [workflowError, setWorkflowError] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -64,11 +51,14 @@ export function PreviewBoard({
         const data = (await response.json()) as { workflows?: WorkflowCard[]; detail?: string };
         if (!response.ok) throw new Error(data.detail || t("preview.orchFail"));
         const list = data.workflows || [];
-        const wf = (workflowId && list.find((w) => w.id === workflowId)) || workflowForMode(list, mode);
+        const wf = standardWorkflow(list);
         if (!wf) throw new Error(t("preview.noWorkflow"));
         if (cancelled) return;
         setWorkflow(wf);
-        const pv = await apiFetch(`/api/workflow/preview?workflow=${encodeURIComponent(wf.id)}`);
+        const pv = await apiFetch("/api/workflow/preview", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ workflow: wf.id, plan }),
+        });
         const pdata = (await pv.json()) as Preview & { detail?: string };
         if (!pv.ok) throw new Error(pdata.detail || t("preview.injectFail"));
         if (!cancelled) setPreview(pdata);
@@ -79,12 +69,13 @@ export function PreviewBoard({
     return () => {
       cancelled = true;
     };
-  }, [mode, workflowId, t]);
+  }, [plan, t]);
 
   const taskId = workflow?.id ?? "";
-  const canStart = Boolean(workflow) && Boolean(taskId);
+  const canStart = !busy && Boolean(taskId && plan.trim());
   const gateText =
     startError ||
+    (!plan.trim() ? t("plan.empty") : "") ||
     (workflowError ? t("preview.orchReadFail", { error: workflowError }) : "") ||
     (starting ? t("preview.startingOpen") : "");
 
@@ -93,14 +84,7 @@ export function PreviewBoard({
       <div className="preview-scroll">
         <section className="preview-section" aria-labelledby="preview-work-title">
           <h3 id="preview-work-title">{t("preview.workContent")}</h3>
-          <dl className="preview-facts">
-            {work.rows.map((row) => (
-              <div key={row.id}>
-                <dt>{row.label}</dt>
-                <dd>{row.value || t("common.empty")}</dd>
-              </div>
-            ))}
-          </dl>
+          <pre className="plan-text-preview">{plan}</pre>
         </section>
 
         {references.length ? (
@@ -122,8 +106,7 @@ export function PreviewBoard({
         <section className="preview-section" aria-labelledby="preview-flow-title">
           <h3 id="preview-flow-title">{t("preview.workflow")}</h3>
           <p className="preview-flow-meta">
-            {MODE_LABEL[mode]}
-            {workflow ? ` · ${workflow.title || workflow.id} · ${workflow.plan_file}` : ""}
+            {workflow ? `${workflow.title || workflow.id} · ${workflow.plan_file}` : ""}
           </p>
           {workflowError ? <p className="status-banner error">{workflowError}</p> : null}
           {!workflow && !workflowError ? <p className="settings-help">{t("preview.loadingOrch")}</p> : null}
@@ -170,7 +153,7 @@ export function PreviewBoard({
           data-testid="preview-start"
           disabled={!canStart || starting}
           onClick={() =>
-            void executeTask(taskId, work.plan, references, setStarting, setStartError, (href) => router.push(href))
+            void executeTask(taskId, plan, references, beforeStart, setStarting, setStartError, (href) => router.push(href))
           }
         >
           <Play className="launch-icon" aria-hidden="true" />
@@ -183,8 +166,9 @@ export function PreviewBoard({
 
 async function executeTask(
   task: string,
-  fields: PlanFields,
+  plan: string,
   references: ReferenceFile[],
+  beforeStart: () => Promise<void>,
   setStarting: (value: boolean) => void,
   setStartError: (value: string) => void,
   push: (href: string) => void,
@@ -192,14 +176,13 @@ async function executeTask(
   setStarting(true);
   setStartError("");
   try {
+    await beforeStart();
     const response = await apiFetch("/api/workflow/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         workflow: task,
-        template_id: fields.template_id,
-        // StudyForm only keeps schema-legal items; never send dirty fragments.
-        items: fields.items,
+        plan,
         references: referencesPayload(references),
       }),
     });

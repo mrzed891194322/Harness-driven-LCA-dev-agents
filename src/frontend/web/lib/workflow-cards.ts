@@ -125,18 +125,6 @@ export type WorkflowCard = {
 
 export const THINKING_LEVELS = ["", "off", "minimal", "low", "medium", "high", "xhigh"];
 
-/** 新工作 -> full-lca (or the first non-revise workflow); 修改工作 -> the workflow with start_rev: next. */
-export function workflowForMode(list: WorkflowCard[], mode: "new" | "revise"): WorkflowCard | undefined {
-  if (mode === "revise") return list.find((w) => w.start_rev === "next") || list.find((w) => w.id === "revise-lca");
-  return list.find((w) => w.id === "full-lca") || list.find((w) => w.start_rev !== "next" && !w.id.startsWith("demo"));
-}
-
-/** Plan-page preset picker. Other orchs stay in the catalog for the canvas default and a live run. */
-export const PLAN_PRESET_IDS = ["full-lca", "bom", "bom-lci"] as const;
-
-export function presetWorkflows(list: WorkflowCard[]): WorkflowCard[] {
-  return PLAN_PRESET_IDS.flatMap((id) => {
-    const hit = list.find((w) => w.id === id);
-    return hit ? [hit] : [];
-  });
+export function standardWorkflow(list: WorkflowCard[]): WorkflowCard | undefined {
+  return list.find(w => w.id === "full-lca");
 }

@@ -1,5 +1,5 @@
 id: lca-bom
-title: 前景清单（BOM）
+title: 前景清单
 produces:
   spec: lca-bom
   slots:

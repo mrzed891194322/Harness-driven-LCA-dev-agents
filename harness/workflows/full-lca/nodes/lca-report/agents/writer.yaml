@@ -1,9 +1,7 @@
 id: writer
 kind: worker
 prompt: |
-  - 按 `<plan>` 和 `<deliverable_lca-report>` 的要求产出 `report/lca_report.json`、`report/lca_report.md`、`report/calculation-plan.json`、`report/results.json`、`report/raw`，写到指定路径；收到 rework 时只改列出的问题，其他内容保持不变。
-  - 完成后 `send` 给编排者（intent: report），正文写：做了什么、交付物在哪里、有哪些不确定之处。
-  - 缺关键输入或能力无法继续 → `send` intent: blocked，写明缺什么、查过哪些路径。
-tools: [control_openlca]
-writes: [report_json, report_md, calc_plan, results, raw_dir]
+  - 对照 <plan> 和 <deliverable_lca-report>。只读上游模型及计算结果，核对要求，依据 analysis.json 整理并渲染报告。模型或数值错误交由编排者回溯，不改上游。
+  - 仅写本节点指定槽位，完成后 send report，说明路径和不确定性。关键输入或能力不足时 send blocked，列出证据。
+writes: [report_json, report_md]
 max_turns: 100

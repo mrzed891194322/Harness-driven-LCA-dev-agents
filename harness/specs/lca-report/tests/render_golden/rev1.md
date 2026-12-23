@@ -4,7 +4,7 @@
 
 合成示例容器
 
-功能单位：交付一件容器。系统边界：从原料到工厂大门。截断规则：仅纳入示例原料。
+功能单位：一件。系统边界：从原料到工厂大门。截断规则：仅纳入示例原料。
 
 ### 研究要求落实情况
 
@@ -16,7 +16,8 @@
 
 | 情景 | 功能单位 | 参考流与单位 | amount | 条目 | 换算依据 |
 | --- | --- | --- | --- | --- | --- |
-| 容器 | 一件 | 容器 件 | 1 | B1 | 每件一个参考流 |
+| 容器/基准 | 一件 | 容器 件 | 1 | B1 | 每件一个参考流 |
+| 容器/备选 | 一件 | 容器 件 | 1 | B1 | 每件一个参考流 |
 
 ## 3. 数据集映射
 
@@ -35,12 +36,16 @@
 
 | 案例 | 情景 | 系统 | 影响类别 | 值 | 单位 | raw |
 | --- | --- | --- | --- | --- | --- | --- |
-| 容器 | 基准 | ps-a | 气候 | 0 | kg CO2-eq | raw/a.json |
-| 容器 | 备选 | ps-b | 气候 | 1.125 | kg CO2-eq | raw/b.json |
+| 容器 | 基准 | ps-a | 气候 | 0 | kg CO2-eq | raw.rev1/a.json |
+| 容器 | 备选 | ps-b | 气候 | 1.125 | kg CO2-eq | raw.rev1/b.json |
 
 容器 / 基准 / ps-a / 气候
 
 按参考流报告气候影响。（证据：E1）
+
+容器 / 备选 / ps-b / 气候
+
+按参考流报告气候影响。（证据：E2）
 
 ### 情景比较与敏感性分析
 
@@ -55,6 +60,24 @@ C1
 仅限所列参数范围。（证据：E1）
 
 ## 6. 解释、限制与未解决项
+
+### 情景解释与质量评价
+
+| 案例 | 情景 | 产品系统 | 解释 | 证据 | 依据类型 |
+| --- | --- | --- | --- | --- | --- |
+| 容器 | 基准 | ps-a | 合成气候影响计算结果 | raw.rev1/a.json | tool_backed |
+| 容器 | 备选 | ps-b | 合成气候影响计算结果 | raw.rev1/b.json | tool_backed |
+
+| 评价维度 | 审核结果 |
+| --- | --- |
+| 完整性 | 合成样例 |
+| 一致性 | 合成样例 |
+| 敏感性 | 合成样例 |
+| 不确定性 | 合成样例 |
+
+上游结论：合成示例
+
+适用限制：仅限测试
 
 结果来自合成夹具。
 
@@ -71,6 +94,7 @@ C1
 | 证据 | 类别 | 路径 | 位置 |
 | --- | --- | --- | --- |
 | E1 | raw | report/raw.rev1/a.json | impact_categories |
+| E2 | raw | report/raw.rev1/b.json | impact_categories |
 
 ## 7. 声明边界
 
@@ -91,4 +115,4 @@ C1
 | 差异 | 上一轮 raw | 本轮 raw |
 | --- | --- | --- |
 | 增加备选情景 | report/raw/a.json | report/raw.rev1/b.json |
-<!-- harness-render {"body_sha256":"3da5f41f6be2b1262fc8884fd14496011ad5129a9a62abedb19e00dc2552a270","inputs":{"calc_plan":"54bd9ea4988f1501bb2c8619a2ca1be3564fd4a319b3a05449233523c6ff60d3","report_json":"498cdd358f098e75381df9990678d219ffa345bd5a798bfae7b028bfec46fb57","results":"d0da233abd19a7ac1179b2e60229d66ee9c3083088837025d434a0f2225b837d"},"renderer":"lca-report-md@1.0.0","renderer_sha256":"1a0559d3f118b9096ab512fa1a59938a7946f80251b7d744ec23a8a4fab33bff","schema_version":"1.0.0"} -->
+<!-- harness-render {"body_sha256":"40029192ead67b6d2fc1a389dc27f08415d1d80075bfc6d160e32fa63512d320","inputs":{"analysis_json":"ebe1faa52f55e24d7c8af18668636191151ee4a79f2304c600b3dc81288701b3","calc_plan":"54bd9ea4988f1501bb2c8619a2ca1be3564fd4a319b3a05449233523c6ff60d3","report_json":"c81320e4a2ce17cf38fdf818dcc9c9781ce42037695bd4402883dbb606048a1e","results":"aacee4801740216890eea7a0102340effeb23d11faa9ba002b94cc8344abaea3"},"renderer":"lca-report-md@2.0.0","renderer_sha256":"eb379f1c951016ba9ce4bbff7067563fc0dc2985e36756fc69b35b87e2e118e2","schema_version":"3.0.0"} -->

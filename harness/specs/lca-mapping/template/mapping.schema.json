@@ -10,6 +10,7 @@
   "properties": {
     "items": {
       "type": "array",
+      "minItems": 1,
       "items": {
         "type": "object",
         "additionalProperties": true,
@@ -24,12 +25,13 @@
           "geography_requested",
           "geography_selected",
           "selection_reason",
-          "candidates"
+          "candidates",
+          "disposition"
         ],
         "properties": {
           "item_id": {
             "type": "string",
-            "minLength": 1
+            "pattern": "\\S"
           },
           "flow_name": {
             "type": [
@@ -81,7 +83,7 @@
           },
           "selection_reason": {
             "type": "string",
-            "minLength": 1
+            "pattern": "\\S"
           },
           "candidates": {
             "type": "array",
@@ -91,6 +93,13 @@
           },
           "source_trace": {
             "$ref": "#/$defs/mapping_source_trace"
+          },
+          "disposition": {
+            "enum": [
+              "linked",
+              "aggregated",
+              "excluded"
+            ]
           }
         }
       }

@@ -52,6 +52,8 @@ class WorkflowService:
         global_rules = self._global_rule_cards()
         out = []
         for wid in list_workflows(self.root):
+            if not layout.workflow_file(self.root, wid).is_file():
+                continue
             wf, nodes = load_workflow(self.root, wid)
             out.append({"id": wid, "title": wf.title, "plan_file": wf.plan_file, "start_rev": wf.start_rev, "max_redos": wf.max_redos,
                         "nodes": [n.id for n in nodes],
@@ -134,18 +136,20 @@ class WorkflowService:
         wf, nodes = load_workflow(self.root, workflow)
         nodes = agent_models.apply(nodes, agent_models.load(self.root))
         inj = Injector(self.root, self.ws)
-        if plan_text and plan_text.strip():
+        if plan_text is not None:
             inj.plan_override = {wf.plan_file: plan_text}
         from backend.workflow import layout
 
         plan_src = self.root / layout.PLAN_SOURCE / wf.plan_file
+        by_id = {node.id: node for node in nodes}
         out = []
         for node in nodes:
+            context = {"redo_targets": wf.redo_targets(node, by_id)}
             agents = [{"agent": key, "kind": node.kind(key), "system": inj.system(node, key),
-                       "user": inj(node, key, 1, None, {})} for key in node.all_agents]
+                       "user": inj(node, key, 1, None, {}, context)} for key in node.all_agents]
             out.append({"id": node.id, "title": node.title, "agents": agents})
         return {"workflow": wf.id, "plan_file": wf.plan_file,
-                "plan_present": bool(plan_text and plan_text.strip()) or plan_src.is_file(),
+                "plan_present": bool(plan_text and plan_text.strip()) if plan_text is not None else plan_src.is_file(),
                 "plan_source": "saved" if plan_text and plan_text.strip() else "local_plan", "nodes": out}
 
     def start(self, workflow: str, *, plan_text: str = "", resume: bool = False,

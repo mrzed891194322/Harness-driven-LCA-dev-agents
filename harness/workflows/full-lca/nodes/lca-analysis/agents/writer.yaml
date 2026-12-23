@@ -1,0 +1,10 @@
+id: writer
+kind: worker
+prompt: |
+  - 对照 <plan> 和 <deliverable_lca-analysis>。核对已导入模型，执行计算，保存原始结果，完成情景解释与质量评价。不得重新导入。
+  - 仅写本节点指定槽位，完成后 send report，说明路径和不确定性。关键输入或能力不足时 send blocked，列出证据。
+tools: [control_openlca]
+allow:
+  control_openlca: [health_check, query_descriptors, query_descriptors_batch, get_process_details, get_model_graph, calculate_product_system]
+writes: [calc_plan, results, raw_dir, analysis_json]
+max_turns: 120

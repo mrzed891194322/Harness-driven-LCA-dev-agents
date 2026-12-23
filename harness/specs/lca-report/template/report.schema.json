@@ -72,6 +72,18 @@
             "items": {
               "type": "string"
             }
+          },
+          "product_system": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "reference_flow_id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "scenario": {
+            "type": "string",
+            "pattern": "\\S"
           }
         },
         "required": [

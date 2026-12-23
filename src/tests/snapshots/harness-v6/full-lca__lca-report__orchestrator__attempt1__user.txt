@@ -8,23 +8,26 @@ fixture
 
 <inputs>
 - `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/bom/bom.md`（文件，上游产物，只读）
 - `<workspace>/artifacts/mapping/mapping.json`（文件，上游产物，只读）
 - `<workspace>/artifacts/mapping/LCI`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/model-validation.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/calculation-plan.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/results.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/raw`（文件，上游产物，只读）
+- `<workspace>/artifacts/report/analysis.json`（文件，上游产物，只读）
 </inputs>
 
 <deliverable_lca-report>
 交付路径：
 - report_json：`<workspace>/artifacts/report/lca_report.json`
 - report_md：`<workspace>/artifacts/report/lca_report.md`
-- calc_plan：`<workspace>/artifacts/report/calculation-plan.json`
-- results：`<workspace>/artifacts/report/results.json`
-- raw_dir：`<workspace>/artifacts/report/raw`
 
 交付说明见系统提示词中的 `<spec id=lca-report>`。
 
-结构摘要（完整 schema：`workspace/input/specs/lca-report` 的 schema）：
+report_json 结构摘要（完整 schema：`workspace/input/specs/lca-report/template/report.schema.json`）
 - (根): object
-- schema_version（必填）: 
+- schema_version（必填）: "1.0.0"
 - meta（必填）: object
 - meta（必填）.run_id（必填）: string
 - meta（必填）.product（必填）: string
@@ -43,6 +46,9 @@ fixture
 - functional_unit_alignment（必填）[].amount（必填）: number
 - functional_unit_alignment（必填）[].item_ids（必填）: array
 - functional_unit_alignment（必填）[].item_ids（必填）[]: string
+- functional_unit_alignment（必填）[].product_system: string
+- functional_unit_alignment（必填）[].reference_flow_id: string
+- functional_unit_alignment（必填）[].scenario: string
 - requirements_traceability（必填）: array
 - requirements_traceability（必填）[]: object
 - requirements_traceability（必填）[].req_id（必填）: string
@@ -51,7 +57,7 @@ fixture
 - requirements_traceability（必填）[].source（必填）.path（必填）: string
 - requirements_traceability（必填）[].source（必填）.locator（必填）: string
 - requirements_traceability（必填）[].required（必填）: boolean
-- requirements_traceability（必填）[].status（必填）: 
+- requirements_traceability（必填）[].status（必填）: "met" | "partial" | "not_met" | "na"
 - requirements_traceability（必填）[].sections（必填）: array
 - requirements_traceability（必填）[].sections（必填）[]: string
 - requirements_traceability（必填）[].evidence（必填）: array
@@ -86,44 +92,36 @@ fixture
 - hotspots_and_contributions（必填）[]: object
 - hotspots_and_contributions（必填）[].subject（必填）: string
 - hotspots_and_contributions（必填）[].discussion（必填）: string
-- hotspots_and_contributions（必填）[].provenance（必填）: 
+- hotspots_and_contributions（必填）[].provenance（必填）: "tool_backed" | "llm_inferred"
 - hotspots_and_contributions（必填）[].evidence（必填）: array
 - hotspots_and_contributions（必填）[].evidence（必填）[]: string
 - hotspots_and_contributions（必填）[].limitations（必填）: string
-- hotspots_and_contributions（必填）[].data_nature: 
+- hotspots_and_contributions（必填）[].data_nature: #/$defs/data_nature
 - evidence（必填）: array
 - evidence（必填）[]: object
 - evidence（必填）[].id（必填）: string
-- evidence（必填）[].kind（必填）: 
+- evidence（必填）[].kind（必填）: "raw" | "results" | "input" | "knowledge" | "literature"
 - evidence（必填）[].path（必填）: string
 - evidence（必填）[].locator（必填）: string
 - evidence（必填）[].title: string
 - evidence（必填）[].doi: string
 - evidence（必填）[].url: string
-- evidence（必填）[].dataset: 
-- evidence（必填）[].data_nature: 
+- evidence（必填）[].dataset: #/$defs/dataset_ref
+- evidence（必填）[].data_nature: #/$defs/data_nature
 - provenance（必填）: array
 - provenance（必填）[]: object
 - provenance（必填）[].target（必填）: string
-- provenance（必填）[].class（必填）: 
+- provenance（必填）[].class（必填）: "tool_backed" | "llm_inferred"
 - provenance（必填）[].evidence（必填）: array
-- provenance（必填）[].evidence（必填）[]: string
-- provenance（必填）[].tool（必填）: string
-- provenance（必填）[].rationale（必填）: string
-- provenance（必填）[].based_on_plan_calc_id: string
-- provenance（必填）[].data_nature: 
-- sections（必填）: array
-- sections（必填）[]: object
-- sections（必填）[].section（必填）: integer
-- sections（必填）[].text（必填）: string
-- revision: ['object', 'null']
-- revision.summary（必填）: string
-- revision.comment_matrix（必填）: array
-- rev
+…
 </deliverable_lca-report>
 
 <redo_policy>
-本节点不能请求回溯上游（没有可回溯的上游节点）。问题都在本节点内解决。
+可回溯的上游节点及其交付物：lca-bom（bom/bom.json, bom/bom.md）；lca-mapping（mapping/mapping.json, mapping/LCI, mapping/model-validation.json）；lca-analysis（report/calculation-plan.json, report/results.json, report/raw, report/analysis.json）
+
+允许回溯的判据：上游交付物有错误或缺失，且本节点无法从资料自行确定。
+
+凡是本节点能修正的问题，不得 deliver blocked，也不得 redo_upstream；只有满足上面判据时才用 deliver exit=redo_upstream，并给出证据。
 </redo_policy>
 
 <node_start>

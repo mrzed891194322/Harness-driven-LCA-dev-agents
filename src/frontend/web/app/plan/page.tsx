@@ -7,9 +7,6 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ClipboardList, Download, FileText, MessageSquare, PenLine, Play, Trash2, Upload, Workflow } from "lucide-react";
 import { PreviewBoard } from "../../components/plan/preview-board";
 import { WorkflowBoard } from "../../components/plan/workflow-board";
-import type { PlanFields } from "../../components/plan/plan-fields";
-import { emptyPlanFields, normalizePlanFields, planHasUserContent } from "../../components/plan/plan-fields";
-import { emptyStudyWork, StudyForm, type StudyWork } from "../../components/plan/study-form";
 import { apiFetch } from "../../lib/api";
 import {
   normalizeReferenceType,
@@ -18,14 +15,11 @@ import {
   type ReferenceFile,
   type ReferenceType,
 } from "../../lib/reference-types";
-import { reviseWorkLocked } from "../../lib/revise-lock";
 
 type PendingUpload = {
   file: File;
   name: string;
 };
-
-const emptyFields: PlanFields = emptyPlanFields();
 
 type Panel = "fields" | "references" | "workflow" | "preview";
 
@@ -35,11 +29,6 @@ const panels: { id: Panel; labelKey: string }[] = [
   { id: "workflow", labelKey: "plan.tab.workflow" },
   { id: "preview", labelKey: "plan.tab.preview" },
 ];
-
-// Workflow id per work mode (the backend maps it to a fixed plan path).
-function planWorkflow(mode: "new" | "revise"): string {
-  return mode === "revise" ? "revise-lca" : "full-lca";
-}
 
 function PanelIcon({ id }: { id: Panel }) {
   const Icon = id === "fields" ? PenLine : id === "references" ? FileText : id === "workflow" ? Workflow : Play;
@@ -135,163 +124,78 @@ async function errorMessage(response: Response): Promise<string> {
 
 export default function PlanPage() {
   const { t } = useLocale();
-  const [form, setForm] = useState<PlanFields>(emptyFields);
   const [references, setReferences] = useState<ReferenceFile[]>([]);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
-  const [workMode, setWorkMode] = useState<"new" | "revise">("new");
-  const [pickedWorkflowId, setPickedWorkflowId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [panel, setPanel] = useState<Panel>("fields");
-  const [formToken, setFormToken] = useState(0);
-  const [planTemplateId, setPlanTemplateId] = useState("full-lifecycle");
-  const [planTemplateSelectKey, setPlanTemplateSelectKey] = useState(0);
-  const [planTemplates, setPlanTemplates] = useState<
-    { id: string; title: string; title_en?: string; description?: string }[]
-  >([]);
-  const [work, setWork] = useState<StudyWork>(() => emptyStudyWork());
   const [noteTarget, setNoteTarget] = useState<string | null>(null);
   const [noteDraft, setNoteDraft] = useState("");
   const [noteSaving, setNoteSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [planContent, setPlanContent] = useState("");
-  const [planPath, setPlanPath] = useState("");
-  const savedPlan = useRef("");
-  // Only save after the user actually changed something (edit). Loading, hydrating
-  // the form and importing must never rewrite the plan file (a stale tab rewrote it).
-  const dirty = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
   const saveChain = useRef<Promise<void>>(Promise.resolve());
-  useEffect(() => {
-    setPickedWorkflowId(null);
-  }, [workMode]);
-
-  // Follow live orch from /api/workflow/status while a run is active or finished;
-  // idle keeps the current default (null → workflowForMode → full-lca / revise-lca).
-  useEffect(() => {
-    let cancelled = false;
-    let busy = false;
-    let wasFollowing = false;
-    const FOLLOW = new Set(["running", "completed", "failed", "interrupted", "aborted", "stopped"]);
-
-    async function tick() {
-      if (busy) return;
-      busy = true;
-      try {
-        const response = await apiFetch("/api/workflow/status", { cache: "no-store" });
-        const data = (await response.json()) as {
-          status?: string;
-          workflow?: string | null;
-          detail?: string;
-        };
-        if (!response.ok || cancelled) return;
-        const st = String(data.status || "idle");
-        const wf = String(data.workflow || "").trim() || null;
-        if (FOLLOW.has(st) && wf) {
-          wasFollowing = true;
-          setPickedWorkflowId(wf);
-        } else {
-          // Idle (or no workflow): drop auto-follow so default full-lca / revise-lca applies.
-          // Do not clear a manual preset pick that was never driven by status.
-          if (wasFollowing) {
-            wasFollowing = false;
-            setPickedWorkflowId(null);
-          }
-        }
-      } catch {
-        // Keep last known pick; board still usable offline.
-      } finally {
-        busy = false;
-      }
-    }
-
-    void tick();
-    const timer = setInterval(() => void tick(), 1500);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
-
-  const workflowName = planWorkflow(workMode);
+  const saveTimer = useRef<number | undefined>(undefined);
   const planInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
   const noteDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
-    const name = planWorkflow(workMode);
-    apiFetch(`/api/plan?workflow=${encodeURIComponent(name)}`)
-      .then(async (response) => {
+    let cancelled = false;
+    apiFetch("/api/plan")
+      .then(async response => {
         if (!response.ok) throw new Error(await errorMessage(response));
-        return response.json() as Promise<{
-          fields?: PlanFields;
-          references?: ReferenceFile[];
-          content?: string;
-          path?: string;
-        }>;
+        return response.json() as Promise<{ references?: ReferenceFile[]; content: string }>;
       })
-      .then((data) => {
-        dirty.current = false;
-        const next = normalizePlanFields(data.fields, planTemplateId);
-        setForm(next);
-        if (next.template_id) setPlanTemplateId(next.template_id);
-        setFormToken((token) => token + 1);
+      .then(data => {
+        if (cancelled) return;
         setReferences(data.references ?? []);
-        setPlanContent(data.content ?? "");
-        setPlanPath(data.path ?? "");
+        setPlanContent(data.content);
         setLoaded(true);
       })
-      .catch((reason: unknown) => {
-        setError(reason instanceof Error ? reason.message : t("plan.readFail"));
-      });
-  }, [workMode]);
+      .catch(reason => { if (!cancelled) setError(String(reason)); });
+    return () => { cancelled = true; };
+  }, []);
 
-  // Autosave: persist field edits (incl. LCIA method) without executing. The
-  // backend writes the plan file named by the workflow YAML `plan:`.
-  useEffect(() => {
-    if (!loaded || !workflowName) return;
-    const body = JSON.stringify(work.plan);
-    if (!dirty.current) {
-      savedPlan.current = body;
-      return;
-    }
-    if (body === savedPlan.current) return;
-    const target = workflowName;
-    const timer = window.setTimeout(() => {
-      // Serialize PUTs so an older save can never land after a newer one.
-      saveChain.current = saveChain.current.then(async () => {
-        try {
-          const response = await apiFetch(`/api/plan?workflow=${encodeURIComponent(target)}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body,
-            keepalive: true,
-          });
-          if (!response.ok) throw new Error(await errorMessage(response));
-          const data = (await response.json()) as { content?: string; path?: string };
-          savedPlan.current = body;
-          if (typeof data.content === "string") setPlanContent(data.content);
-          if (data.path) setPlanPath(data.path);
-          setStatus(t("plan.autoSaved"));
-        } catch (reason) {
-          setError(reason instanceof Error ? reason.message : t("plan.autoSaveFail"));
-        }
-      });
-    }, 400);
-    return () => window.clearTimeout(timer);
-  }, [loaded, work.plan, workflowName]);
+  function flushDraft() {
+    if (saveTimer.current === undefined) return saveChain.current;
+    window.clearTimeout(saveTimer.current);
+    return saveDraft(planContent);
+  }
+
+  function saveDraft(content: string) {
+    saveTimer.current = undefined;
+    saveChain.current = saveChain.current.then(async () => {
+      try {
+        const response = await apiFetch("/api/plan", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content }),
+        });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        if (saveTimer.current === undefined) setStatus(t("plan.autoSaved"));
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : t("plan.autoSaveFail"));
+      }
+    });
+    return saveChain.current;
+  }
+
+  function editDraft(content: string) {
+    setPlanContent(content);
+    setStatus("");
+    setError("");
+    window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => void saveDraft(content), 400);
+  }
 
   useEffect(() => {
     document.documentElement.classList.add("status-fit");
     return () => document.documentElement.classList.remove("status-fit");
-  }, []);
-
-  useEffect(() => {
-    if (reviseWorkLocked) return;
-    if (new URLSearchParams(window.location.search).get("mode") === "revise") {
-      setWorkMode("revise");
-    }
   }, []);
 
   useEffect(() => {
@@ -304,33 +208,10 @@ export default function PlanPage() {
     };
   }, [noteTarget]);
 
-  useEffect(() => {
-    let cancelled = false;
-    apiFetch("/api/plan/templates")
-      .then(async (response) => {
-        const data = (await response.json()) as {
-          templates?: { id: string; title: string; title_en?: string; description?: string }[];
-        };
-        if (!response.ok || cancelled) return;
-        const list = data.templates || [];
-        setPlanTemplates(list);
-        if (list.length && !list.some((item) => item.id === planTemplateId)) {
-          setPlanTemplateId(list[0].id);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   async function downloadTemplate() {
     setError("");
     try {
-      const response = await apiFetch(
-        `/api/plan/template?template_id=${encodeURIComponent(planTemplateId)}`,
-      );
+      const response = await apiFetch("/api/plan/template");
       if (!response.ok) throw new Error(await errorMessage(response));
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
@@ -338,7 +219,7 @@ export default function PlanPage() {
       link.href = url;
       link.download = downloadFilenameFromDisposition(
         response.headers.get("Content-Disposition"),
-        `lca-plan-${planTemplateId}.yaml`,
+        "lca-plan.md",
       );
       link.click();
       URL.revokeObjectURL(url);
@@ -348,88 +229,31 @@ export default function PlanPage() {
     }
   }
 
-  async function applyPlanTemplate(nextId: string) {
-    if (!nextId || nextId === planTemplateId) return;
-    if (planHasUserContent(form) && !window.confirm(t("plan.confirmTemplateSwitch"))) {
-      // Controlled <select> may already show nextId; remount to snap back.
-      setPlanTemplateSelectKey((key) => key + 1);
-      return;
-    }
+  async function replaceDraft(file?: File) {
+    const overwrite = !!planContent.trim();
+    if (overwrite && !window.confirm(file ? t("plan.confirmOverwrite", { path: "" }) : t("plan.confirmTemplateSwitch"))) return;
+    setBusy(true);
     setError("");
     try {
-      const response = await apiFetch(`/api/plan/templates/${encodeURIComponent(nextId)}`, {
-        cache: "no-store",
-      });
-      if (!response.ok) throw new Error(await errorMessage(response));
-      const data = (await response.json()) as {
-        id?: string;
-        fields?: PlanFields;
-      };
-      const tid = (data.id || nextId).trim() || nextId;
-      const next = normalizePlanFields(data.fields, tid);
-      if (!next.items.length) throw new Error(t("plan.templateApplyFail"));
-      dirty.current = true;
-      setPlanTemplateId(tid);
-      setForm(next);
-      setFormToken((token) => token + 1);
-      setPanel("fields");
-      setStatus("");
-    } catch (reason) {
-      setPlanTemplateSelectKey((key) => key + 1);
-      setError(reason instanceof Error ? reason.message : t("plan.templateApplyFail"));
-    }
-  }
-
-  async function importPlan(file: File) {
-    setError("");
-    const suffix = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")).toLowerCase() : "";
-    if (suffix !== ".yaml" && suffix !== ".yml") {
-      setError(t("plan.yamlNeedExt"));
-      return;
-    }
-    const overwrite = planContent.trim().length > 0;
-    if (
-      overwrite &&
-      !window.confirm(t("plan.confirmOverwrite", { path: planPath ? t("plan.pathParen", { path: planPath }) : "" }))
-    ) {
-      return;
-    }
-    const body = new FormData();
-    body.append("file", file);
-    const query = new URLSearchParams({
-      workflow: planWorkflow(workMode),
-    });
-    if (overwrite) query.set("overwrite", "true");
-    try {
-      const response = await apiFetch(`/api/plan/import?${query.toString()}`, {
-        method: "POST",
-        body,
-      });
-      if (!response.ok) {
-        // Illegal YAML / illegal item: show error and keep current form (no half-render).
-        throw new Error(await errorMessage(response));
+      await flushDraft();
+      if (file) {
+        const body = new FormData();
+        body.append("file", file);
+        const response = await apiFetch("/api/plan/import?overwrite=" + overwrite, { method: "POST", body });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const data = (await response.json()) as { content: string };
+        setPlanContent(data.content);
+        setStatus(t("plan.autoSaved"));
+      } else {
+        const response = await apiFetch("/api/plan/template");
+        if (!response.ok) throw new Error(await errorMessage(response));
+        editDraft(await response.text());
       }
-      const data = (await response.json()) as {
-        fields: PlanFields;
-        path?: string;
-        content?: string;
-        template_id?: string;
-      };
-      const next = normalizePlanFields(data.fields, data.template_id || planTemplateId);
-      if (!Array.isArray(data.fields?.items) || !data.fields.items.length) {
-        throw new Error(t("plan.yamlFail"));
-      }
-      // The backend already wrote the imported file; don't autosave over it.
-      dirty.current = false;
-      setForm(next);
-      setFormToken((token) => token + 1);
-      setPlanPath(data.path ?? planPath);
-      if (next.template_id) setPlanTemplateId(next.template_id);
-      setPlanContent(typeof data.content === "string" ? data.content : await file.text());
-      setPanel("fields");
-      setStatus("");
+      if (editor.current) editor.current.scrollTop = 0;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : t("plan.yamlFail"));
+      setError(reason instanceof Error ? reason.message : t("plan.readFail"));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -584,29 +408,6 @@ export default function PlanPage() {
               {t("plan.title")}
             </h2>
           </div>
-          <div className="plan-mode" role="radiogroup" aria-label={t("plan.workType")} data-mode={workMode}>
-            <span className="plan-mode-thumb" aria-hidden="true" />
-            <button
-              type="button"
-              role="radio"
-              aria-checked={workMode === "new"}
-              onClick={() => setWorkMode("new")}
-            >
-              {t("plan.modeNew")}
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={workMode === "revise"}
-              disabled={reviseWorkLocked}
-              title={reviseWorkLocked ? t("common.locked") : undefined}
-              onClick={() => {
-                if (!reviseWorkLocked) setWorkMode("revise");
-              }}
-            >
-              {t("plan.modeRevise")}
-            </button>
-          </div>
         </div>
 
         <div className="plan-pager">
@@ -642,73 +443,56 @@ export default function PlanPage() {
         </div>
 
         <div className="plan-panel" role="tabpanel">
-          <div
-            className="plan-fields"
-            hidden={panel !== "fields"}
-            onChangeCapture={() => {
-              dirty.current = true;
-            }}
-            onClickCapture={(event) => {
-              if ((event.target as HTMLElement).closest(".plan-study button")) dirty.current = true;
-            }}
-          >
-            <StudyForm
-              source={form}
-              sourceKey={formToken}
-              onWork={setWork}
-              templateId={planTemplateId}
-            />
+          <div className="plan-fields" hidden={panel !== "fields"}>
+            <div className="plan-study">
+              <textarea
+                className="study-area plan-document"
+                ref={editor}
+                value={planContent}
+                spellCheck={false}
+                aria-label={t("plan.editor")}
+                placeholder={t("plan.placeholder")}
+                disabled={!loaded || busy}
+                onChange={event => editDraft(event.target.value)}
+              />
+              <aside className="plan-study-side">
+                <div className="study-preview">
+                  <h3>{t("plan.outline")}</h3>
+                  <p>{t("plan.importHint")}</p>
+                  <ol className="study-nav">
+                    {Array.from(planContent.matchAll(/^#{1,3}[ \t]+(.+)$/gm), match => (
+                      <li key={match.index}>
+                        <button type="button" onClick={() => {
+                          const el = editor.current;
+                          if (!el) return;
+                          const index = planContent.slice(0, match.index).replace(/\r\n/g, "\n").length;
+                          el.setSelectionRange(index, index + match[0].length);
+                          el.focus();
+                        }}>{match[1]}</button>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              </aside>
+            </div>
             <div className="row plan-actions plan-import">
-              <div className="plan-template-pick">
-                <label htmlFor="plan-template-select">{t("plan.templatePick")}</label>
-                <select
-                  key={planTemplateSelectKey}
-                  id="plan-template-select"
-                  value={planTemplateId}
-                  title={t("plan.templatePickHelp")}
-                  onChange={(event) => {
-                    void applyPlanTemplate(event.target.value);
-                  }}
-                >
-                  {(planTemplates.length
-                    ? planTemplates
-                    : [
-                        { id: "full-lifecycle", title: t("plan.template.full-lifecycle") },
-                        { id: "bom-only", title: t("plan.template.bom-only") },
-                        { id: "lca-only", title: t("plan.template.lca-only") },
-                      ]
-                  ).map((item) => {
-                    const titleKey = `plan.template.${item.id}` as const;
-                    const localized = t(titleKey);
-                    return (
-                      <option key={item.id} value={item.id}>
-                        {localized !== titleKey ? localized : item.title}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-              {status ? <p className="plan-status">{status}</p> : null}
+              <button type="button" disabled={!loaded || busy} onClick={() => void replaceDraft()}>
+                <PenLine size={16} />{t("plan.useTemplate")}
+              </button>
+              <span role="status" className="plan-status">{status}</span>
               <div className="plan-import-actions">
-                <p className="plan-import-hint">{t("plan.importHint")}</p>
                 <button type="button" onClick={() => void downloadTemplate()}>
-                  <Download className="launch-icon" aria-hidden="true" />
-                  {t("plan.downloadTemplate")}
+                  <Download className="launch-icon" />{t("plan.downloadTemplate")}
                 </button>
-                <button type="button" onClick={() => planInput.current?.click()}>
-                  <Upload className="launch-icon" aria-hidden="true" />
-                  {t("plan.uploadPlan")}
+                <button type="button" disabled={!loaded || busy} onClick={() => planInput.current?.click()}>
+                  <Upload className="launch-icon" />{t("plan.uploadPlan")}
                 </button>
-                <input
-                  ref={planInput}
-                  type="file"
-                  accept=".yaml,.yml,application/yaml,text/yaml"
-                  hidden
-                  onChange={(event) => {
+                <input ref={planInput} type="file" accept=".md,text/markdown,.yaml,.yml" hidden
+                  onChange={event => {
                     const file = event.target.files?.[0];
-                    if (file) void importPlan(file);
-                  }}
-                />
+                    event.target.value = "";
+                    if (file) void replaceDraft(file);
+                  }} />
               </div>
             </div>
           </div>
@@ -831,13 +615,10 @@ export default function PlanPage() {
               </div>
             </div>
           ) : panel === "workflow" ? (
-            <WorkflowBoard
-              mode={workMode}
-              pickedId={pickedWorkflowId}
-              onPickWorkflow={setPickedWorkflowId}
-            />
+            <WorkflowBoard />
           ) : panel === "preview" ? (
-            <PreviewBoard mode={workMode} work={work} references={references} workflowId={pickedWorkflowId} />
+            <PreviewBoard plan={planContent} references={references} busy={!loaded || busy || uploading}
+              beforeStart={flushDraft} />
           ) : null}
         </div>
 

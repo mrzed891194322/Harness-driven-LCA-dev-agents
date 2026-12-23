@@ -375,8 +375,25 @@ def tools_root(repo_root: Path) -> Path:
     return (repo_root / "harness" / "tools").resolve()
 
 
+# Eval-only skill/tool packages (gitignored). Official plugins under harness/tools win on id clash.
+BENCHMARK_LCI_TOOLS = Path(".benchmark/lci/harness/tools-v6")
+
+
+def tool_scan_dirs(repo_root: Path) -> tuple[Path, ...]:
+    return (
+        tools_root(repo_root),
+        (repo_root / BENCHMARK_LCI_TOOLS).resolve(),
+    )
+
+
 def plugin_dir(repo_root: Path, plugin_id: str) -> Path:
-    return (tools_root(repo_root) / plugin_id).resolve()
+    """Resolve plugin id; prefer harness/tools, then .benchmark eval tools-v6."""
+    raw_id = (plugin_id or "").strip()
+    for base in tool_scan_dirs(repo_root):
+        cand = (base / raw_id).resolve()
+        if cand.is_dir() and is_plugin_dir(cand):
+            return cand
+    return (tools_root(repo_root) / raw_id).resolve()
 
 
 def is_plugin_dir(path: Path) -> bool:
@@ -388,26 +405,28 @@ def is_plugin_dir(path: Path) -> bool:
 
 
 def list_plugins(repo_root: Path) -> list[str]:
-    root = tools_root(repo_root)
-    if not root.is_dir():
-        return []
-    return sorted(p.name for p in root.iterdir() if is_plugin_dir(p))
+    found: dict[str, Path] = {}
+    for base in tool_scan_dirs(repo_root):
+        if not base.is_dir():
+            continue
+        for p in base.iterdir():
+            if is_plugin_dir(p) and p.name not in found:
+                found[p.name] = p  # first scan dir wins (harness/tools first)
+    return sorted(found)
 
 
 def load_plugin(repo_root: Path, plugin_id: str, *, allow_host_binding: bool = False) -> ResolvedPlugin:
-    """Load one tool plugin directory under harness/tools/<id>/."""
+    """Load one tool plugin from harness/tools/<id>/ or .benchmark eval tools-v6/<id>/."""
     raw_id = (plugin_id or "").strip()
     if not raw_id or "/" in raw_id or raw_id.startswith(".") or ".." in raw_id:
         raise PluginAdapterError(f"invalid plugin id: {plugin_id!r}")
     if raw_id in _RESERVED_TOOL_DIRS:
         raise PluginAdapterError(f"not a plugin directory: {raw_id!r}")
     root = plugin_dir(repo_root, raw_id)
-    if not root.is_dir():
-        raise PluginAdapterError(f"plugin not found: harness/tools/{raw_id}")
-    if not is_plugin_dir(root):
+    if not root.is_dir() or not is_plugin_dir(root):
         raise PluginAdapterError(
-            f"harness/tools/{raw_id} is not a tool plugin "
-            f"(need .mcp.json, .claude-plugin/plugin.json or skills/*/SKILL.md)"
+            f"plugin not found: {raw_id!r} (searched {[str(b.relative_to(repo_root.resolve()) if b.is_relative_to(repo_root.resolve()) else b) for b in tool_scan_dirs(repo_root)]}; "
+            f"need .mcp.json, .claude-plugin/plugin.json or skills/*/SKILL.md)"
         )
 
     manifest_path = root / ".claude-plugin" / "plugin.json"

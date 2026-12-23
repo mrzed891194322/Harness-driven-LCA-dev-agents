@@ -44,10 +44,21 @@ def read_feedback(path: Path) -> str:
 
 
 
-def _schema_hint(root: Path, workspace: Path, spec, summary: str) -> str:
-    """Always point agents at the input/specs copy path (D23 K5)."""
-    shown = f"workspace/input/specs/{spec.id}"
-    return f"结构摘要（完整 schema：`{shown}` 的 schema）：\n{summary}"
+def _schema_hint(root: Path, spec: Spec) -> str:
+    """Show every schema-bearing slot and its run-local template within one prompt budget."""
+    from harness.tools.shared.spec_runtime.product import output_schema
+
+    slots = [s for s, meta in spec.outputs.items() if meta.get("schema")]
+    blocks = []
+    for slot in slots:
+        shown = f"workspace/input/specs/{spec.id}/{spec.outputs[slot]['schema']}"
+        summary = schema_summary(output_schema(root, spec, slot))
+        limit = MAX_SCHEMA_SUMMARY // len(slots)
+        if len(summary) > limit:
+            summary = summary[:limit].rsplit("\n", 1)[0] + "\n…"
+        blocks.append(f"{slot} 结构摘要（完整 schema：`{shown}`）\n{summary}")
+    return "\n\n".join(blocks)
+
 
 def _section(name: str, body: str) -> str:
     return f"<{name}>\n{body.strip()}\n</{name}>"
@@ -60,7 +71,11 @@ def schema_summary(schema: dict | None) -> str:
     def walk(node: dict, path: str, out: list[str], depth: int) -> None:
         if depth > 6 or not isinstance(node, dict):
             return
-        typ = node.get("type", "")
+        typ = node.get("type") or node.get("$ref") or "any"
+        if "enum" in node:
+            typ = " | ".join(json.dumps(v, ensure_ascii=False) for v in node["enum"])
+        if "const" in node:
+            typ = json.dumps(node["const"], ensure_ascii=False)
         req = set(node.get("required") or [])
         desc = node.get("description", "")
         out.append(f"- {path or '(根)'}: {typ}{'；' + desc if desc else ''}")
@@ -72,7 +87,7 @@ def schema_summary(schema: dict | None) -> str:
 
     lines: list[str] = []
     walk(schema, "", lines, 0)
-    return "\n".join(lines)[:MAX_SCHEMA_SUMMARY]
+    return "\n".join(lines)
 
 
 REDO_RULE_ORCHESTRATOR = ("凡是本节点能修正的问题，不得 deliver blocked，也不得 redo_upstream；"
@@ -243,7 +258,7 @@ class Injector:
         out: list[str] = []
         plan_dir = self.ws / "input" / "plan"
         texts: dict[str, str] = {}
-        if plan_dir.is_dir():
+        if not self.plan_override and plan_dir.is_dir():
             for pattern in ("*.yaml", "*.yml", "*.md"):
                 for path in sorted(plan_dir.glob(pattern)):
                     texts.setdefault(path.name, path.read_text(encoding="utf-8"))
@@ -272,9 +287,8 @@ class Injector:
             body.append(f"本次是第 {n} 版（rev {n}）：原文件和更早版本保持不动（只读）。上面的路径已是 rev {n} 路径，"
                         f"规格里写的无后缀文件名都按此改名；文件内互相引用的路径也用改名后的。")
         body.append("交付说明见系统提示词中的 `<spec id=" + spec.id + ">`。")
-        summary = schema_summary(spec.schema_)
-        if summary:
-            body.append(_schema_hint(self.root, self.ws, spec, summary))
+        if summary := _schema_hint(self.root, spec):
+            body.append(summary)
         if node.kind(agent) == "reviewer":
             body.insert(0, "审核对象：")
         out.append(_section(f"deliverable_{spec.id}", "\n\n".join(body)))
@@ -293,6 +307,15 @@ class Injector:
         elif node.kind(agent) == "orchestrator" and attempt == 1:
             out.append(_section("node_start", "本节点开始。按 `<deliverable_*>` 拆活，用 send 派给子 agent；"
                                               "需要了解派工情况与剩余预算时调用 node_status。"))
+        from harness.tools.shared.lca_report import programmatic_report
+
+        if programmatic_report(spec.id, agent=agent):
+            out.append(_section(
+                "report_mode",
+                "当前已启用程序预组装模式（LCA_REPORT_MODE=programmatic）。调用 spec_scaffold(slot=\"report_json\") "
+                "从已审结果生成报告草稿。上游只读，须核实计划、参考流、分析、质量评价与出处。"
+                "修订草稿后调用 spec_render(slot=\"report_md\") 和 spec_validate。",
+            ))
         return "\n\n".join(out) + "\n"
 
     # ---- injection report ----

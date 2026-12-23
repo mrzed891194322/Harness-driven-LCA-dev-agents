@@ -18,15 +18,12 @@ import {
   agentToolPackages,
   agentToolSkills,
   nodeDispatchBudget,
-  presetWorkflows,
   starFlowFromNode,
-  workflowForMode,
+  standardWorkflow,
   type WorkflowNode,
   type WorkflowCard,
   type WorkflowRuleCard,
 } from "../../lib/workflow-cards";
-
-export type WorkMode = "new" | "revise";
 
 type Selection =
   | { kind: "workflow" }
@@ -34,24 +31,9 @@ type Selection =
   | { kind: "agent"; id: string; agent: string }
   | { kind: "rule"; path: string; title?: string };
 
-export function WorkflowBoard({
-  mode,
-  pickedId = null,
-  onPickWorkflow,
-}: {
-  mode: WorkMode;
-  /** When set (e.g. from 加载预设), canvas shows that orchestration. */
-  pickedId?: string | null;
-  onPickWorkflow?: (id: string | null) => void;
-}) {
+export function WorkflowBoard() {
   const { t } = useLocale();
   const [catalog, setCatalog] = useState<WorkflowCard[]>([]);
-  const [localPickedId, setLocalPickedId] = useState<string | null>(null);
-  const pickedIdResolved = onPickWorkflow ? pickedId : localPickedId;
-  const setPickedId = (id: string | null) => {
-    if (onPickWorkflow) onPickWorkflow(id);
-    else setLocalPickedId(id);
-  };
   const [error, setError] = useState("");
   const [models, setModels] = useState<ModelRow[]>([]);
   const [defaultModel, setDefaultModel] = useState("");
@@ -59,8 +41,6 @@ export function WorkflowBoard({
   const [modelNote, setModelNote] = useState("");
   const [selection, setSelection] = useState<Selection>({ kind: "workflow" });
   const [inspectorOpen, setInspectorOpen] = useState(false);
-  const [presetsOpen, setPresetsOpen] = useState(false);
-  const presetsDialog = useRef<HTMLDialogElement>(null);
   const [topoNodeId, setTopoNodeId] = useState<string | null>(null);
   const topoDialog = useRef<HTMLDialogElement>(null);
 
@@ -78,22 +58,8 @@ export function WorkflowBoard({
   }, []);
 
   useEffect(() => {
-    setPickedId(null);
-    setSelection({ kind: "workflow" });
-    setPresetsOpen(false);
-    setTopoNodeId(null);
     void load();
-  }, [mode, load]); // eslint-disable-line react-hooks/exhaustive-deps -- reset pick on mode only
-
-  useEffect(() => {
-    const dialog = presetsDialog.current;
-    if (!dialog) return;
-    if (presetsOpen && !dialog.open) dialog.showModal();
-    if (!presetsOpen && dialog.open) dialog.close();
-    return () => {
-      if (dialog.open) dialog.close();
-    };
-  }, [presetsOpen]);
+  }, [load]);
 
   useEffect(() => {
     const dialog = topoDialog.current;
@@ -116,12 +82,7 @@ export function WorkflowBoard({
       .catch(() => setModels([]));
   }, []);
 
-  const workflow = useMemo(() => {
-    if (pickedIdResolved) {
-      return catalog.find((w) => w.id === pickedIdResolved) || workflowForMode(catalog, mode) || null;
-    }
-    return workflowForMode(catalog, mode) || null;
-  }, [catalog, pickedIdResolved, mode]);
+  const workflow = standardWorkflow(catalog);
 
   async function changeDefault(value: string) {
     setModelNote("");
@@ -175,15 +136,8 @@ export function WorkflowBoard({
     setInspectorOpen(true);
   }
 
-  function pickPreset(id: string) {
-    setPickedId(id);
-    setPresetsOpen(false);
-    setSelection({ kind: "workflow" });
-  }
-
   if (error) return <p className="status-banner error">{error}</p>;
   if (!workflow) return <p className="settings-help">{t("wf.loadingOrch")}</p>;
-  const presets = presetWorkflows(catalog);
   const def = modelChoices(models, defaultModel);
   const node = selection.kind === "node" || selection.kind === "agent"
     ? workflow.details.find((n) => n.id === selection.id)
@@ -192,15 +146,6 @@ export function WorkflowBoard({
   return (
     <div className="flow-board" data-inspector={inspectorOpen ? "true" : "false"} data-testid="workflow-board">
       <div className="flow-toolbar">
-        <button
-          type="button"
-          className="flow-presets"
-          data-testid="flow-load-presets"
-          aria-pressed={presetsOpen}
-          onClick={() => setPresetsOpen(true)}
-        >
-          {t("wf.loadPreset")}
-        </button>
         <button type="button" className="flow-config" onClick={() => choose({ kind: "workflow" })}>
           <SlidersHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />
           {t("wf.configPanel")}
@@ -305,54 +250,6 @@ export function WorkflowBoard({
           ) : null}
         </aside>
       ) : null}
-
-      <dialog
-        ref={presetsDialog}
-        className="flow-presets-dialog"
-        aria-labelledby="flow-presets-title"
-        data-testid="flow-presets-dialog"
-        onClose={() => setPresetsOpen(false)}
-        onClick={(event) => {
-          if (event.target === presetsDialog.current) setPresetsOpen(false);
-        }}
-      >
-        <div className="flow-presets-panel">
-          <header className="flow-presets-head">
-            <div>
-              <h2 id="flow-presets-title">{t("wf.loadPreset")}</h2>
-              <p className="settings-meta">{t("wf.presetHelp")}</p>
-            </div>
-            <button type="button" className="flow-close" aria-label={t("common.close")} data-testid="flow-presets-close" onClick={() => setPresetsOpen(false)}>
-              <X size={16} strokeWidth={1.75} aria-hidden="true" />
-            </button>
-          </header>
-          {presets.length ? (
-            <ul className="flow-preset-list">
-              {presets.map((w) => {
-                const active = w.id === workflow.id;
-                const kind = w.start_rev === "next" ? t("wf.revise") : w.id.startsWith("demo") ? t("wf.demo") : w.id.startsWith("bom-extract") ? t("wf.smoke") : t("wf.main");
-                return (
-                  <li key={w.id}>
-                    <button
-                      type="button"
-                      className="flow-preset-item"
-                      data-active={active ? "true" : "false"}
-                      data-testid={`flow-preset-${w.id}`}
-                      aria-pressed={active}
-                      onClick={() => pickPreset(w.id)}
-                    >
-                      <strong>{w.title || w.id}</strong>
-                      <small className="settings-meta">{t("wf.nodesCount", { kind, id: w.id, plan: w.plan_file, n: w.details.length })}</small>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p className="settings-meta">{t("wf.noWorkflow")}</p>
-          )}
-        </div>
-      </dialog>
 
       <dialog
         ref={topoDialog}

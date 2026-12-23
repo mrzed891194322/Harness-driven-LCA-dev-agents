@@ -9,7 +9,24 @@
       "item_ids": [
         "B1"
       ],
-      "basis": "每件一个参考流"
+      "basis": "每件一个参考流",
+      "product_system": "ps-a",
+      "reference_flow_id": "product",
+      "scenario": "基准"
+    },
+    {
+      "case": "容器",
+      "functional_unit": "一件",
+      "reference_flow": "容器",
+      "unit": "件",
+      "amount": 1,
+      "item_ids": [
+        "B1"
+      ],
+      "basis": "每件一个参考流",
+      "product_system": "ps-b",
+      "reference_flow_id": "product",
+      "scenario": "备选"
     }
   ],
   "requirements_traceability": [
@@ -39,6 +56,16 @@
       "commentary": "按参考流报告气候影响。",
       "evidence": [
         "E1"
+      ]
+    },
+    {
+      "case": "容器",
+      "scenario": "备选",
+      "product_system": "ps-b",
+      "category": "气候",
+      "commentary": "按参考流报告气候影响。",
+      "evidence": [
+        "E2"
       ]
     }
   ],
@@ -84,6 +111,12 @@
       "kind": "raw",
       "path": "report/raw.rev1/a.json",
       "locator": "impact_categories"
+    },
+    {
+      "id": "E2",
+      "kind": "raw",
+      "path": "report/raw.rev1/b.json",
+      "locator": "impact_categories"
     }
   ],
   "provenance": [
@@ -109,7 +142,7 @@
     "product": "合成示例容器"
   },
   "goal_scope": {
-    "functional_unit": "交付一件容器",
+    "functional_unit": "一件",
     "system_boundary": "从原料到工厂大门",
     "impact_method": "示例方法",
     "cut_off": "仅纳入示例原料"

@@ -78,7 +78,9 @@ def harness_view(root: Path) -> dict[str, Any]:
     specs = [_entry(root, p, "specs", lambda p=p: _spec_check(p)) for p in spec_files]
     workflows: list[dict[str, Any]] = []
     for wid in config.list_workflows(root):
-        pkg = next(root / b / wid for b in layout.workflow_scan_dirs() if (root / b / wid / layout.WORKFLOW_FILE).is_file())
+        pkg = layout.workflow_dir(root, wid)
+        if not (pkg / layout.WORKFLOW_FILE).is_file():
+            continue
         check = lambda wid=wid: config.load_workflow(root, wid)  # noqa: E731 — whole-package load reports file:line
         workflows.append(_entry(root, pkg / layout.WORKFLOW_FILE, "workflows", check))
         for node_file in sorted(pkg.glob(f"nodes/*/{layout.NODE_FILE}")):

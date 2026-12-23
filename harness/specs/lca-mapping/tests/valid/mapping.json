@@ -2,18 +2,19 @@
   "items": [
     {
       "item_id": "B1",
-      "flow_name": null,
-      "flow_id": null,
+      "flow_name": "合成夹具材料",
+      "flow_id": "material",
       "process_name": null,
       "process_id": null,
-      "provider_name": null,
-      "provider_id": null,
+      "provider_name": "合成处置过程",
+      "provider_id": "supplier",
       "geography_requested": null,
       "geography_selected": null,
       "selection_reason": "废物处置代理",
       "candidates": [
         "合成处置过程"
-      ]
+      ],
+      "disposition": "linked"
     }
   ]
 }

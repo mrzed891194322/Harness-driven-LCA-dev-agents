@@ -10,7 +10,7 @@
       "scenario": "基准",
       "product_system": "ps-a",
       "amount": 1,
-      "raw": "raw/a.json",
+      "raw": "raw.rev1/a.json",
       "impacts": {
         "气候": {
           "value": 0,
@@ -23,7 +23,7 @@
       "scenario": "备选",
       "product_system": "ps-b",
       "amount": 1,
-      "raw": "raw/b.json",
+      "raw": "raw.rev1/b.json",
       "impacts": {
         "气候": {
           "value": 1.125,

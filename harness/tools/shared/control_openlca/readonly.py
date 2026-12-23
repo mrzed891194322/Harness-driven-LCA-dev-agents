@@ -284,21 +284,95 @@ def query_descriptors_batch(
         close_ipc_client(client)
 
 
-# Shared with workflow._provider_checks (preflight); defined here to avoid an import cycle.
-def _provider_output_unit(provider: Any, flow_id: str) -> dict[str, Any] | None:
+_KNOWN_FLOW_TYPES = {"PRODUCT_FLOW", "WASTE_FLOW", "ELEMENTARY_FLOW"}
+
+
+def _flow_type_name(flow_obj: Any) -> str | None:
+    """Normalize openLCA FlowType from a dict, Flow, or FlowRef."""
+    if flow_obj is None:
+        return None
+    raw = (
+        flow_obj.get("flowType") or flow_obj.get("flow_type")
+        if isinstance(flow_obj, dict)
+        else getattr(flow_obj, "flow_type", None) or getattr(flow_obj, "flowType", None)
+    )
+    if raw is None:
+        return None
+    text = str(getattr(raw, "value", raw)).strip().upper()
+    return text if text in _KNOWN_FLOW_TYPES else None
+
+
+def _is_provider_exchange(exchange: Any, flow_type: str | None = None) -> bool:
+    """Mirror openLCA Exchanges.isProviderFlow: product output or waste input."""
+    if getattr(exchange, "is_avoided_product", None) is True:
+        return False
+    ftype = flow_type or _flow_type_name(getattr(exchange, "flow", None))
+    is_in = getattr(exchange, "is_input", None)
+    if ftype == "ELEMENTARY_FLOW":
+        return False
+    if ftype == "WASTE_FLOW":
+        return is_in is True
+    return is_in is not True
+
+
+def _resolve_flow_type(
+    client: Any | None,
+    flow_id: str,
+    provider: Any | None = None,
+    *,
+    fallback_flow_type: str | None = None,
+    flow_type_cache: dict[str, str | None] | None = None,
+) -> str | None:
+    """Resolve FlowType from provider exchange refs, LCI fallback, or DB Flow."""
+    if flow_type_cache is not None and flow_id in flow_type_cache:
+        return flow_type_cache[flow_id]
+    resolved: str | None = None
+    if provider is not None:
+        for exchange in list(getattr(provider, "exchanges", None) or []):
+            ex_flow = getattr(exchange, "flow", None)
+            if getattr(ex_flow, "id", None) != flow_id:
+                continue
+            resolved = _flow_type_name(ex_flow)
+            if resolved:
+                break
+    if resolved is None and fallback_flow_type in _KNOWN_FLOW_TYPES:
+        resolved = fallback_flow_type
+    if resolved is None and client is not None:
+        try:
+            flow_entity = client.get(olca_schema.Flow, flow_id)
+        except Exception:
+            flow_entity = None
+        resolved = _flow_type_name(flow_entity)
+    if flow_type_cache is not None:
+        flow_type_cache[flow_id] = resolved
+    return resolved
+
+
+# Shared with importer._provider_checks (preflight); defined here to avoid an import cycle.
+def _provider_output_unit(
+    provider: Any,
+    flow_id: str,
+    *,
+    flow_type: str | None = None,
+) -> dict[str, Any] | None:
+    first_match: dict[str, Any] | None = None
     for exchange in list(getattr(provider, "exchanges", None) or []):
-        if getattr(exchange, "is_input", None) is True:
-            continue
         if getattr(getattr(exchange, "flow", None), "id", None) != flow_id:
+            continue
+        if not _is_provider_exchange(exchange, flow_type):
             continue
         unit = getattr(exchange, "unit", None)
         prop = getattr(exchange, "flow_property", None)
-        return {
+        record = {
             "id": getattr(unit, "id", None),
             "name": getattr(unit, "name", None),
             "flow_property": getattr(prop, "name", None),
         }
-    return None
+        if getattr(exchange, "is_quantitative_reference", None) is True:
+            return record
+        if first_match is None:
+            first_match = record
+    return first_match
 
 
 def validate_providers_batch(host, port, requirements, target_category: str = ""):
@@ -306,6 +380,7 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
         raise ValueError("requirements must contain 1..200 process/flow pairs")
     client = create_ipc_client(host, port)
     cache = {}
+    flow_type_cache: dict[str, str | None] = {}
     checks, errors = [], []
     try:
         for item in requirements:
@@ -316,11 +391,27 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
                 cache[process_id] = client.get(olca_schema.Process, process_id)
             process = cache[process_id]
             location = _reference_to_dict(getattr(process, "location", None))
-            outputs = {
+            flow_type = _resolve_flow_type(
+                client,
+                flow_id,
+                process,
+                flow_type_cache=flow_type_cache,
+            )
+            provider_flows = {
                 getattr(getattr(e, "flow", None), "id", None)
                 for e in (getattr(process, "exchanges", None) or [])
-                if e.is_input is not True
+                if _is_provider_exchange(
+                    e,
+                    flow_type
+                    if getattr(getattr(e, "flow", None), "id", None) == flow_id
+                    else None,
+                )
             }
+            matched = (
+                process is not None
+                and flow_type != "ELEMENTARY_FLOW"
+                and flow_id in provider_flows
+            )
             expected = str(item.get("expected_geography") or "").casefold()
             process_payload = (
                 _with_outside_project(_process_to_dict(process), target_category.strip())
@@ -330,12 +421,18 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
             check = {
                 "process_id": process_id,
                 "flow_id": flow_id,
+                "flow_type": flow_type,
+                "provider_direction": (
+                    "input" if flow_type == "WASTE_FLOW" else "output"
+                ),
                 "exists": process is not None,
-                "output_flow_match": flow_id in outputs,
-                # Reference unit of the provider's output flow: exchange_unit_groups
-                # reads it from this formal evidence (same field as preflight).
+                "output_flow_match": matched,
+                # Reference unit of the provider's supplied/accepted flow:
+                # exchange_unit_groups reads it from this formal evidence.
                 "provider_unit": (
-                    _provider_output_unit(process, flow_id) if process is not None else None
+                    _provider_output_unit(process, flow_id, flow_type=flow_type)
+                    if matched
+                    else None
                 ),
                 "location": location,
                 "geography_match": not expected
@@ -353,8 +450,19 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
                 ),
             }
             checks.append(check)
-            if not check["exists"] or not check["output_flow_match"]:
+            if not check["exists"]:
                 errors.append(f"provider {process_id} does not supply {flow_id}")
+            elif flow_type == "ELEMENTARY_FLOW":
+                errors.append(
+                    f"elementary flow {flow_id} cannot reference provider {process_id}"
+                )
+            elif not check["output_flow_match"]:
+                if flow_type == "WASTE_FLOW":
+                    errors.append(
+                        f"provider {process_id} does not accept waste flow {flow_id} as input"
+                    )
+                else:
+                    errors.append(f"provider {process_id} does not supply {flow_id}")
         return {
             "ok": not errors,
             "target_category": target_category.strip() or None,

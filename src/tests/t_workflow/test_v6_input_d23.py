@@ -171,8 +171,8 @@ def test_access_reads_input_not_harness(lca_root: Path):
     assert "input" in denied
 
 
-def test_revise_previous_api_and_copy(lca_root: Path):
-    root = lca_root
+def test_revise_previous_api_and_copy(revision_root: Path):
+    root = revision_root
     art = root / "workspace/artifacts"
     for rel in ("bom/bom.json", "mapping/mapping.json", "mapping/LCI/p.json", "report/lca_report.md", "plan/main_plan.yaml"):
         path = art / rel
@@ -215,8 +215,8 @@ def test_revise_previous_api_and_copy(lca_root: Path):
     assert (prev / "bom/bom.json").is_file()
 
 
-def test_revise_start_rev_zero_and_requires_previous(lca_root: Path):
-    wf, nodes = load_workflow(lca_root, "revise-lca")
+def test_revise_start_rev_zero_and_requires_previous(revision_root: Path):
+    wf, nodes = load_workflow(revision_root, "revise-lca")
     assert wf.start_rev == "zero"
     bom = next(n for n in nodes if n.id == "lca-bom")
     assert "previous/bom/bom.json" in bom.requires

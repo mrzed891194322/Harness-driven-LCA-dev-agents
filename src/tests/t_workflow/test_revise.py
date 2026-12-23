@@ -73,15 +73,11 @@ def test_rev_names_and_latest(tmp_path):
     assert revisions.latest(art, "bom/bom.json") == "bom/bom.rev3.json"
 
 
-def test_revise_loads_same_node_ids_as_full_lca(lca_root):
-    wf, nodes = load_workflow(lca_root, "revise-lca")
+def test_revise_loads_same_node_ids_as_full_lca(revision_root):
+    wf, nodes = load_workflow(revision_root, "revise-lca")
     assert wf.plan_file == "revise_plan.yaml" and wf.start_rev == "zero" and wf.max_redos == 1
-    assert [(n.id, n.title) for n in nodes] == [
-        ("lca-bom", "清单修订"),
-        ("lca-mapping", "映射修订"),
-        ("lca-report", "报告修订"),
-    ]
-    _, full = load_workflow(lca_root, "full-lca")
+    assert len(nodes) == 4
+    _, full = load_workflow(revision_root, "full-lca")
     assert [n.id for n in full] == [n.id for n in nodes]
     assert {n.run_path for n in full}.isdisjoint({n.run_path for n in nodes})
     assert nodes[2].agent("writer").tools == ["control_openlca"]
@@ -89,13 +85,12 @@ def test_revise_loads_same_node_ids_as_full_lca(lca_root):
     assert bom.requires == ["plan/revise_plan.yaml", "previous/bom/bom.json"]
 
 
-def test_revise_writes_rev0_from_previous_staging(lca_root):
-    proj = lca_root
+def test_revise_writes_rev0_from_previous_staging(revision_root):
+    proj = revision_root
     prev = _seed_previous(proj)
     assert (prev / "bom/bom.json").is_file()
     art = proj / "workspace/artifacts"
     result = _runner(proj, _agent(proj)).run(plans=REVISE)
-    # BOM + mapping complete at rev 0; report fixture still needs previous_raw path tuning.
     bom_st = json.loads((proj / "workspace/runs/revise-lca/lca-bom/status.json").read_text(encoding="utf-8"))
     map_st = json.loads((proj / "workspace/runs/revise-lca/lca-mapping/status.json").read_text(encoding="utf-8"))
     assert bom_st["status"] == "passed" and map_st["status"] == "passed"
@@ -103,15 +98,15 @@ def test_revise_writes_rev0_from_previous_staging(lca_root):
     assert (art / "mapping/mapping.json").is_file()
     assert not (art / "bom/bom.rev1.json").exists()
     assert _revs(proj)["lca-bom"] == 0 and _revs(proj)["lca-mapping"] == 0
-    assert result in {"completed", "failed"}
+    assert result == "completed"
     # previous staging unchanged (R6)
     assert (prev / "bom/bom.json").is_file()
     assert (proj / "workspace/input/previous/bom/bom.json").is_file()
     assert (proj / "workspace/input/plan/revise_plan.yaml").is_file()
 
 
-def test_revise_scope_denies_input_plan_and_grants_slots(lca_root):
-    proj = lca_root
+def test_revise_scope_denies_input_plan_and_grants_slots(revision_root):
+    proj = revision_root
     _seed_previous(proj)
     art = proj / "workspace/artifacts"
     _, nodes = load_workflow(proj, "revise-lca")
@@ -124,12 +119,12 @@ def test_revise_scope_denies_input_plan_and_grants_slots(lca_root):
     assert any("input/previous" in g for g in ex.read_globs)
 
 
-def test_revise_without_previous_fails_preflight(lca_root):
-    (lca_root / ".local/plan/revise_plan.yaml").write_text(REVISE["revise_plan.yaml"], encoding="utf-8")
-    d = FakeDriver(lca_root)
-    assert _runner(lca_root, d).run(plans=REVISE) == "failed"
+def test_revise_without_previous_fails_preflight(revision_root):
+    (revision_root / ".local/plan/revise_plan.yaml").write_text(REVISE["revise_plan.yaml"], encoding="utf-8")
+    d = FakeDriver(revision_root)
+    assert _runner(revision_root, d).run(plans=REVISE) == "failed"
     assert d.calls == []
-    st = json.loads((lca_root / "workspace/runs/revise-lca/lca-bom/status.json").read_text(encoding="utf-8"))
+    st = json.loads((revision_root / "workspace/runs/revise-lca/lca-bom/status.json").read_text(encoding="utf-8"))
     assert st["status"] == "error"
     assert "previous/bom/bom.json" in st["error"]
 
@@ -144,8 +139,8 @@ def test_latest_require_previous_prefers_rev(tmp_path):
     assert revisions.latest_require(ws, "plan/revise_plan.yaml") == "plan/revise_plan.yaml"
 
 
-def test_yaml_cannot_set_rev(lca_root):
-    p = lca_root / "harness/workflows/revise-lca/nodes/lca-bom/node.yaml"
+def test_yaml_cannot_set_rev(revision_root):
+    p = revision_root / "harness/workflows/revise-lca/nodes/lca-bom/node.yaml"
     p.write_text(p.read_text(encoding="utf-8") + "rev: 3\n", encoding="utf-8")
     with pytest.raises(ConfigError, match="rev"):
-        load_workflow(lca_root, "revise-lca")
+        load_workflow(revision_root, "revise-lca")

@@ -52,14 +52,12 @@ from backend.services.diagnostics_service import (
     openlca_endpoint,
     save_openlca_port,
 )
-from backend.services.plan_templates import PlanTemplateError, get_plan_template, list_plan_templates
 from backend.services.plan_form import (
     DEFAULT_TEMPLATE_ID,
     PlanFormConflict,
     PlanFormError,
     delete_reference,
     import_plan_bytes,
-    items_for_template,
     list_references,
     read_plan_document,
     save_plan,
@@ -68,8 +66,11 @@ from backend.services.plan_form import (
     save_references,
     apply_reference_types,
     snapshot_previous_artifacts,
-    template_download_filename,
-    template_yaml,
+    template_markdown,
+    MAX_PLAN_BYTES,
+    as_markdown,
+    PlanDocument,
+    parse_items,
 )
 from backend.services.project_paths import PROJECT_ROOT
 from backend.services.tutorial_browser import (
@@ -152,6 +153,7 @@ class OpenLcaPortUpdate(BaseModel):
 
 
 class PlanUpdate(BaseModel):
+    content: str | None = None
     template_id: str = ""
     items: list[dict[str, Any]] = Field(default_factory=list)
 
@@ -703,57 +705,24 @@ _workflow_service: Any = None
 
 @app.post("/api/workflow/start")
 def start_workflow(body: WorkflowStart) -> dict[str, Any]:
-    """one whole workflow; the plan (form or imported text) is written to .local/plan/<plan_file> then copied to workspace/input/plan/."""
-    from backend.services.plan_form import parse_items, render_plan
-    from backend.workflow.config import ConfigError
-    from backend.workflow.config import load_workflow as load_workflow_def
+    """Send the current editor text, or the saved plan on a restart."""
+    from backend.workflow.config import ConfigError, load_workflow
 
     workflow = body.workflow
-    plan = body.plan
     try:
-        wf_def = load_workflow_def(_workflow().root, workflow)[0]
-    except (ValueError, ConfigError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    if not plan.strip() and wf_def.plan_file in ("revise_plan.yaml", "revise_plan.md"):
-        try:
-            plan = str(read_plan_document(PROJECT_ROOT, workflow="revise-lca").get("content") or "")
-        except PlanFormError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        wf, _ = load_workflow(_workflow().root, workflow)
+        if "plan" in body.model_fields_set:
+            plan = body.plan
+        elif body.items:
+            plan = as_markdown(PlanDocument(items=tuple(parse_items(body.items, require_valid=True))))
+        else:
+            plan = str(read_plan_document(_workflow().root, workflow=workflow).get("content") or "")
         if not plan.strip():
-            raise HTTPException(status_code=400, detail="修订计划为空：请先在计划页「修订」模式填写或导入 revise_plan.yaml")
-    elif not plan.strip() and body.items:
-        # Only schema-legal items enter the orchestrator payload.
-        legal = parse_items(body.items, require_valid=False)
-        if not legal:
-            raise HTTPException(status_code=400, detail="计划无效：items 中没有合法条目，无法启动")
-        if len(legal) != len(body.items):
-            raise HTTPException(
-                status_code=400,
-                detail="计划无效：items 含非法条目，已拒绝启动（请修正后重试，不会半份下发）",
-            )
-        try:
-            plan = render_plan(
-                {"template_id": body.template_id, "items": [item.as_dict() for item in legal]},
-                template_id=body.template_id or None,
-            )
-        except PlanFormError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    elif not plan.strip():
-        try:
-            plan = str(read_plan_document(PROJECT_ROOT, workflow=workflow).get("content") or "")
-        except PlanFormError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-    try:
+            raise PlanFormError("修订计划为空" if wf.plan_file.startswith("revise_plan.") else "请先填写或导入计划")
+        if len(plan.encode("utf-8")) > MAX_PLAN_BYTES:
+            raise PlanFormError("计划文档超过 2 MB")
         if body.references:
             apply_reference_types(PROJECT_ROOT, body.references)
-        # Persist plan to workspace-external source before fresh copy (D24).
-        from backend.workflow import layout
-        from backend.workflow.config import load_workflow as _lw
-
-        plan_file = _lw(PROJECT_ROOT, workflow)[0].plan_file
-        dest = PROJECT_ROOT / layout.PLAN_SOURCE / plan_file
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(plan, encoding="utf-8")
         return _workflow().start(workflow, plan_text=plan)
     except PlanFormError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -801,25 +770,17 @@ def workflow_preview(workflow: str) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def _saved_plan_text(workflow: str) -> str:
-    """Same source /api/workflow/start uses: saved revise plan, or the plan form rendered with references."""
-    from backend.services.plan_form import list_references, render_plan
-    from backend.workflow.config import load_workflow as load_workflow_def
-
+@app.post("/api/workflow/preview")
+def preview_draft(body: WorkflowStart) -> dict[str, Any]:
+    """Preview the exact unsaved text without overwriting the persisted plan."""
     try:
-        wf_def = load_workflow_def(_workflow().root, workflow)[0]
-        if wf_def.plan_file in ("revise_plan.yaml", "revise_plan.md"):
-            return str(read_plan_document(PROJECT_ROOT, workflow="revise-lca").get("content") or "")
-        doc = read_plan_document(PROJECT_ROOT, workflow="full-lca")
-        content = str(doc.get("content") or "") if isinstance(doc, dict) else ""
-        if content.strip():
-            return content
-        fields = doc.get("fields") if isinstance(doc, dict) else None
-        if isinstance(fields, dict) and fields.get("items"):
-            return render_plan(fields, [str(r["name"]) for r in list_references(PROJECT_ROOT)])
-        return ""
-    except Exception:  # noqa: BLE001 - preview falls back to the workspace plan
-        return ""
+        return _workflow().preview(body.workflow, plan_text=body.plan)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _saved_plan_text(workflow: str) -> str:
+    return str(read_plan_document(_workflow().root, workflow=workflow).get("content") or "")
 
 
 @app.get("/api/workflow/agent-models")
@@ -924,22 +885,11 @@ def read_plan(workflow: str = "full-lca") -> dict[str, Any]:
 
 @app.put("/api/plan")
 def write_plan(body: PlanUpdate, workflow: str = "full-lca") -> dict[str, Any]:
-    """Autosave the plan form; the file is the workflow YAML's ``plan:`` path."""
-    from backend.services.plan_form import parse_items
-
     try:
-        # Persist only legal items; reject if the client sent illegal fragments.
-        legal = parse_items(body.items, require_valid=False)
-        if body.items and len(legal) != len(body.items):
-            raise PlanFormError("计划无效：items 含非法条目，已拒绝保存")
-        if not legal:
-            raise PlanFormError("计划无效：items 中没有合法条目")
-        save_plan(
-            PROJECT_ROOT,
-            {"template_id": body.template_id, "items": [item.as_dict() for item in legal]},
-            workflow=workflow,
-            template_id=body.template_id or None,
-        )
+        content = body.content
+        if content is None:
+            content = as_markdown(PlanDocument(items=tuple(parse_items(body.items, require_valid=True))))
+        save_plan(PROJECT_ROOT, content, workflow=workflow)
         return {"status": "saved", **read_plan_document(PROJECT_ROOT, workflow=workflow)}
     except PlanFormError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -947,32 +897,22 @@ def write_plan(body: PlanUpdate, workflow: str = "full-lca") -> dict[str, Any]:
 
 @app.get("/api/plan/template")
 def download_plan_template(template_id: str = DEFAULT_TEMPLATE_ID) -> Response:
-    """Empty plan YAML per harness/plan-templates section list (items + template_id only)."""
-    tid = (template_id or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-    filename = template_download_filename(tid)
-    return Response(
-        content=template_yaml(tid, root=PROJECT_ROOT),
-        media_type="application/yaml; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    if template_id != DEFAULT_TEMPLATE_ID:
+        raise HTTPException(status_code=404, detail="未知计划模板")
+    return Response(content=template_markdown(root=PROJECT_ROOT), media_type="text/markdown",
+                    headers={"Content-Disposition": 'attachment; filename="lca-plan.md"'})
 
 
 @app.get("/api/plan/templates")
 def plan_templates() -> dict[str, Any]:
-    """YAML-driven plan form templates under harness/plan-templates/."""
-    return {"templates": list_plan_templates(PROJECT_ROOT)}
+    return {"templates": [{"id": DEFAULT_TEMPLATE_ID, "title": "LCA 研究计划", "format": "markdown"}]}
 
 
 @app.get("/api/plan/templates/{template_id}")
 def plan_template_detail(template_id: str) -> dict[str, Any]:
-    try:
-        detail = get_plan_template(PROJECT_ROOT, template_id)
-    except PlanTemplateError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    tid = str(detail.get("id") or template_id)
-    items = [item.as_dict() for item in items_for_template(PROJECT_ROOT, tid)]
-    detail["fields"] = {"template_id": tid, "items": items}
-    return detail
+    if template_id != DEFAULT_TEMPLATE_ID:
+        raise HTTPException(status_code=404, detail="未知计划模板")
+    return {"id": template_id, "content": template_markdown(root=PROJECT_ROOT)}
 
 
 @app.post("/api/plan/import")
@@ -981,7 +921,7 @@ async def import_plan(
     workflow: str = "full-lca",
     overwrite: bool = False,
 ) -> dict[str, Any]:
-    data = await file.read()
+    data = await file.read(MAX_PLAN_BYTES + 1)
     try:
         return import_plan_bytes(
             PROJECT_ROOT,

@@ -11,7 +11,6 @@ import {
   type Preview,
 } from "../../components/results/artifacts-browser";
 import { apiFetch } from "../../lib/api";
-import { reviseWorkLocked } from "../../lib/revise-lock";
 import { useLocale } from "../../lib/i18n/locale-context";
 import type { ResultFile } from "./load-files";
 
@@ -193,12 +192,10 @@ export default function ResultsPage() {
             </button>
             <button
               type="button"
-              disabled={reviseWorkLocked}
-              title={reviseWorkLocked ? t("common.locked") : undefined}
-              onClick={() => router.push("/plan?mode=revise")}
+              onClick={() => router.push("/plan")}
             >
               <PenLine size={16} strokeWidth={1.75} aria-hidden="true" />
-              {t("results.revisePlan")}
+              {t("plan.title")}
             </button>
           </div>
         </div>

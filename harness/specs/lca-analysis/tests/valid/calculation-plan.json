@@ -1,0 +1,9 @@
+{
+  "calculations": [
+    {
+      "product_system": "ps-a",
+      "impact_method": "method-1",
+      "amount": 1
+    }
+  ]
+}

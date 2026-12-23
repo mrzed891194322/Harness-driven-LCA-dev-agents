@@ -10,9 +10,7 @@ _CUR = re.compile(r"^(?:report/)?raw(?:\.rev([1-9]\d*))?/(.+\.json)$")
 
 
 def _is_revision_round(ctx) -> bool:
-    """revise-lca starts at rev 0; input/previous marks a revision round (R3)."""
-    if ctx.rev > 0:
-        return True
+    """An internal redo does not imply a prior user-delivered report."""
     ws = ctx.workspace
     return bool(ws and (Path(ws) / "input" / "previous").exists())
 

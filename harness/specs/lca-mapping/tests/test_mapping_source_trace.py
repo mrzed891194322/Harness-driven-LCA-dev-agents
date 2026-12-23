@@ -49,6 +49,7 @@ def test_mapping_source_trace(project, case, code):
         if case in ("inferred", "self_built"):
             row["selection_reason"] = "自建前景过程" if case == "self_built" else "经验推断"
             row["candidates"] = []
+            row["provider_id"] = row["provider_name"] = None
             if case == "inferred":
                 trace["data_nature"] = "inferred"
         if case == "bom":

@@ -1,0 +1,99 @@
+<plan>
+# 快照夹具计划
+
+固定内容，用于离线提示词快照生成。
+
+fixture
+</plan>
+
+<inputs>
+- `<workspace>/artifacts/bom/bom.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/bom/bom.md`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/mapping.json`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/LCI`（文件，上游产物，只读）
+- `<workspace>/artifacts/mapping/model-validation.json`（文件，上游产物，只读）
+</inputs>
+
+<deliverable_lca-analysis>
+交付路径：
+- calc_plan：`<workspace>/artifacts/report/calculation-plan.json`
+- results：`<workspace>/artifacts/report/results.json`
+- raw_dir：`<workspace>/artifacts/report/raw`
+- analysis_json：`<workspace>/artifacts/report/analysis.json`
+
+交付说明见系统提示词中的 `<spec id=lca-analysis>`。
+
+calc_plan 结构摘要（完整 schema：`workspace/input/specs/lca-analysis/template/calculation-plan.schema.json`）
+- (根): object
+- calculations（必填）: array
+- calculations（必填）[]: object
+- calculations（必填）[].product_system（必填）: string
+- calculations（必填）[].impact_method（必填）: string
+- calculations（必填）[].amount（必填）: number
+- calculations（必填）[].case: string
+- calculations（必填）[].scenario: string
+- calculations（必填）[].id: string
+- calculations（必填）[].source_trace: #/$defs/plan_source_trace
+- calculations（必填）[].allocation: "physical" | "economic" | "causal" | "none" | "default" | null
+- calculations（必填）[].regionalized: boolean
+- calculations（必填）[].costs: boolean
+- calculations（必填）[].parameters: object
+- source_trace: #/$defs/plan_source_trace
+
+results 结构摘要（完整 schema：`workspace/input/specs/lca-analysis/template/results.schema.json`）
+- (根): object
+- method（必填）: object
+- method（必填）.name（必填）: string
+- method（必填）.uuid（必填）: string
+- functional_unit（必填）: string
+- results（必填）: array
+- results（必填）[]: object
+- results（必填）[].case（必填）: string
+- results（必填）[].scenario（必填）: string
+- results（必填）[].product_system（必填）: string
+- results（必填）[].amount（必填）: number
+- results（必填）[].raw（必填）: string
+- results（必填）[].impacts（必填）: object
+- comparisons（必填）: array
+- comparisons（必填）[]: object
+- comparisons（必填）[].id（必填）: string
+- comparisons（必填）[].base（必填）: object
+- comparisons（必填）[].base（必填）.case（必填）: string
+- comparisons（必填）[].base（必填）.scenario（必填）: string
+- comparisons（必填）[].other（必填）: object
+- comparisons（必填）[].other（必填）.case（必填）: string
+- comparisons（必填）[].other（必填）.scenario（必填）: string
+- comparisons（必填）[].category（必填）: string
+- comparisons（必填）[].delta（必填）: number
+- comparisons（必填）[].rel_pct（必填）: ['number', 'null']
+
+analysis_json 结构摘要（完整 schema：`workspace/input/specs/lca-analysis/template/analysis.schema.json`）
+- (根): object
+- cases（必填）: array
+- cases（必填）[]: object
+- cases（必填）[].case（必填）: string
+- cases（必填）[].scenario（必填）: string
+- cases（必填）[].product_system（必填）: string
+- cases（必填）[].interpretation（必填）: string
+- cases（必填）[].evidence（必填）: string
+- cases（必填）[].provenance（必填）: "tool_backed" | "llm_inferred"
+- quality（必填）: object
+- quality（必填）.completeness（必填）: string
+- quality（必填）.consistency（必填）: string
+- quality（必填）.sensitivity（必填）: string
+- quality（必填）.uncertainty（必填）: string
+- conclusions（必填）: string
+- limitations（必填）: string
+</deliverable_lca-analysis>
+
+<redo_policy>
+可回溯的上游节点及其交付物：lca-bom（bom/bom.json, bom/bom.md）；lca-mapping（mapping/mapping.json, mapping/LCI, mapping/model-validation.json）
+
+允许回溯的判据：上游交付物有错误或缺失，且本节点无法从资料自行确定。
+
+凡是本节点能修正的问题，不得 deliver blocked，也不得 redo_upstream；只有满足上面判据时才用 deliver exit=redo_upstream，并给出证据。
+</redo_policy>
+
+<node_start>
+本节点开始。按 `<deliverable_*>` 拆活，用 send 派给子 agent；需要了解派工情况与剩余预算时调用 node_status。
+</node_start>

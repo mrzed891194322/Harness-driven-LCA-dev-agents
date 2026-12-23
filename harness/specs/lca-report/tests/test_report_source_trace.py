@@ -12,7 +12,8 @@ PACKAGE = Path(__file__).resolve().parents[1]
 @pytest.mark.parametrize("name,template", [("lca_report", "report"), ("calculation-plan", "calculation-plan")])
 @pytest.mark.parametrize("case", ["valid", "invalid"])
 def test_report_source_schema(name, template, case):
-    schema = json.loads((PACKAGE / f"template/{template}.schema.json").read_bytes())
+    owner = PACKAGE if template == "report" else PACKAGE.parent / "lca-analysis"
+    schema = json.loads((owner / f"template/{template}.schema.json").read_bytes())
     doc = json.loads((PACKAGE / f"tests/source_trace/{case}/{name}.json").read_bytes())
     errors = list(Draft202012Validator(schema).iter_errors(doc))
     assert [e.validator for e in errors] == (["additionalProperties"] if case == "invalid" else [])
@@ -70,6 +71,6 @@ def test_report_source_trace(project, case, code):
         turn.save("calc_plan", calc)
     turn.render()
     upstream = turn.art / "mapping/mapping.json"
-    reply = turn.gate(inputs={"mapping_json": upstream if upstream.is_file() else None})
+    reply = turn.gate(inputs={"mapping_json": upstream} if upstream.is_file() else {})
     assert reply["accepted"], reply
     assert [(f["severity"], f["code"]) for f in reply["warnings"]] == ([("warn", code)] if code else [])

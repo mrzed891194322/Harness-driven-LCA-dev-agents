@@ -72,19 +72,6 @@ def check_ledger_counts(ctx: ProductCheckContext) -> list[Finding]:
     text = ledger.read_text(encoding="utf-8") if ledger.is_file() and ledger.resolve() == ledger else ""
     if not text.strip():
         findings.append(Finding("mapping_md_missing", "warn", "缺少非空 human_readable_mapping.md"))
-    upstream_bom = ctx.inputs.get("bom_json")
-    bom = upstream_bom.root if upstream_bom is not None else None
-    if bom is not None and bom.is_file() and bom.resolve() == bom:
-        try:
-            upstream = json.loads(bom.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            upstream = None
-        items = upstream.get("items") if isinstance(upstream, dict) else None
-        if isinstance(items, list) and all(isinstance(row, dict) for row in items):
-            expected = Counter(row.get("item_id") for row in items if isinstance(row.get("item_id"), str))
-            actual = Counter(row.get("item_id") for row in ctx.read_json("mapping_json").get("items", []) if isinstance(row, dict))
-            if actual != expected or any(n != 1 for n in expected.values()) or sum(actual.values()) != len(items):
-                findings.append(Finding("mapping_bom_count_mismatch", "warn", "映射条目与上游 BOM 未一一对应"))
     processes = list(_entities(ctx, "processes"))
     foreground = {p["@id"] for p in processes if isinstance(p.get("@id"), str)}
     pairs = set()
@@ -236,3 +223,12 @@ def check_mapping_lineage(ctx: ProductCheckContext) -> list[Finding]:
         if doi in missing_dois:
             findings.append(Finding("mapping_unverified_citation", "warn", f"{key} 的 DOI 缺少可核查的本地出处：{doi}"))
     return findings
+
+
+def check_coverage(ctx: ProductCheckContext) -> list[Finding]:
+    upstream = ctx.read_json("bom_json")
+    expected = Counter(row["item_id"] for row in upstream["items"])
+    actual = Counter(row["item_id"] for row in ctx.read_json("mapping_json")["items"])
+    if actual != expected or any(n != 1 for n in expected.values()):
+        return [Finding("mapping_bom_count_mismatch", "block", "映射条目与上游 BOM 未一一对应")]
+    return []

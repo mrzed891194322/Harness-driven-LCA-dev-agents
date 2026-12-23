@@ -9,7 +9,10 @@
       "item_ids": [
         "B1"
       ],
-      "basis": "每件一个参考流"
+      "basis": "每件一个参考流",
+      "product_system": "ps-a",
+      "reference_flow_id": "product",
+      "scenario": "基准"
     }
   ],
   "requirements_traceability": [
@@ -101,7 +104,7 @@
     "product": "合成示例容器"
   },
   "goal_scope": {
-    "functional_unit": "交付一件容器",
+    "functional_unit": "一件",
     "system_boundary": "从原料到工厂大门",
     "impact_method": "示例方法",
     "cut_off": "仅纳入示例原料"

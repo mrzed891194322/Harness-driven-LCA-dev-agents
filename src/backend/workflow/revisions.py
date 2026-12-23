@@ -98,12 +98,12 @@ def at_rev(art: Path, node: Node, rev: int, workspace: Path | None = None) -> No
 
 
 def clear(art: Path, node: Node, rev: int) -> None:
-    """Remove a queue item's outputs: rev 0 = its whole produce dirs; rev k = only the rev-k entries in them."""
-    for d in {produce_dir(p) for p in node.produces.slots.values()}:
-        parent = art / d
-        if not rev:
-            shutil.rmtree(parent, ignore_errors=True)
-            continue
-        for item in list(parent.iterdir()) if parent.is_dir() else []:
-            if split(item.name)[1] == rev:
-                shutil.rmtree(item) if item.is_dir() and not item.is_symlink() else item.unlink()
+    """Clear only the slots owned by this queue item. Other nodes may share the directory."""
+    for rel in node.produces.slots.values():
+        target = art / rev_path(rel, rev)
+        if target.parent.resolve() != target.parent.absolute():
+            raise ValueError(f"unsafe output parent: {target.parent}")
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+        else:
+            target.unlink(missing_ok=True)

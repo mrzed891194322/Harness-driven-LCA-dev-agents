@@ -1,0 +1,31 @@
+{
+  "systems": [
+    {
+      "case": "容器",
+      "scenario": "基准",
+      "product_system": "ps-a",
+      "reference_process": "p1",
+      "reference_flow": "product",
+      "unit": "件",
+      "amount": 1,
+      "evidence": "合成模型图与单位换算",
+      "graph": {
+        "schema": "openlca/model-graph",
+        "status": "success",
+        "product_system": {
+          "id": "ps-a"
+        },
+        "expected_process_ids": [
+          "p1"
+        ],
+        "timestamp": "2026-01-01T00:00:00Z",
+        "truncated": false,
+        "total_nodes": 2,
+        "total_edges": 1,
+        "broken_links_total": 0,
+        "disconnected_nodes_total": 0,
+        "missing_expected_nodes_total": 0
+      }
+    }
+  ]
+}

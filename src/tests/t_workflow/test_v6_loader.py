@@ -178,13 +178,13 @@ def test_may_redo_must_be_earlier_node(wf_root):
     _fails(wf_root, "may_redo")
 
 
-def test_real_packages_load_and_same_node_ids_do_not_collide(lca_root):
+def test_real_packages_load_and_same_node_ids_do_not_collide(revision_root):
     """O6: full-lca and revise-lca share node ids; run paths differ by workflow prefix."""
-    _, full = load_workflow(lca_root, "full-lca")
-    _, rev = load_workflow(lca_root, "revise-lca")
-    assert [n.id for n in full] == [n.id for n in rev] == ["lca-bom", "lca-mapping", "lca-report"]
-    assert [n.run_path for n in full] == ["full-lca/lca-bom", "full-lca/lca-mapping", "full-lca/lca-report"]
-    assert [n.run_path for n in rev] == ["revise-lca/lca-bom", "revise-lca/lca-mapping", "revise-lca/lca-report"]
+    _, full = load_workflow(revision_root, "full-lca")
+    _, rev = load_workflow(revision_root, "revise-lca")
+    assert [n.id for n in full] == [n.id for n in rev] == ["lca-bom", "lca-mapping", "lca-analysis", "lca-report"]
+    assert [n.run_path for n in full] == ["full-lca/lca-bom", "full-lca/lca-mapping", "full-lca/lca-analysis", "full-lca/lca-report"]
+    assert [n.run_path for n in rev] == ["revise-lca/lca-bom", "revise-lca/lca-mapping", "revise-lca/lca-analysis", "revise-lca/lca-report"]
     for node in full + rev:
         assert node.kind(node.orchestrator) == "orchestrator"
         assert node.agents_of("reviewer") and any(node.is_writer(a) for a in node.agents)

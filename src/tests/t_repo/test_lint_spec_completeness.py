@@ -20,7 +20,7 @@ def test_real_packages_complete():
     result = lint(ROOT)
     assert result.returncode == 0, result.stderr
     packages = {Path(line.removeprefix("ok ")).name for line in result.stdout.splitlines()}
-    assert packages == {"lca-bom", "lca-mapping", "lca-report", "message"}
+    assert packages == {"lca-analysis", "lca-bom", "lca-mapping", "lca-report", "message"}
 
 
 def _copy(tmp_path, sid):

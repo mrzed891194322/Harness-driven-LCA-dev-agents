@@ -24,7 +24,7 @@ def test_category_constant():
 def test_workflows_are_packages():
     """D15: harness/workflows/<id>/workflow.yaml + nodes/<node>/{node.yaml, agents/}; no v5 dirs left."""
     w = ROOT / "harness/workflows"
-    assert {"full-lca", "revise-lca"} <= {p.parent.name for p in w.glob("*/workflow.yaml")}
+    assert {"full-lca"} == {p.parent.name for p in w.glob("*/workflow.yaml")}
     for old in ("orchestrations", "nodes", "agents", "flows"):
         assert not (w / old).exists(), old
     assert not list(w.glob("*.yaml"))

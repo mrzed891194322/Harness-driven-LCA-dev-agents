@@ -1,6 +1,6 @@
 id: lca-bom
 kind: product
-version: 2.0.0
+version: 3.0.0
 format: spec-package/v2
 title: 前景清单（BOM）
 prompt: prompt.md
@@ -9,4 +9,5 @@ outputs:
   bom_md: {role: authority}
 shared_rules: [rules/lca/knowledge-files.yaml, rules/lca/inventory.yaml]
 checks:
+  - {entry: checks/content_warns.py:check_inventory, severity: block}
   - {entry: checks/content_warns.py:check_bom_content_warns, severity: warn}

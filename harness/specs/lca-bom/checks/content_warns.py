@@ -1,36 +1,65 @@
 """只读核对结构化清单与同批 Markdown 台账。"""
+import math
 import re
 from pathlib import Path
 
 from spec_runtime.api import Finding, ProductCheckContext
 
 
-def check_bom_content_warns(ctx: ProductCheckContext) -> list[Finding]:
-    items = ctx.read_json("bom_json").get("items", [])
+def check_inventory(ctx: ProductCheckContext) -> list[Finding]:
+    doc = ctx.read_json("bom_json")
+    items = doc["items"]
     ledger = ctx.outputs["bom_md"].read_text()
     ids = set()
     findings = []
     for row in items:
-        if not isinstance(row, dict):
-            continue
-        key = row.get("item_id")
-        if key and key in ids:
-            findings.append(Finding("bom_duplicate_item_id", "warn", f"BOM 条目重复：{key}"))
-        if key:
-            ids.add(key)
-        status = row.get("extraction_status")
-        if status == "extracted" and (row.get("quantity") is None or not (row.get("unit") or "").strip()):
-            findings.append(Finding("bom_extracted_incomplete", "warn", f"{key} 已提取但缺少数量或单位"))
-        disposal = re.search(r"排放|处置|焚烧|emission|disposal|treatment", str(row.get("name")), re.I)
-        if not (row.get("gap") or "").strip() and (
-            status in ("partial", "unreadable") or row.get("quantity") is None or (disposal and not row.get("process"))
+        key = row["item_id"]
+        if key in ids:
+            findings.append(Finding("bom_duplicate_item_id", "block", f"BOM 条目重复：{key}"))
+        ids.add(key)
+        qty = row["quantity"]
+        status = row["extraction_status"]
+        if (status == "extracted" and qty is None) or (
+            qty is not None and (not math.isfinite(qty) or not (row["unit"] or "").strip())
         ):
-            findings.append(Finding("bom_gap_or_disposal_unnoted", "warn", f"{key} 未记录缺口或处置工序"))
-    counts = re.findall(r"共\s*(\d+)\s*条|(\d+)\s*条\s*BOM", ledger, re.I)
+            findings.append(Finding("bom_extracted_incomplete", "block", f"{key} 缺少数量或单位"))
+        category = row.get("source_trace", {}).get("completeness_class")
+        if (category == "known_zero" and qty != 0) or (category == "quantified" and qty is None) or (
+            category == "unknown_gap" and qty is not None
+        ):
+            findings.append(Finding("bom_quantity_class", "block", f"{key} 数量与 {category} 不符"))
+        if (status != "extracted" or category in {"excluded_by_cutoff", "not_applicable"}) and not (
+            row.get("gap") or ""
+        ).strip():
+            findings.append(Finding("bom_gap_missing", "block", f"{key} 需说明缺口或排除依据"))
+    seen, referenced = set(), set()
+    for row in doc["scenarios"]:
+        key = row["case"], row["scenario"]
+        if key in seen:
+            findings.append(Finding("bom_duplicate_scenario", "block", f"情景重复：{key}"))
+        seen.add(key)
+        referenced.update(row["item_ids"])
+    if ids != referenced:
+        findings.append(Finding("bom_scenario_items", "block",
+                                f"情景漏列 {sorted(ids - referenced)}，未知条目 {sorted(referenced - ids)}"))
     missing = sorted(key for key in ids if not re.search(r"(?<![\w-])" + re.escape(key) + r"(?![\w-])", ledger))
-    if missing or any(int(first or second) != len(items) for first, second in counts):
-        findings.append(Finding("bom_ledger_count_mismatch", "warn", f"BOM 台账与 {len(items)} 项不符，漏列 {missing}"))
-    findings.extend(_source_findings(ctx, items, ids))
+    if missing:
+        findings.append(Finding("bom_ledger_missing", "block", f"BOM 台账漏列 {missing}"))
+    return findings
+
+
+def check_bom_content_warns(ctx: ProductCheckContext) -> list[Finding]:
+    items = ctx.read_json("bom_json")["items"]
+    ledger = ctx.outputs["bom_md"].read_text()
+    findings = []
+    for row in items:
+        if (re.search(r"排放|处置|焚烧|emission|disposal|treatment", row["name"], re.I)
+                and not row["process"] and not (row.get("gap") or "").strip()):
+            findings.append(Finding("bom_gap_or_disposal_unnoted", "warn", f"{row['item_id']} 未记录处置工序"))
+    counts = re.findall(r"共\s*(\d+)\s*条|(\d+)\s*条\s*BOM", ledger, re.I)
+    if any(int(first or second) != len(items) for first, second in counts):
+        findings.append(Finding("bom_ledger_count_mismatch", "warn", f"BOM 台账与 {len(items)} 项不符"))
+    findings.extend(_source_findings(ctx, items, {r["item_id"] for r in items}))
     return findings
 
 

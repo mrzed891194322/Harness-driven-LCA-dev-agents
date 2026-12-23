@@ -11,4 +11,4 @@ def test_role_spec_packages_removed():
         assert not (REPO / "harness/specs" / retired).exists()
     assert not list((REPO / "harness/specs").glob("*.yaml"))  # no single-file legacy specs
     kinds = sorted(p.parent.name for p in (REPO / "harness/specs").glob("*/spec.yaml"))
-    assert kinds == ["lca-bom", "lca-mapping", "lca-report", "message"]
+    assert kinds == ["lca-analysis", "lca-bom", "lca-mapping", "lca-report", "message"]

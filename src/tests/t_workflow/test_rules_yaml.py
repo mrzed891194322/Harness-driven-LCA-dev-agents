@@ -18,7 +18,7 @@ def test_real_harness_rules_and_specs_load():
             load_rule(REPO, str(p.relative_to(REPO / "harness")))
     assert not (REPO / "harness/rules/delivery/status.yaml").exists()  # D6: exits are host code
     assert load_rule(REPO, "rules/delivery/provenance.yaml").inject_when is None
-    for spec in ("lca-bom", "lca-mapping", "lca-report"):
+    for spec in ("lca-analysis", "lca-bom", "lca-mapping", "lca-report"):
         assert load_spec(REPO, spec).prompt_template.strip()
     assert load_spec(REPO, "lca-bom").outputs["bom_json"]["role"] == "authority"
 

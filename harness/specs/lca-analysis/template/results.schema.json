@@ -1,0 +1,163 @@
+{
+  "type": "object",
+  "properties": {
+    "method": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "pattern": "\\S"
+        },
+        "uuid": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      },
+      "required": [
+        "name",
+        "uuid"
+      ],
+      "additionalProperties": true
+    },
+    "functional_unit": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "case": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "scenario": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "product_system": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "amount": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "raw": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "impacts": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "properties": {
+                "value": {
+                  "type": "number"
+                },
+                "unit": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              },
+              "required": [
+                "value",
+                "unit"
+              ],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": [
+          "case",
+          "scenario",
+          "product_system",
+          "amount",
+          "raw",
+          "impacts"
+        ],
+        "additionalProperties": true
+      },
+      "minItems": 1
+    },
+    "comparisons": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "base": {
+            "type": "object",
+            "properties": {
+              "case": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "scenario": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "case",
+              "scenario"
+            ],
+            "additionalProperties": true
+          },
+          "other": {
+            "type": "object",
+            "properties": {
+              "case": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "scenario": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "case",
+              "scenario"
+            ],
+            "additionalProperties": true
+          },
+          "category": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "delta": {
+            "type": "number"
+          },
+          "rel_pct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "base",
+          "other",
+          "category",
+          "delta",
+          "rel_pct"
+        ],
+        "additionalProperties": true
+      }
+    }
+  },
+  "required": [
+    "method",
+    "functional_unit",
+    "results",
+    "comparisons"
+  ],
+  "additionalProperties": true
+}

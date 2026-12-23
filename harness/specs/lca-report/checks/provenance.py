@@ -23,8 +23,8 @@ def _pointer_exists(doc, pointer):
 def check(ctx):
     doc = ctx.read_json("report_json")
     root = ctx.artifacts_root.resolve()
-    results = ctx.outputs["results"].root.resolve()
-    raw = ctx.outputs["raw_dir"].root.resolve()
+    results = ctx.inputs["results"].root.resolve()
+    raw = ctx.inputs["raw_dir"].root.resolve()
     verified = {}
     for evidence in doc["evidence"]:
         rel = Path(evidence["path"])

@@ -1,9 +1,4 @@
-"""LCA plan YAML (items list), template download, and reference uploads.
-
-Schema principle: upload what you render.
-- General item: {title, content}
-- Special item (only two): {type: database|lcia, enable: bool, content?: str}
-"""
+"""Markdown study plans, legacy YAML import and reference uploads."""
 
 from __future__ import annotations
 
@@ -17,13 +12,12 @@ from typing import Any
 
 import yaml
 
-from backend.services.plan_templates import PlanTemplateError, get_plan_template
 
-PLAN_RELATIVE = Path(".local/plan/main_plan.yaml")
+PLAN_RELATIVE = Path(".local/plan/main_plan.md")
 REVISE_PLAN_RELATIVE = Path(".local/plan/revise_plan.yaml")
 STAGING_ROOT = Path(".local/input-staging")
 INPUTS_RELATIVE = STAGING_ROOT / "knowledge"  # uploaded knowledge staging (D25)
-TEMPLATE_NAME = "lca-plan-template.yaml"
+TEMPLATE_NAME = "full-lifecycle.md"
 PLAN_KIND = "lca_execution_plan"
 PLAN_VERSION = 2
 DEFAULT_TEMPLATE_ID = "full-lifecycle"
@@ -40,12 +34,10 @@ REFERENCE_STORAGE: dict[str, Path] = {
 DEFAULT_WORKFLOW_NAME = "full-lca"
 PLAN_BY_WORKFLOW = {
     "full-lca": PLAN_RELATIVE,
-    "bom": PLAN_RELATIVE,
-    "bom-lci": PLAN_RELATIVE,
     "revise-lca": REVISE_PLAN_RELATIVE,
 }
 MAX_PLAN_BYTES = 2 * 1024 * 1024
-UPLOAD_SUFFIXES = {".yaml", ".yml"}
+UPLOAD_SUFFIXES = {".md", ".yaml", ".yml"}
 SPECIAL_TYPES = frozenset({"database", "lcia"})
 SPECIAL_TITLES = {"database": "LCA 数据库", "lcia": "LCIA 方法"}
 
@@ -100,71 +92,14 @@ def empty_plan_document(template_id: str = DEFAULT_TEMPLATE_ID) -> PlanDocument:
     return PlanDocument(items=(), template_id=template_id or DEFAULT_TEMPLATE_ID)
 
 
-def _section_plan_item(section_id: str) -> PlanItem | None:
-    key = (section_id or "").strip()
-    if key == "study-sec-subject":
-        return PlanItem(title="研究对象", content="")
-    if key == "study-sec-basis":
-        return PlanItem(title="计算基准（功能单位）", content="")
-    if key == "study-sec-life":
-        return PlanItem(title="生命周期范围", content="")
-    if key == "study-sec-place":
-        return PlanItem(title="地域与时间", content="")
-    if key == "study-sec-database":
-        return PlanItem(type="database", enable=False, title=SPECIAL_TITLES["database"])
-    if key == "study-sec-lcia":
-        return PlanItem(type="lcia", enable=False, title=SPECIAL_TITLES["lcia"], content="")
-    if key == "study-sec-impact":
-        return PlanItem(title="关注的环境影响", content="")
-    if key == "study-sec-special":
-        return PlanItem(title="特殊要求", content="")
-    return None
+def template_markdown(*, root: Path) -> str:
+    return (root / "harness" / "plan-templates" / TEMPLATE_NAME).read_text(encoding="utf-8")
 
 
-def items_for_template(root: Path, template_id: str) -> tuple[PlanItem, ...]:
-    """Plan item skeleton from harness/plan-templates sections (download + empty plan)."""
-    tid = (template_id or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-    try:
-        detail = get_plan_template(root, tid)
-    except PlanTemplateError:
-        detail = get_plan_template(root, DEFAULT_TEMPLATE_ID)
-    items: list[PlanItem] = []
-    for section in detail.get("sections") or []:
-        if not isinstance(section, dict):
-            continue
-        item = _section_plan_item(str(section.get("id") or ""))
-        if item is not None:
-            items.append(item)
-    if not items:
-        if tid != DEFAULT_TEMPLATE_ID:
-            return items_for_template(root, DEFAULT_TEMPLATE_ID)
-        return (
-            PlanItem(title="研究对象", content=""),
-            PlanItem(title="计算基准（功能单位）", content=""),
-            PlanItem(title="生命周期范围", content=""),
-            PlanItem(title="地域与时间", content=""),
-            PlanItem(type="database", enable=False, title=SPECIAL_TITLES["database"]),
-            PlanItem(type="lcia", enable=False, title=SPECIAL_TITLES["lcia"], content=""),
-            PlanItem(title="关注的环境影响", content=""),
-            PlanItem(title="特殊要求", content=""),
-        )
-    return tuple(items)
-
-
-def default_items(
-    template_id: str = DEFAULT_TEMPLATE_ID,
-    *,
-    root: Path | None = None,
-) -> tuple[PlanItem, ...]:
-    """Same skeleton as the download template for the given plan type."""
-    if root is not None:
-        return items_for_template(root, template_id)
-    return items_for_template(Path.cwd(), template_id)
-
-
-def template_download_filename(template_id: str = DEFAULT_TEMPLATE_ID) -> str:
-    tid = (template_id or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-    return f"lca-plan-{tid}.yaml"
+def as_markdown(doc: PlanDocument) -> str:
+    """Convert only legacy structured plans. Markdown never goes through a parser."""
+    return "\n\n".join(f"## {item.title}\n\n{item.content}" for item in doc.items
+                       if item.enable and item.content.strip())
 
 
 def try_parse_item(raw: Any, *, index: int) -> PlanItem | None:
@@ -250,80 +185,12 @@ def parse_items(raw_items: Any, *, require_valid: bool) -> list[PlanItem]:
     return kept
 
 
-def template_yaml(template_id: str = DEFAULT_TEMPLATE_ID, *, root: Path) -> str:
-    tid = (template_id or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-    doc = PlanDocument(items=items_for_template(root, tid), template_id=tid)
-    return render_plan(doc)
-
-
-def template_markdown(*, root: Path) -> str:
-    return template_yaml(root=root)
-
-
-def parse_plan_meta(text: str) -> dict[str, Any]:
-    data = _load_plan_yaml(text)
-    if not isinstance(data, dict):
-        return {"template_id": DEFAULT_TEMPLATE_ID}
-    tid = str(data.get("template_id") or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-    return {"template_id": tid, "kind": data.get("kind") or PLAN_KIND, "version": data.get("version") or PLAN_VERSION}
-
-
 def parse_plan(text: str) -> PlanDocument:
     """Parse YAML plan into a PlanDocument (legacy fields → items when needed)."""
     doc = _document_from_yaml(text, require_valid=False)
     if doc is not None:
         return doc
     return empty_plan_document()
-
-
-def render_plan(
-    document: PlanDocument | dict[str, Any],
-    reference_names: list[str] | None = None,
-    *,
-    template_id: str | None = None,
-) -> str:
-    """Serialize plan YAML. Main structure is items only (no references key)."""
-    del reference_names  # references live under .local/input-staging/, not in plan YAML
-    doc = _coerce_document(document, template_id=template_id)
-    payload: dict[str, Any] = {
-        "kind": PLAN_KIND,
-        "version": PLAN_VERSION,
-        "template_id": doc.template_id,
-        "items": [item.as_dict() for item in doc.items],
-    }
-    return yaml.safe_dump(payload, allow_unicode=True, sort_keys=False, default_flow_style=False)
-
-
-def _coerce_document(
-    document: PlanDocument | dict[str, Any],
-    *,
-    template_id: str | None = None,
-) -> PlanDocument:
-    """Keep only schema-legal items for save / start payloads."""
-    if isinstance(document, PlanDocument):
-        tid = (template_id or document.template_id or DEFAULT_TEMPLATE_ID).strip() or DEFAULT_TEMPLATE_ID
-        # Re-validate dataclass items through dict round-trip to drop anything illegal.
-        items = parse_items([item.as_dict() for item in document.items], require_valid=False)
-        return PlanDocument(items=tuple(items), template_id=tid)
-    if isinstance(document, dict):
-        tid = (
-            template_id
-            or str(document.get("template_id") or DEFAULT_TEMPLATE_ID)
-        ).strip() or DEFAULT_TEMPLATE_ID
-        items = parse_items(document.get("items"), require_valid=False)
-        if not items and document.get("fields"):
-            items = _legacy_fields_to_items(document.get("fields"))
-        return PlanDocument(items=tuple(items), template_id=tid)
-    raise PlanFormError("计划无效")
-
-
-def _load_plan_yaml(text: str) -> Any:
-    if not (text or "").strip():
-        return None
-    try:
-        return yaml.safe_load(text)
-    except yaml.YAMLError:
-        return None
 
 
 def _document_from_yaml(text: str, *, require_valid: bool) -> PlanDocument | None:
@@ -413,10 +280,15 @@ def _legacy_fields_to_items(fields: Any) -> list[PlanItem]:
 
 
 def plan_relative_path(root: Path, *, workflow: str | None = None) -> Path:
-    del root
     key = (workflow or DEFAULT_WORKFLOW_NAME).strip() or DEFAULT_WORKFLOW_NAME
     if key not in PLAN_BY_WORKFLOW:
         raise PlanFormError(f"未知工作流：{key}")
+    # Honor the package declaration for installations that still use a YAML plan.
+    manifest = root / "harness/workflows" / key / "workflow.yaml"
+    if manifest.is_file():
+        plan_file = yaml.safe_load(manifest.read_text(encoding="utf-8")).get("plan_file")
+        if plan_file in ("main_plan.yaml", "main_plan.md", "revise_plan.yaml", "revise_plan.md"):
+            return PLAN_RELATIVE.with_name(plan_file)
     return PLAN_BY_WORKFLOW[key]
 
 
@@ -431,29 +303,15 @@ def inputs_dir(root: Path) -> Path:
 def read_plan_document(root: Path, *, workflow: str | None = None) -> dict[str, object]:
     relative = plan_relative_path(root, workflow=workflow)
     path = root / relative
-    if not path.is_file():
-        doc = PlanDocument(
-            items=default_items(DEFAULT_TEMPLATE_ID, root=root),
-            template_id=DEFAULT_TEMPLATE_ID,
-        )
-        content = ""
-    else:
-        content = path.read_text(encoding="utf-8")
-        doc = parse_plan(content)
-        if not doc.items:
-            doc = PlanDocument(
-                items=default_items(doc.template_id, root=root),
-                template_id=doc.template_id,
-            )
-    references = list_references(root)
-    return {
-        "path": relative.as_posix(),
-        "content": content,
-        "fields": doc.as_dict(),
-        "template_id": doc.template_id,
-        "items": [item.as_dict() for item in doc.items],
-        "references": references,
-    }
+    content = ""
+    legacy = path.with_suffix(".yaml")
+    if path.is_file():
+        content = path.read_bytes().decode("utf-8-sig")
+    elif legacy.is_file():
+        text = legacy.read_text(encoding="utf-8-sig")
+        doc = parse_plan(text)
+        content = as_markdown(doc) if doc.items else text
+    return {"path": relative.as_posix(), "content": content, "references": list_references(root)}
 
 
 def write_text_atomic(path: Path, text: str) -> None:
@@ -470,46 +328,26 @@ def write_text_atomic(path: Path, text: str) -> None:
         raise
 
 
-def save_plan(
-    root: Path,
-    document: PlanDocument | dict[str, Any],
-    *,
-    workflow: str | None = None,
-    template_id: str | None = None,
-) -> None:
-    path = plan_path(root, workflow=workflow)
-    names = [item["name"] for item in list_references(root)]
-    write_text_atomic(path, render_plan(document, names, template_id=template_id))
+def save_plan(root: Path, content: str, *, workflow: str | None = None) -> None:
+    if len(content.encode("utf-8")) > MAX_PLAN_BYTES:
+        raise PlanFormError("计划文档超过 2 MB")
+    write_text_atomic(plan_path(root, workflow=workflow), content)
 
 
-def import_plan_bytes(
-    root: Path,
-    *,
-    workflow: str | None,
-    filename: str,
-    data: bytes,
-    overwrite: bool = False,
-) -> dict[str, object]:
+def import_plan_bytes(root: Path, *, workflow: str | None, filename: str, data: bytes,
+                      overwrite: bool = False) -> dict[str, object]:
     text = _decode_plan_upload(filename, data)
-    doc = _document_from_yaml(text, require_valid=True)
-    assert doc is not None
-    relative = plan_relative_path(root, workflow=workflow)
-    path = root / relative
-    names = [item["name"] for item in list_references(root)]
-    rendered = render_plan(doc, names)
-    if path.is_file() and not overwrite:
-        existing = path.read_text(encoding="utf-8")
-        if existing.strip() and existing != rendered and existing != text:
-            raise PlanFormConflict("计划文件已存在；如需覆盖请设置 overwrite=true")
-    write_text_atomic(path, rendered)
-    return {
-        "path": relative.as_posix(),
-        "fields": doc.as_dict(),
-        "template_id": doc.template_id,
-        "items": [item.as_dict() for item in doc.items],
-        "content": rendered,
-        "filename": Path(filename or "").name,
-    }
+    if Path(filename).suffix.lower() != ".md":
+        doc = _document_from_yaml(text, require_valid=True)
+        assert doc is not None
+        text = as_markdown(doc)
+    if not text.strip():
+        raise PlanFormError("计划文档为空")
+    current = str(read_plan_document(root, workflow=workflow)["content"])
+    if current.strip() and current != text and not overwrite:
+        raise PlanFormConflict("计划已存在，请确认是否覆盖")
+    save_plan(root, text, workflow=workflow)
+    return {**read_plan_document(root, workflow=workflow), "filename": Path(filename).name}
 
 
 def normalize_reference_type(value: str | None) -> str:
@@ -656,20 +494,13 @@ def delete_reference(root: Path, filename: str, *, ref_type: str | None = None) 
 def _decode_plan_upload(filename: str, data: bytes) -> str:
     suffix = Path(filename or "").suffix.lower()
     if suffix not in UPLOAD_SUFFIXES:
-        raise PlanFormError("请上传 .yaml / .yml 计划文档")
+        raise PlanFormError("请上传 .md 计划文档或旧版 YAML")
     if len(data) > MAX_PLAN_BYTES:
-        raise PlanFormError("计划 YAML 超过 2MB")
+        raise PlanFormError("计划文档超过 2 MB")
     try:
         return data.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise PlanFormError("文件不是 UTF-8 文本") from exc
-
-
-def decode_plan_upload(filename: str, data: bytes) -> PlanDocument:
-    text = _decode_plan_upload(filename, data)
-    doc = _document_from_yaml(text, require_valid=True)
-    assert doc is not None
-    return doc
 
 
 def _is_reference_file(folder: Path, path: Path) -> bool:

@@ -10,8 +10,18 @@ def check(ctx):
     doc = ctx.read_json("report_json")
     results = ctx.read_json("results")
     issues = []
+    meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
+    is_diagnostic = (
+        meta.get("delivery_mode") == "diagnostic"
+        and isinstance(meta.get("diagnostic_blockers"), list)
+        and bool(meta["diagnostic_blockers"])
+    )
     if not doc["requirements_traceability"] or any(
-        r["required"] and (r["status"] != "met" or not r["evidence"])
+        r["required"]
+        and (
+            not r["evidence"]
+            or (r["status"] != "met" and not (is_diagnostic and r["status"] in ("partial", "not_met")))
+        )
         for r in doc["requirements_traceability"]
     ):
         issues.append(Finding("requirements_coverage", "warn", "必做需求的落实或证据待核对"))

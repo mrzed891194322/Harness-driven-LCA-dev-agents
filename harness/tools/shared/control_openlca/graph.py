@@ -20,6 +20,26 @@ from .lci_inventory import (
 )
 
 
+# Large unit-process graphs (e.g. ecoinvent Cutoff Unit-Processes) hold tens of
+# thousands of upstream processes and hundreds of thousands of links. Returning
+# them in full produced ~200 MB JSON and stalled the MCP transport, so large
+# graphs are reduced to the core (foreground / expected / reference) processes
+# and their 1-hop neighbourhood. Integrity checks always run on the full graph.
+LARGE_GRAPH_NODE_LIMIT = 100
+LARGE_GRAPH_EDGE_LIMIT = 200
+ISSUE_LIST_LIMIT = 100
+
+
+def _ref_id(ref: object) -> Any:
+    return getattr(ref, "id", None)
+
+
+def _cap_issue_list(items: list[Any]) -> list[Any]:
+    if len(items) > ISSUE_LIST_LIMIT:
+        return items[:ISSUE_LIST_LIMIT]
+    return items
+
+
 def model_graph_from_product_system(
     product_system: object,
     endpoint: str,
@@ -51,51 +71,10 @@ def model_graph_from_product_system(
     edges: list[dict[str, Any]] = []
     broken_links: list[dict[str, Any]] = []
 
-    for index, link in enumerate(process_links, start=1):
-        provider = getattr(link, "provider", None)
-        flow = getattr(link, "flow", None)
-        process = getattr(link, "process", None)
-        provider_ref = {
-            "id": getattr(provider, "id", None),
-            "name": getattr(provider, "name", None),
-        }
-        flow_ref = {
-            "id": getattr(flow, "id", None),
-            "name": getattr(flow, "name", None),
-        }
-        process_ref = {
-            "id": getattr(process, "id", None),
-            "name": getattr(process, "name", None),
-        }
-        edges.append(
-            {
-                "index": index,
-                "provider": provider_ref,
-                "flow": flow_ref,
-                "process": process_ref,
-            }
-        )
-        reasons: list[str] = []
-        if not provider_ref["id"]:
-            reasons.append("missing provider")
-        elif provider_ref["id"] not in node_ids:
-            reasons.append("provider is not present in product-system nodes")
-        else:
-            connected_ids.add(provider_ref["id"])
-        if not process_ref["id"]:
-            reasons.append("missing receiving process")
-        elif process_ref["id"] not in node_ids:
-            reasons.append("receiving process is not present in product-system nodes")
-        else:
-            connected_ids.add(process_ref["id"])
-        if not flow_ref["id"]:
-            reasons.append("missing flow")
-        if reasons:
-            broken_links.append({"edge_index": index, "reasons": reasons})
-
-    disconnected_nodes = [
-        node for node in nodes if len(nodes) > 1 and node["id"] not in connected_ids
-    ]
+    large_graph = (
+        len(nodes) > LARGE_GRAPH_NODE_LIMIT
+        or len(process_links) > LARGE_GRAPH_EDGE_LIMIT
+    )
     expected_ids = sorted(
         {
             value.strip()
@@ -103,6 +82,68 @@ def model_graph_from_product_system(
             if isinstance(value, str) and value.strip()
         }
     )
+    ref_process_id = _ref_id(getattr(product_system, "ref_process", None))
+    core_ids: set[Any] = set()
+    if large_graph:
+        core_ids = {
+            node["id"]
+            for node in nodes
+            if node["id"] and node.get("outside_project") is False
+        }
+        core_ids.update(pid for pid in expected_ids if pid in node_ids)
+        if ref_process_id:
+            core_ids.add(ref_process_id)
+    hop_ids: set[Any] = set(core_ids)
+
+    for index, link in enumerate(process_links, start=1):
+        provider = getattr(link, "provider", None)
+        flow = getattr(link, "flow", None)
+        process = getattr(link, "process", None)
+        provider_id = _ref_id(provider)
+        process_id = _ref_id(process)
+        flow_id = _ref_id(flow)
+        reasons: list[str] = []
+        if not provider_id:
+            reasons.append("missing provider")
+        elif provider_id not in node_ids:
+            reasons.append("provider is not present in product-system nodes")
+        else:
+            connected_ids.add(provider_id)
+        if not process_id:
+            reasons.append("missing receiving process")
+        elif process_id not in node_ids:
+            reasons.append("receiving process is not present in product-system nodes")
+        else:
+            connected_ids.add(process_id)
+        if not flow_id:
+            reasons.append("missing flow")
+        if not large_graph or provider_id in core_ids or process_id in core_ids:
+            edges.append(
+                {
+                    "index": index,
+                    "provider": {
+                        "id": provider_id,
+                        "name": getattr(provider, "name", None),
+                    },
+                    "flow": {
+                        "id": flow_id,
+                        "name": getattr(flow, "name", None),
+                    },
+                    "process": {
+                        "id": process_id,
+                        "name": getattr(process, "name", None),
+                    },
+                }
+            )
+            if large_graph:
+                hop_ids.add(provider_id)
+                hop_ids.add(process_id)
+        if reasons:
+            broken_links.append({"edge_index": index, "reasons": reasons})
+
+    disconnected_nodes = [
+        node for node in nodes if len(nodes) > 1 and node["id"] not in connected_ids
+    ]
     missing_expected_nodes = [
         process_id for process_id in expected_ids if process_id not in node_ids
     ]
@@ -117,7 +158,7 @@ def model_graph_from_product_system(
     else:
         status = "success"
         error = None
-    return {
+    result: dict[str, Any] = {
         "schema": "openlca/model-graph",
         "version": "1.1",
         "status": status,
@@ -135,6 +176,39 @@ def model_graph_from_product_system(
         "timestamp": utc_now(),
         "error": error,
     }
+    total_nodes = len(nodes)
+    total_edges = len(process_links)
+    if large_graph:
+        result["nodes"] = [
+            node for node in nodes if node["id"] in hop_ids and node["id"]
+        ]
+    result["truncated"] = large_graph
+    result["total_nodes"] = total_nodes
+    result["total_edges"] = total_edges
+    result["returned_nodes"] = len(result["nodes"])
+    result["returned_edges"] = len(result["edges"])
+    result["broken_links_total"] = len(broken_links)
+    result["disconnected_nodes_total"] = len(disconnected_nodes)
+    result["missing_expected_nodes_total"] = len(missing_expected_nodes)
+    result["broken_links"] = _cap_issue_list(broken_links)
+    result["disconnected_nodes"] = _cap_issue_list(disconnected_nodes)
+    result["missing_expected_nodes"] = _cap_issue_list(missing_expected_nodes)
+    if large_graph:
+        result["core_process_ids"] = sorted(str(pid) for pid in core_ids)
+    scope = (
+        "returned core (foreground/expected/reference) processes plus their "
+        "1-hop neighbours and 1-hop links"
+        if large_graph
+        else "returned in full"
+    )
+    result["summary"] = (
+        f"status={status}; nodes {result['returned_nodes']}/{total_nodes} returned, "
+        f"edges {result['returned_edges']}/{total_edges} returned ({scope}); "
+        f"broken_links={len(broken_links)}, "
+        f"disconnected_nodes={len(disconnected_nodes)}, "
+        f"missing_expected_nodes={len(missing_expected_nodes)}"
+    )
+    return result
 
 
 def get_model_graph(
