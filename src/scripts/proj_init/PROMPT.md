@@ -1,12 +1,12 @@
 # 仓库环境引导
 
-你是当前会话的根 agent。只执行本文件。不要委派 `major-orchestrator` / `sub-executor`，不要启动 whole-lca / revise-lca。
+本次引导只检查运行环境，不启动研究任务或真实模型试跑。
 
 ## 禁止
 
 - 不得安装 uv（不得执行官方安装脚本、`pip install uv`、包管理器安装或其它代装动作）。
 - 不得把 uv 安装命令写进你自己要跑的步骤里。安装说明只存在于 `docs/guide/lang_CN/env_setup.md`，留给用户。
-- 不得清理 workspace，不得启动 whole-lca / revise-lca。
+- 引导时保留现有 `workspace/projects/` 与 `.local/`，不清理用户资料。
 - 不要把 `.env` 全文贴进对话。
 - 不得改写用户全局配置。只建议，不代改。
 
@@ -46,7 +46,7 @@ uv run python src/scripts/proj_init/main.py
 根据 Phase 1 JSON 的 `harness_clis.clis`，汇报 Pi SDK runtime「可用」或「不可用」。
 
 - 不可用：标明 **Web / 编排 worker 路径不可用**（需要 Node.js 与已构建的 `@harness/pi-runtime`）。当前会话仍可完成引导。
-- 可用时由主编排器经 `src/backend/core/agents` → `backend.pi_client` 调用；不要再找 PATH 上的 `codex` / `claude` / `opencode` / `pi` 可执行文件。
+- 可用时由 `src/backend/lca/pi.py` 经 `backend.pi_client` 连接项目自带的 Pi 运行时。
 
 ## Phase 3：openLCA IPC
 
@@ -73,4 +73,4 @@ uv run python src/scripts/check_status.py --only openlca
 5. Pi SDK runtime
 6. openLCA IPC
 
-最后一句：下一步执行 `node src/scripts/start.mjs`（会先同步依赖再启动 Web 控制面板；macOS、Linux、Windows 相同），在面板内完成设置、计划与执行。不要在本次引导里启动 whole-lca。
+最后一句：下一步执行 `node src/scripts/start.mjs`（会先同步依赖再启动 Web 控制面板；macOS、Linux、Windows 相同），在面板内完成设置、计划与执行。真实案例请按[外部测试包说明](../../tests/cases/foreground/README.md)另行启动。

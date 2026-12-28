@@ -85,6 +85,17 @@ def test_self_repair_no_auto_dispatch(tmp_path, task):
     out = run_node(tmp_path, spec, events.append, lambda: False, driver=actor)
     assert out["status"] == "accepted"
     assert visits == ["C"] and len(project.history("inventory")) == 1
+    calls = [e for e in events if e["event"] == "tool_call"]
+    results = [e for e in events if e["event"] == "tool_result"]
+    assert len(calls) == len({e["call_id"] for e in calls}) == 9
+    assert [e["call_id"] for e in calls] == [e["call_id"] for e in results]
+    assert all(e["_archive_only"] and e["agent"] == "C" for e in [*calls, *results])
+    assert (
+        not results[5]["ok"]
+        and results[5]["result"]["errors"][0]["path"] == "/quantity"
+    )
+    assert calls[6]["args"]["changes"][0]["value"] == 20
+    assert results[7]["result"]["receipt"]["version"] == "v1"
     assert run_node(tmp_path, spec, events.append, lambda: False, driver=actor) == out
     assert visits == ["C"]
 
@@ -190,9 +201,27 @@ def test_launch_scope_and_business_tools(tmp_path, task):
             business_bindings(tmp_path, [invalid])
 
 
+def test_read_grants_require_a_workspace_copy(tmp_path, task):
+    local, spec = task
+    spec["workspace"] = True
+    project = Project(tmp_path, spec["project_id"], workspace=True)
+    secret = local.path / "sources/F1/raw"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("permanent copy")
+    raw = project.path / "sources/F1/raw"
+    raw.parent.mkdir(parents=True)
+    raw.symlink_to(secret)
+    for path, target in [(secret, project), (secret, local), (raw, project)]:
+        spec["sources"] = [{"id": "F1", "name": "data", "path": str(path)}]
+        with pytest.raises(ValueError, match="工作区"):
+            launch_spec(
+                tmp_path, Control(target, spec, "D", tmp_path), tmp_path, tmp_path, 1
+            )
+
+
 def test_database_queries_cannot_access_local_import_files():
     binding = business_bindings(ROOT, ["control_openlca.query_descriptors"])
-    env = binding["control_openlca"]["env"]
+    env = binding["control_openlca"].get("env", {})
     assert env["WORKFLOW_READ_GLOBS"] == env["WORKFLOW_WRITE_GLOBS"] == "[]"
     for operation in ("preflight_import_lci", "get_import_operation", "import_lci"):
         with pytest.raises(ValueError):
@@ -232,6 +261,7 @@ def test_real_stdio_control_reject_then_correct(tmp_path, task):
             ).is_error
             out = await client.call_tool("deliver", {})
             assert not out.is_error
+            assert out.content[0].type == "text"
             assert json.loads(out.content[0].text)["accepted"] is True
 
     asyncio.run(check())
@@ -249,13 +279,27 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     from backend.lca.definitions import Catalog
     from backend.pi_client.process import PiRuntimeClient
 
-    project, spec = task
+    local, spec = task
+    spec["workspace"] = True
+    project = Project(tmp_path, spec["project_id"], workspace=True)
+    atomic_json(
+        project.path / ".run.json",
+        {
+            "run_id": spec["run_id"],
+            "output": spec["key"],
+            "version": "v1",
+            "revision": 0,
+        },
+    )
+    project.start(spec["key"], spec["owner"], {"quantity": "20 kg"})
     raw = project.path / "sources/F1/raw"
     raw.parent.mkdir(parents=True)
-    raw.write_text("permitted evidence")
-    hidden = project.path / "sources/F2/raw"
+    raw.write_text("permitted evidence" + " x " * 200 + " end of long response")
+    hidden = local.path / "sources/F2/raw"
     hidden.parent.mkdir(parents=True)
     hidden.write_text("unselected evidence")
+    outside = tmp_path / "private.txt"
+    outside.write_text("outside evidence")
     spec["sources"] = [{"id": "F1", "name": "notes.txt", "path": str(raw)}]
     # Start the actual search MCP for discovery only. Never call a live database.
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
@@ -290,6 +334,7 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     calls = [
         ("read", {"path": str(raw)}),
         ("read", {"path": str(hidden)}),
+        ("read", {"path": str(outside)}),
         (ctl + "send", {"to": "A", "message": "核对原始资料"}),
         ("mcp__extra__lookup", {}),
         (ctl + "send", {"to": "C", "message": "请处理计量单位"}),
@@ -361,7 +406,8 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
                 },
             )
             spec["agents"]["C"]["model"] = "fixture"
-            result = run_node(tmp_path, spec, lambda e: None, lambda: False)
+            events = []
+            result = run_node(tmp_path, spec, events.append, lambda: False)
         finally:
             runtime.close()
             server.shutdown()
@@ -369,10 +415,35 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert len(turns) == len(calls)
     assert "permitted evidence" in str(turns[1])
     assert "unselected evidence" not in str(turns)
-    assert "permitted evidence" not in str(turns[3])
-    assert "local result" in str(turns[4])
-    assert "permitted evidence" in str(turns[5])  # C's own transcript was restored.
-    assert "/quantity" in turns[7]["messages"][-1]["content"]
+    assert "outside evidence" not in str(turns)
+    assert "permitted evidence" not in str(turns[4])
+    assert "local result" in str(turns[5])
+    assert "permitted evidence" in str(turns[6])  # C's own transcript was restored.
+    assert "/quantity" in turns[8]["messages"][-1]["content"]
+    actions = [e for e in events if e["event"] == "tool_call"]
+    results = [e for e in events if e["event"] == "tool_result"]
+    assert [e["tool"] for e in actions] == [c[0] for c in calls]
+    assert [e["tool"] for e in events if e["event"] == "tool"] == [c[0] for c in calls]
+    assert [e["call_id"] for e in actions] == [e["call_id"] for e in results]
+    assert len({e["call_id"] for e in actions}) == len(calls)
+    assert all(e["_archive_only"] and e["turn_id"] for e in [*actions, *results])
+    assert "end of long response" in results[0]["result"]
+    assert not results[1]["ok"] and not results[2]["ok"]
+    assert results[4]["agent"] == "A" and results[4]["result"] == "local result"
+    assert (
+        not results[7]["ok"]
+        and results[7]["result"]["errors"][0]["path"] == "/quantity"
+    )
+    assert actions[8]["args"]["changes"][0]["value"] == 20
+    assert results[9]["ok"] and results[9]["result"]["receipt"]["version"] == "v1"
+    starts = [e for e in events if e["event"] == "model_start"]
+    ends = [e for e in events if e["event"] == "model_end"]
+    assert [e["agent"] for e in starts] == ["C", "A", "C"]
+    assert all(e["provider"] == "loopback" and e["model"] == "fixture" for e in starts)
+    assert sum(e["tool_calls"] for e in ends) == len(calls)
+    assert all(not e["pending_calls"] and "output_tokens" in e for e in ends)
+    assert not (tmp_path / ".local/runs").exists()
+    assert not list(project.path.rglob("lca-pi-*"))
     assert project.version("inventory", "v1")["quantity"] == 20
     common = {
         "read",
@@ -382,7 +453,7 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         ),
     }
     for i, body in enumerate(turns):
-        if i in (3, 4):
+        if i in (4, 5):
             wanted = (
                 common
                 | {"mcp__extra__lookup"}

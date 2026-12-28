@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import tempfile
+import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from pathlib import Path
 
@@ -26,7 +27,7 @@ from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
 from .control import Control
-from .storage import atomic_json
+from .storage import atomic_json, safe_id
 
 
 def business_bindings(root: Path, tools: list[str]) -> dict[str, McpBinding]:
@@ -105,7 +106,18 @@ def launch_spec(
         profile.parameters["thinking"] = chosen
 
     actions = list(control.tools)
-    raw_files = [s["path"] for s in spec["sources"]]
+    raw_files = []
+    for source in spec["sources"]:
+        expected = control.project.path / "sources" / safe_id(source["id"]) / "raw"
+        if (
+            not control.project.workspace
+            or not spec.get("workspace")
+            or Path(source["path"]) != expected
+            or expected.resolve() != expected
+            or not expected.is_file()
+        ):
+            raise ValueError("仅可授权当前工作区中已选资料的副本。")
+        raw_files.append(str(expected))
     policies = [
         *(["read"] if raw_files else []),
         *(f"mcp__harness_control__{action}" for action in actions),
@@ -171,6 +183,7 @@ def launch_spec(
             allowed_read_globs=raw_files,
             read_grants=raw_files,
             allowed_write_globs=[],
+            denied_read_globs=[str(root / ".local"), str(agent_dir)],
             deny_shell=True,
         ),
         session_storage={
@@ -187,34 +200,69 @@ def run_pi(
     session_file: Path,
     attempt: int,
     emit,
+    audit,
     stopped,
 ) -> str:
     """Restore only this role's transcript. Bind a new protected tool context per turn."""
     runtime = shared_runtime(root)
-    with tempfile.TemporaryDirectory(prefix="lca-pi-") as temp:
+    with tempfile.TemporaryDirectory(prefix="lca-pi-", dir=control.turn) as temp:
         launch = launch_spec(root, control, Path(temp), session_file, attempt)
         key = {"session_key": launch.session_key}
 
+        # Provider IDs may repeat across assistant messages and across sessions.
+        # A fresh host ID identifies each pair unambiguously in a run archive.
+        pending: dict[str, str] = {}
+
         def observe(name, event):
-            if (
-                name == "turn.event"
-                and event.get("session_key") == launch.session_key
-                and event.get("kind") == "tool_call"
-            ):
+            if name != "turn.event" or event.get("session_key") != launch.session_key:
+                return
+            kind, tool = event.get("kind"), event.get("tool", "")
+            provider_id = event.get("tool_call_id", "")
+            if kind == "tool_call":
+                pending[provider_id] = call_id = uuid.uuid4().hex
+                audit(
+                    "tool_call",
+                    call_id=call_id,
+                    provider_call_id=provider_id,
+                    tool=tool,
+                    args=event.get("args", {}),
+                    source_time=event.get("ts"),
+                )
                 emit(
                     {
                         "event": "tool",
                         "agent": control.actor,
-                        "tool": event.get("tool", ""),
+                        "tool": tool,
+                        "_preview_only": True,
                     }
                 )
+            elif kind == "tool_result":
+                audit(
+                    "tool_result",
+                    call_id=pending.pop(provider_id, None),
+                    provider_call_id=provider_id,
+                    tool=tool,
+                    ok=not event.get("is_error"),
+                    duration_ms=event.get("duration_ms"),
+                    result=event.get("result", event.get("summary")),
+                    source_time=event.get("ts"),
+                )
 
+        model = launch.model_profile
+        audit(
+            "model_start",
+            provider=model.provider,
+            model=model.model_id,
+            profile=model.profile_id,
+            prompt_hash=launch.system_sections[0].source_hash,
+        )
         try:
             runtime.add_event_handler(observe)
             runtime.request(
                 "session.create", {"launch_spec": launch.to_dict()}, timeout=240
             )
             if stopped():
+                audit("model_end", status="paused")
                 return "已暂停。"
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(
@@ -231,12 +279,42 @@ def run_pi(
                             runtime.request("session.cancel", key, timeout=30)
                             break
                 response = future.result()
+            # Never archive model prose, private reasoning or the provider request.
+            outcome = response.get("outcome") or {}
+            audit(
+                "model_end",
+                status=response.get("status"),
+                started_at=response.get("started_at"),
+                ended_at=response.get("ended_at"),
+                pending_calls=list(pending.values()),
+                **{
+                    name: outcome[name]
+                    for name in (
+                        "input_tokens",
+                        "output_tokens",
+                        "tool_calls",
+                        "tool_calls_ok",
+                        "sdk_retries",
+                        "stop_reason",
+                        "error_kind",
+                    )
+                    if name in outcome
+                },
+            )
             return str(
                 (response.get("settle") or {}).get("abort_reason")
                 or response.get("message")
                 or (response.get("outcome") or {}).get("error_message")
                 or "未收到回合回执。"
             )
+        except Exception as exc:
+            audit(
+                "model_end",
+                status="error",
+                error_kind=type(exc).__name__,
+                pending_calls=list(pending.values()),
+            )
+            raise
         finally:
             runtime.remove_event_handler(observe)
             try:

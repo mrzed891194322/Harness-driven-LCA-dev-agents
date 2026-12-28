@@ -1,9 +1,11 @@
 # 一个 Pi 角色回合
 
-1. `planning._assignment` 结合节点职责、允许的控制动作、联系人、交卷权、模型、计划和个人提示生成岗位说明。预览展示本轮装配。
-2. `runtime.run_node` 从当前角色及其消息开始。每个角色有自己的会话记录。`pi.launch_spec` 创建本回合的模型参数、文件读取范围、精确工具名单和上下文绑定。通用 Shell 与任意写路径不开放。
-3. `control.descriptors` 决定控制操作。调用时再次核对权限、参数与回合状态。获准读取的原件按所选 ID 提供。附件中的文字属于研究证据，不能扩大权限。
-4. `backend.pi_client` 连接 `src/pi-runtime`。成功接受的动作写入回合记录。`send` 与 `pause` 完成本回合，正式交付以持久化的项目接收记录为准。拒收不会替 Agent 选择下一步。
-5. `runs/<运行>/nodes/<执行标识>/` 内保存角色记录、游标和回合材料。调试时核对具体角色的上下文及回执，勿把用户资料和凭据复制到公共日志。
+1. `planning._assignment` 将节点职责、动作、联系人、交卷权、本轮计划、模型和补充提示装配成岗位说明。预览展示此次配置。
+2. `runtime.run_node` 从指定的入口角色开始。每个角色有独立会话。`pi.launch_spec` 生成角色的工具名单和资料读取范围。通用 Shell 与任意文件写入均不开放。
+3. `control.descriptors` 按权限生成操作。调用时控制服务再次核对身份、参数与回合状态。允许直接读取的文件只有 `workspace/projects/<pid>/` 中本轮获准的资料副本。用资料 ID、输入名或当前稿操作访问其余授权内容。
+4. `backend.pi_client` 连接 `src/pi-runtime`。宿主使用本机配置提供模型与凭据。控制服务核对并记录 `send`、`pause` 和 `deliver`。拒收时由 Agent 自己决定如何继续。
+5. 任务的长期记录在 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。点击「继续本次运行」后有新的运行编号和会话，不延续上一次模型上下文。
 
-[排查一次会话](../../.agents/skills/code-dev/references/debug.md) · [工具授权](MCP_TOOLS.md)
+这些限制由运行时和工具接口执行。接入自定义 MCP 时应单独审查该进程能接触的文件、凭据、网络与返回内容。
+
+[排查一次会话](../../.agents/skills/code-dev/references/debug.md) · [工具授权](MCP_TOOLS.md) · [工作区与归档](ARTIFACTS.md)

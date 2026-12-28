@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from .storage import Project, atomic_json, load_json
+from .storage import Project, atomic_json, load_json, safe_id
 
 
 def _object(**properties):
@@ -126,6 +126,10 @@ class Control:
             )
             if source is None:
                 raise ValueError("没有绑定该资料。")
+            if self.project.workspace:
+                raw = self.project._file(f"sources/{safe_id(source['id'])}/raw")
+                if Path(source["path"]) != raw:
+                    raise ValueError("资料不在本次工作区")
             from .sources import read_source
 
             return {
@@ -173,7 +177,7 @@ class Control:
                 self.revision,
                 self.validate,
                 checkpoint=self.spec["checkpoint"],
-                metadata=self.spec["metadata"],
+                metadata={**self.spec["metadata"], "agent": self.actor},
             )
             if not receipt["accepted"]:
                 return {"ok": False, "accepted": False, "errors": receipt["errors"]}
@@ -219,7 +223,11 @@ async def serve(control: Control) -> None:
 def main() -> None:
     path = Path(os.environ["LCA_TURN_CONTEXT"])
     ctx = load_json(path)
-    project = Project(Path(ctx["root"]), ctx["spec"]["project_id"])
+    project = Project(
+        Path(ctx["root"]),
+        ctx["spec"]["project_id"],
+        workspace=ctx["spec"].get("workspace", False),
+    )
     asyncio.run(serve(Control(project, ctx["spec"], ctx["actor"], path.parent)))
 
 

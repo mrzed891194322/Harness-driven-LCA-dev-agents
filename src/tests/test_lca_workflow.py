@@ -112,7 +112,8 @@ def execute(api, request):
 
 def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
     visits = []
-    path = root / ".local/projects/case/current/foreground.json"
+    path = root / "workspace/projects/case/current/foreground.json"
+    stored = root / ".local/projects/case/current/foreground.json"
     observed = []
 
     def driver(name, prompt, call):
@@ -123,7 +124,13 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
             assert "20 kg" in call("read", source=ids[1])["text"]
             assert "二" in call("read", source=ids[2])["text"]
             revise(call, doc(ids[0]))
-            observed.append(path.stat().st_ino)
+            if not observed:
+                observed.append(path.stat().st_ino)
+            else:
+                assert not path.exists()
+                assert list(
+                    (root / "workspace/projects/case/inputs").glob("*/foreground.json")
+                )
         elif draft["type"] == "foreground@1":
             if len(visits) == 2:
                 assert observed[0] == path.stat().st_ino
@@ -186,7 +193,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
     new = execute(api, plan(kind="standard", mode="revise", base="v1"))
     assert new["version"] == "v2"
     assert visits == ["normalize", "editor", "editor"]
-    saved = path.read_bytes()
+    saved = stored.read_bytes()
     assert (
         execute(
             api,
@@ -200,7 +207,8 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
         == "committed"
     )
     assert visits[-2:] == ["normalize", "editor"]
-    assert saved == path.read_bytes()
+    assert saved == stored.read_bytes()
+    assert not path.exists()
     project = api.get(URL).json()
     assert project["history"]["foreground"][0]["parent"] == "v1"
     assert len(project["history"]["foreground"]) == 2
@@ -213,7 +221,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
         assert json.loads(z.read("foreground.json")) == doc(ids[0])
 
 
-def test_resume_does_not_repeat_conversion_and_keeps_paused_edits(root):
+def test_continue_clears_work_and_reloads_archived_draft(root):
     actors = []
 
     def driver(name, prompt, call):
@@ -240,8 +248,14 @@ def test_resume_does_not_repeat_conversion_and_keeps_paused_edits(root):
     assert not api.put(URL + "/current/foreground", json=curr).is_success
     extra = upload(api, b"receipt")
     r = Runner(root, "case", driver=driver)
+    stale = root / "workspace/projects/case/temporary"
+    stale.write_text("must not survive a restart")
     resumed = r.launch(source_ids=[extra], notes="补充", background=False)
     assert resumed["status"] == "committed", resumed
+    assert not stale.exists()
+    assert resumed["id"] != state["id"]
+    log = r.path / resumed["id"] / "logs.jsonl"
+    assert json.loads(log.read_text().splitlines()[0])["restart_of"] == state["id"]
     assert actors == ["normalize", "editor", "editor"]
 
 
@@ -312,3 +326,150 @@ def test_structural_only_and_coverage(root):
     data["evidence"] = ["source#p2"]
     assert not validate(data, fg)
     assert validate(data, fg, {"conversion": True})
+
+
+def test_only_selected_copies_visible_then_publish_and_clear(root):
+    work = root / "workspace/projects/case"
+    long_term = root / ".local/projects/case"
+    other = root / "workspace/projects/other/keep"
+    other.parent.mkdir(parents=True)
+    other.write_text("other")
+    work.mkdir()
+    (work / "stale").write_text("remove")
+    (work / "old-link").symlink_to(other)
+    runs = []
+
+    def driver(name, prompt, call):
+        assert not (work / "stale").exists() and not (work / "old-link").exists()
+        assert str(work) in prompt and ".local" not in prompt
+        assert not (work / "sources" / hidden).exists()
+        assert not call("read", source=hidden)["ok"]
+        raw = work / "sources" / selected / "raw"
+        assert not raw.samefile(long_term / "sources" / selected / "raw")
+        assert call("read", source=selected)["text"] == "sample"
+        assert (work / "schemas/foreground.json").is_file()
+        assert (work / "current/foreground.json").is_file()
+        assert call("read")["ok"]
+        if not runs:
+            assert not (long_term / "current").exists()
+            assert call("send", to="calculator", message="复核")["ok"]
+        elif name == "calculator":
+            assert call("send", to="editor", message="已复核")["ok"]
+        else:
+            assert not call("deliver")["ok"]
+            revise(call, doc(selected))
+            assert call("deliver")["ok"]
+            assert not (long_term / "history/foreground/v1").exists()
+            (work / "unrelated.txt").write_text("do not archive")
+        runs.append(name)
+
+    api = client(root, driver)
+    selected = upload(api, b"sample")
+    hidden = upload(api, b"secret")
+    req = plan(
+        selected, kind="sources", notes="Authorization: Bearer secret_example_123"
+    )
+    assert api.post(URL + "/preview", json=req).is_success and (work / "stale").exists()
+    state = execute(api, req)
+    assert state["status"] == "committed", state["reason"]
+    assert not (long_term / "unrelated.txt").exists()
+    log = long_term / "runs" / state["id"] / "logs.jsonl"
+    text = log.read_text("utf-8")
+    assert "secret_example_123" not in text
+    records = [json.loads(row) for row in text.splitlines()]
+    assert records[-1]["type"] == "run_end"
+    assert [r["seq"] for r in records] == list(range(1, len(records) + 1))
+    assert all(r["time"] and r["run_id"] == state["id"] for r in records)
+    assert [(r["agent"], r["to"]) for r in records if r["type"] == "send"] == [
+        ("editor", "calculator"),
+        ("calculator", "editor"),
+    ]
+    assert any(
+        r["type"] == "delivery" and r["agent"] == "editor" and r["to"] == "project"
+        for r in records
+    )
+    assert any(r["type"] == "tool_result" and not r["ok"] for r in records)
+    assert [r["call_id"] for r in records if r["type"] == "tool_call"] == [
+        r["call_id"] for r in records if r["type"] == "tool_result"
+    ]
+    assert records[-2]["data"] == doc(selected)
+    assert all(not e["type"].startswith("tool_") for e in state["events"])
+
+    def next_task(name, prompt, call):
+        assert not (work / "unrelated.txt").exists()
+        assert not (work / "sources").exists()
+        assert (work / "inputs/inventory.json").exists()
+        assert call("read", input="inventory")["data"] == doc(selected)
+        assert call("pause", reason="缺少目标数据")["ok"]
+
+    later = execute(
+        client(root, next_task),
+        dict(
+            workflow="mapping",
+            fields={"database": "test"},
+            input_kind="standard",
+            inventory="v1",
+        ),
+    )
+    assert later["status"] == "waiting_input", later["reason"]
+    assert log.read_text("utf-8") == text and other.read_text() == "other"
+    assert (long_term / "sources" / hidden / "raw").read_bytes() == b"secret"
+
+
+def test_gui_window_is_not_the_archive(root, monkeypatch):
+    from backend.lca import runner
+
+    def many_events(root, spec, emit, stopped, *, driver):
+        for n in range(312):
+            emit({"event": "tool", "agent": "editor", "tool": f"action-{n}"})
+        return {"status": "needs_attention", "reason": "budget"}
+
+    monkeypatch.setattr(runner, "run_node", many_events)
+    r = Runner(root, "case")
+    job = Plan(**plan(kind="sources", notes="study"))
+    job.token = resolve(root, r.p, job)["token"]
+    state = r.launch(job, background=False)
+    gui = state["events"]
+    assert len(gui) == 300 and gui[0]["tool"] == "action-12"
+    log = r.path / state["id"] / "logs.jsonl"
+    records = [json.loads(x) for x in log.read_text().splitlines()]
+    assert [x["tool"] for x in records if x["type"] == "tool"] == [
+        f"action-{n}" for n in range(312)
+    ]
+    assert not r.p.history("foreground")
+    assert r.p.checkpoint(state["id"] + "--0")["data"] == {"items": []}
+
+
+def test_workspace_symlink_and_worker_lock_prevent_cleanup(root):
+    target = root / "never-delete"
+    target.mkdir()
+    sentinel = target / "keep"
+    sentinel.write_text("untouched")
+    work = root / "workspace/projects/case"
+    work.parent.mkdir(parents=True)
+    work.symlink_to(target, target_is_directory=True)
+    r = Runner(root, "case")
+    job = Plan(**plan(kind="sources", notes="study"))
+    job.token = resolve(root, r.p, job)["token"]
+    with r._acquire(), pytest.raises(ValueError, match="已有任务"):
+        r.launch(job, background=False)
+    with pytest.raises(ValueError, match="unsafe"):
+        r.launch(job, background=False)
+    assert sentinel.read_text() == "untouched"
+
+
+def test_older_parent_is_not_the_version_allocator(root):
+    def driver(name, prompt, call):
+        call("read")
+        revise(call, doc(sid))
+        call("deliver")
+
+    api = client(root, driver)
+    sid = upload(api, b"sample")
+    assert execute(api, plan(sid, kind="sources"))["version"] == "v1"
+    for num in (2, 3):
+        state = execute(api, plan(kind="standard", mode="revise", base="v1"))
+        assert state["version"] == f"v{num}", state
+    assert api.get(URL + "/history/foreground/v2").json() == doc(sid)
+    assert api.get(URL).json()["history"]["foreground"][0]["parent"] == "v1"
+    assert not (root / "workspace/projects/case/history/foreground/v2").exists()

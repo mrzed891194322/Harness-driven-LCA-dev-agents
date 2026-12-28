@@ -12,14 +12,21 @@ npm run status
 npm run doctor
 ```
 
-打开 [本地面板](http://127.0.0.1:3000)，在设置中配置模型。在需要检索背景库时，打开目标数据库并启用 openLCA Desktop IPC。用 `npm run stop` 停止。详见[安装与检查](docs/guide/lang_CN/env_setup.md)。
+打开 [本地面板](http://127.0.0.1:3000)，在设置中配置模型供应商和凭据，在计划页选择默认模型。在需要检索背景库时，打开目标数据库并启用 openLCA Desktop IPC。用 `npm run stop` 停止。详见[安装与检查](docs/guide/lang_CN/env_setup.md)。
 
 ## 第一轮研究
 
 1. 选择项目和工作流。前景清单填写研究对象与计量基准，背景映射选择数据库并绑定清单。
 2. 选择输入用途。原始文献或补充证据直接交给业务节点。外部非标准数据先经过 `normalize-foreground`。已有标准清单可直接绑定。可粘贴片段、混选多份文件或导入多表数据，无法提取文字时保留原件并提示补充。
 3. 预览实际节点、岗位、模型、权限和提示后启动。获准的作者修改同一份工作稿。指定交卷人调用 `deliver()`，服务验证当前稿并出具回执。
-4. 查看版本、来源、缺口与变更。可以暂停补充、从旧版继续或下载包含成果与清单的 ZIP。结构通过仍需研究者复核事实与适用性。
+4. 查看版本、来源、缺口与变更。可以从旧版修订或下载包含成果与版本清单的 ZIP。结构通过仍需研究者复核事实与适用性。
+
+## 每次运行与调试
+
+- 宿主先重建 `workspace/projects/<pid>/`，只装入本轮所选资料、必要结构和指定的输入。角色读取获准的资料副本，经控制工具编辑同一主稿。结束后，宿主将研究记录和成果回存 `.local/projects/<pid>/`。
+- **「继续本次运行」会启动新一轮。** 系统分配新运行编号，重新装载已回存稿和选定材料，包括补充资料与说明，从待处理节点的入口开始。旧会话和临时文件不会恢复。
+- 在「运行详情」记录运行编号。按编号查 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。面板仅预览最近一次运行的最后 300 条事件，长期日志保留完整时间线。
+- 本机实测请按[外部测试包说明](src/tests/cases/foreground/README.md)操作。论文、案例和测试包均在仓库外。分享前先检查日志中的研究数据。详见[工作区与归档](docs/architecture/ARTIFACTS.md)。
 
 ## 定义和存储
 
@@ -31,6 +38,6 @@ npm run doctor
 | [tools](harness/tools) | 受限 MCP 业务操作及 openLCA |
 | [backend/lca](src/backend/lca) | 装配、调度、Pi 权限、控制服务及版本 |
 
-个人配置在 `.local/harness/`，项目资料、工作稿和版本在 `.local/projects/`，个人提示在 `.local/prompts/`。这些目录不进 Git。请先备份旧项目，按资料用途导入。当前版本不自动迁移旧工作区，也不自动串联建模、计算、敏感性分析与报告。
+个人配置在 `.local/harness/`，常用提示在 `.local/prompts/`。Git 只跟踪本机目录中的[占位说明](.local/README.md)。请先备份旧项目，按资料用途导入。当前版本不自动迁移旧工作区，也不自动串联建模、计算、敏感性分析与报告。
 
 [面板教程](docs/guide/tutorial/README.md) · [维护文档](docs/README.md) · [自定义节点和工具](.agents/skills/harness-edit/SKILL.md) · [离线测试](src/tests/README.md)

@@ -133,7 +133,8 @@ export class PathGuard {
     const policy = spec.permission_policy;
     return new PathGuard({
       sessionKey: spec.session_key,
-      cwd: spec.resource_bindings.project_root,
+      cwd: spec.turn_context.engine === "lca" && typeof spec.turn_context.workspace_root === "string"
+        ? spec.turn_context.workspace_root : spec.resource_bindings.project_root,
       workspaceRoot: typeof spec.turn_context.workspace_root === "string" ? spec.turn_context.workspace_root : undefined,
       readGlobs: policy.allowed_read_globs,
       writeGlobs: policy.allowed_write_globs,

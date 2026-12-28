@@ -13,6 +13,7 @@ import {
 import type { ModelProfile, SessionLaunchSpec } from "./types.js";
 import { checkedLaunchSpec } from "./spec_validate.js";
 import {
+  ensureCanonicalAuthFile,
   materializeAuthJson,
   materializeModelsJson,
   providerHasAuth,
@@ -199,6 +200,7 @@ function loadSessionMcpConfig(agentDir: string) {
 }
 
 function mcpLogPath(spec: SessionLaunchSpec): string {
+  if (spec.turn_context.engine === "lca") return path.join(spec.session_storage.agent_dir, "mcp.log");
   const root = spec.resource_bindings.project_root ?? process.cwd();
   const dir = path.join(root, ".local", "runs", spec.run_id || "adhoc", "pi");
   fs.mkdirSync(dir, { recursive: true });
@@ -206,6 +208,7 @@ function mcpLogPath(spec: SessionLaunchSpec): string {
 }
 
 function guardLogPath(spec: SessionLaunchSpec): string {
+  if (spec.turn_context.engine === "lca") return path.join(spec.session_storage.agent_dir, "guard.jsonl");
   const root = spec.resource_bindings.project_root ?? process.cwd();
   return path.join(root, ".local", "runs", spec.run_id || "adhoc", "pi", `${spec.session_key}.guard.jsonl`);
 }
@@ -232,10 +235,13 @@ function prepareAgentDir(spec: SessionLaunchSpec): {
 } {
   const agentDir = spec.session_storage.agent_dir;
   fs.mkdirSync(agentDir, { recursive: true });
-  const authPath = materializeAuthJson(
-    spec.resource_bindings.credentials_dir,
-    agentDir,
-  );
+  // The host can use the canonical credential file directly. Never create a
+  // link to it inside the temporary LCA workspace.
+  const credentials = spec.resource_bindings.credentials_dir;
+  const authPath = spec.turn_context.engine === "lca" && credentials
+    ? path.join(credentials, "pi-auth.json")
+    : materializeAuthJson(credentials, agentDir);
+  ensureCanonicalAuthFile(authPath);
   const modelsPath = materializeModelsJson(
     spec.model_profile,
     agentDir,
@@ -384,7 +390,9 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
     );
   }
 
-  const cwd = spec.resource_bindings.project_root ?? process.cwd();
+  const cwd = spec.turn_context.engine === "lca" && typeof spec.turn_context.workspace_root === "string"
+    ? spec.turn_context.workspace_root
+    : spec.resource_bindings.project_root ?? process.cwd();
   const guardSink: { emit: ((record: GuardRecord) => void) | null } = { emit: null };
   const injectionSink: { emit: ((record: Record<string, unknown>) => void) | null } = { emit: null };
   const hooks = { guardMounted: false, firstRequestHook: false, firstRequestSeen: false };
@@ -445,7 +453,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           hooks.firstRequestSeen = true;
           try {
             const record = firstRequestRecord(event.payload, sessionRef?.systemPrompt ?? "", secrets);
-            writeJson(path.join(sessionSnapshotDir(spec), "injection", "first_request.json"), record);
+            if (!roleTools) writeJson(path.join(sessionSnapshotDir(spec), "injection", "first_request.json"), record);
             injectionSink.emit?.({
               system_prompt_found: record.system_prompt_found,
               tool_names: record.tool_names,
@@ -533,7 +541,9 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
     effective,
     injectionSink,
     settle,
-    transcript: { createdAt: Date.now(), turns: [], retries: [] },
+    // LCA archives are emitted by the host. Do not duplicate provider payloads
+    // or private session traces into the global snapshot directory.
+    transcript: roleTools ? undefined : { createdAt: Date.now(), turns: [], retries: [] },
   };
 }
 
@@ -755,7 +765,13 @@ export async function handleRuntimeMethod(
     }
     // Turn output goes to the connection that asked for the turn.
     const peer = currentPeer();
-    const relay = new ActivityRelay(key, (event) => emitEvent("turn.event", { ...event }, peer));
+    const archive = live.spec.turn_context.engine === "lca";
+    const secrets = archive ? knownSecrets(live.spec) : [];
+    const relay = new ActivityRelay(key, (event) => {
+      const record = archive && (event.kind === "tool_call" || event.kind === "tool_result")
+        ? redact(event, secrets) : event;
+      emitEvent("turn.event", { ...record }, peer);
+    }, archive);
     if (isMockMode()) {
       emitEvent("turn.progress", { session_key: key, line: "[mock] turn complete\n" }, peer);
       relay.handle({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "[mock] turn complete" } });

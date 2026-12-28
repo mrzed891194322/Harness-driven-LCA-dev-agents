@@ -119,7 +119,10 @@ def router(root: Path, *, driver=None):
         current = {}
         for k in keys:
             try:
-                current[k] = p.read(k)
+                if state and state["status"] == "running" and state.get("key") == k:
+                    current[k] = Project(root, pid, workspace=True).read(k)
+                else:
+                    current[k] = p.read(k)
             except FileNotFoundError:
                 pass
         return {

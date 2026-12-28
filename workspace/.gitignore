@@ -1,8 +1,10 @@
-# Ignore everything in the workspace by default
-*
-
-# Re-include directories so git can recurse into them
-!*/
-
-# Keep only the README.md documentation in each subdirectory
-!**/README.md
+# Only keep these two historical placeholders and this policy.
+# In particular, uploads named README.md must not become trackable.
+/*
+!/.gitignore
+!/runs/
+!/tmp/
+/runs/*
+/tmp/*
+!/runs/README.md
+!/tmp/README.md

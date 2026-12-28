@@ -123,8 +123,10 @@ def _now() -> str:
 
 
 class Project:
-    def __init__(self, root: Path, project_id: str):
-        self.path = root.resolve() / ".local" / "projects" / safe_id(project_id)
+    def __init__(self, root: Path, project_id: str, *, workspace: bool = False):
+        self.workspace = workspace
+        area = "workspace" if workspace else ".local"
+        self.path = root.resolve() / area / "projects" / safe_id(project_id)
         if self.path.resolve() != self.path:
             raise ValueError("unsafe project directory")
         self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -203,6 +205,12 @@ class Project:
         with self._locked():
             writes: Document = {}
             revision = 0
+            if self.workspace:
+                allocation = load_json(self._file(".run.json"))
+                if owner.split("--", 1)[0] != allocation["run_id"]:
+                    raise ValueError("过期的工作区执行标识")
+                if key == allocation["output"]:
+                    revision = allocation["revision"]
             if self._file(path).exists():
                 prior, state = self._current(key)
                 previous, revision = state["owner"], state["revision"]
@@ -372,12 +380,13 @@ class Project:
             if _digest(data) != state["digest"]:
                 raise ValueError("validator modified the document")
             base = self.version(key, state["parent"]) if state["parent"] else {}
-            versions = [] if checkpoint else self._versions(key)
-            version = (
-                f"cp-{owner}"
-                if checkpoint
-                else f"v{int(versions[0][1:]) + 1 if versions else 1}"
-            )
+            if checkpoint:
+                version = f"cp-{owner}"
+            elif self.workspace:
+                version = load_json(self._file(".run.json"))["version"]
+            else:
+                versions = self._versions(key)
+                version = f"v{int(versions[0][1:]) + 1 if versions else 1}"
             receipt = {
                 **state,
                 "accepted": True,

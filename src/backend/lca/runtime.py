@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
+from time import monotonic
 from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
@@ -44,7 +45,7 @@ def _prompt(spec: dict, message: str) -> str:
 def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
     """Run until a receipt, a pause or a bounded stop. Driver is for offline tests."""
     root = root.resolve()
-    project = Project(root, spec["project_id"])
+    project = Project(root, spec["project_id"], workspace=spec.get("workspace", False))
     owner = safe_id(spec["owner"])
     safe_id(spec["run_id"])
     safe_id(spec["node_id"])
@@ -100,19 +101,55 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         emit(
             {
                 "event": "turn",
+                "turn_id": folder.name,
                 "agent": actor,
                 "node": spec["node_id"],
                 "sequence": sequence,
             }
         )
+
+        def audit(event, **fields):
+            emit(
+                {
+                    "event": event,
+                    "_archive_only": True,
+                    "node": spec["node_id"],
+                    "agent": actor,
+                    "turn_id": folder.name,
+                    **fields,
+                }
+            )
+
+        def call(name, /, **args):
+            # The deterministic test driver uses the same audit format as Pi.
+            meta = {
+                "call_id": uuid.uuid4().hex,
+                "tool": f"mcp__harness_control__{name}",
+            }
+            audit("tool_call", **meta, args=args)
+            started = monotonic()
+            try:
+                result = control.call(name, **args)
+            except Exception as exc:
+                audit("tool_result", **meta, ok=False, result={"error": str(exc)})
+                raise
+            audit(
+                "tool_result",
+                **meta,
+                ok=result.get("ok", False),
+                result=result,
+                duration_ms=round(1000 * (monotonic() - started)),
+            )
+            return result
+
         reason = "未收到回执，工作稿已保留。"
         try:
             if driver is None:
                 reason = run_pi(
-                    root, control, prompt, transcript, sequence, emit, stopped
+                    root, control, prompt, transcript, sequence, emit, audit, stopped
                 )
             else:
-                driver(actor, prompt, control.call)
+                driver(actor, prompt, call)
         except Exception as exc:
             if driver is not None:
                 raise
@@ -121,7 +158,14 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
             (folder / "closed").touch()
         if control.rejections.is_file():
             for line in control.rejections.read_text(encoding="utf-8").splitlines():
-                emit({"event": "rejected", "agent": actor, **json.loads(line)})
+                emit(
+                    {
+                        "event": "rejected",
+                        "agent": actor,
+                        "turn_id": folder.name,
+                        **json.loads(line),
+                    }
+                )
         # A durable project receipt is authoritative even on lost MCP / Pi replies.
         if record := accepted():
             return {"result": record}
@@ -152,6 +196,7 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         emit(
             {
                 "event": "send",
+                "turn_id": folder.name,
                 "agent": actor,
                 "to": action["to"],
                 "message": action["message"],

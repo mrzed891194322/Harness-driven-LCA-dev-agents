@@ -6,11 +6,11 @@
 
 | 操作 | 用途 |
 |---|---|
-| `read()` | 读取主文件。用 `source` 读取所选资料，用 `input` 读取已绑定的只读输入。 |
+| `read()` | 读取主文件。用 `source` 读取本轮资料副本，用 `input` 读取已绑定的只读输入。 |
 | `inspect_schema()`、`validate()` | 查看类型或主动预检。预检没有正式接收效力。 |
 | `edit(changes)` | 授权写者执行 JSON Patch 的 add、replace、remove。空路径允许替换整份 JSON 对象。 |
 | `send(to, message)` | 联系许可范围内的同事。成功后结束本回合。 |
-| `pause(reason)` | 描述缺项，保存游标并等待。 |
+| `pause(reason)` | 描述缺项并等待补料。再次启动时沿用已回存的稿件。 |
 | `deliver()` | 仅本节点交卷人可以发起。拒收后当前角色可以自行修正、联系他人或请求补充。 |
 
 ## 业务服务

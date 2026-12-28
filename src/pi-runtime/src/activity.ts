@@ -1,5 +1,5 @@
 /**
- * Maps Pi SDK session events to compact `turn.event` records for the host.
+ * Maps Pi SDK session events to `turn.event` records for the host.
  *
  * Kinds: tool_call | tool_result | text | turn_end. Text deltas are coalesced
  * into paragraphs so the host does not get one record per token.
@@ -28,6 +28,7 @@ export interface ActivityEvent {
   tool?: string;
   tool_call_id?: string;
   args?: Record<string, unknown>;
+  result?: unknown;
   summary: string;
   is_error?: boolean;
   handoff?: boolean;
@@ -116,6 +117,24 @@ function safeJson(value: unknown): string {
   }
 }
 
+/** Keep the tool response the model saw. Omit provider internals and binary attachments. */
+function auditResult(result: any): unknown {
+  if (!Array.isArray(result?.content)) {
+    return typeof result === "string" ? result : result?.message ?? null;
+  }
+  const parts = result.content.map((part: any) => {
+    if (part?.type !== "text") return { type: part?.type ?? "unknown", omitted: true };
+    const text = String(part.text ?? "");
+    // An MCP response may be a JSON object encoded as text. Parse it before
+    // applying key-based redaction, and keep ordinary text verbatim.
+    if (/^\s*[\[{]/.test(text)) {
+      try { return JSON.parse(text); } catch { /* unstructured text */ }
+    }
+    return text;
+  });
+  return parts.length === 1 ? parts[0] : parts;
+}
+
 type SessionEventLike = {
   type: string;
   [key: string]: any;
@@ -128,6 +147,7 @@ export class ActivityRelay {
   constructor(
     private readonly sessionKey: string,
     private readonly emit: ActivityEmit,
+    private readonly captureTools = false,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
@@ -143,14 +163,14 @@ export class ActivityRelay {
     if (ev.type === "tool_execution_start") {
       this.flushText();
       const tool = String(ev.toolName ?? "");
-      const args = compactArgs(ev.args);
+      const args = this.captureTools ? ev.args ?? {} : compactArgs(ev.args);
       this.started.set(String(ev.toolCallId ?? ""), args);
       this.send({
         kind: "tool_call",
         tool,
         tool_call_id: String(ev.toolCallId ?? ""),
         args,
-        summary: argsSummary(ev.args),
+        summary: this.captureTools ? "" : argsSummary(ev.args),
         ...(isHandoffTool(tool) ? { handoff: true } : {}),
       });
       return;
@@ -164,8 +184,8 @@ export class ActivityRelay {
         kind: "tool_result",
         tool,
         tool_call_id: callId,
-        ...(args ? { args } : {}),
-        summary: resultSummary(ev.result),
+        ...(this.captureTools ? { result: auditResult(ev.result) } : { args }),
+        summary: this.captureTools ? "" : resultSummary(ev.result),
         is_error: Boolean(ev.isError),
         ...(typeof ev.durationMs === "number" ? { duration_ms: Math.round(ev.durationMs) } : {}),
         ...(isHandoffTool(tool) ? { handoff: true } : {}),

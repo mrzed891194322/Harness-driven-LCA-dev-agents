@@ -1,12 +1,5 @@
-# pi_client
+# Pi 客户端
 
-**Pi Agent worker 的 Python 客户端**（包名 `backend.pi_client`）：
+[角色启动与执行](../lca/pi.py)通过 [process.py](process.py) 中的 `shared_runtime` 获取客户端。默认连接项目唯一的 Pi 运行时，按角色和回合创建会话、运行工具并释放会话。服务的进程环境由 [env.py](env.py) 生成。Linux 和 macOS 默认用 Unix 套接字，Windows 用本机回环 TCP。`PI_RUNTIME_SOCKET` 可覆盖默认地址。
 
-| 路径 | 说明 |
-| --- | --- |
-| `client.py` | `PiRuntimeSessionClient`：按分工创建、运行、释放 Pi 会话 |
-| `process.py` | `PiRuntimeClient`：连接项目唯一的 pi-runtime（Linux / macOS 为 `.local/run/pi-runtime.sock`，serve / 过长 worktree 默认主仓短路径；Windows 为 `tcp://127.0.0.1:<端口>`；记在 `.local/run/pi-runtime.endpoint`，`PI_RUNTIME_SOCKET` 可覆盖），断线重连一次；从不自己起 runtime（`PI_RUNTIME_PRIVATE=1` 仅测试用）。`close()` 释放本连接的会话后断开 |
-| `env.py` | runtime 与 MCP 的环境变量白名单；`python -m backend.pi_client.env` 供 `dev.mjs` 使用 |
-| `src/pi-runtime/` | Node Pi SDK 服务（`@harness/pi-runtime`，由 `npm run dev` 启动、`npm run stop` 停止） |
-
-编排器经 `backend/core/agents` 的 provider 调用 `backend.pi_client.client`。
+持久的研究运行记录见[工作区与归档](../../../docs/architecture/ARTIFACTS.md)。控制面板保留有限的事件预览，按调用标识排查工具返回时读取指定轮次的 `logs.jsonl`。

@@ -20,12 +20,14 @@ npm run stop     # 后端 → pi-runtime → 前端依次停止，并清理本�
 npm run restart  # stop + start，不会叠出第二个 pi-runtime
 ```
 
-日常停止用 `npm run stop`，不要靠 Ctrl-C。整个项目只有一个 pi-runtime（Linux / macOS 为 Unix 套接字 `.local/run/pi-runtime.sock`，Windows 为 `tcp://127.0.0.1:<端口>`）；后端（项目运行器 在后端进程内运行）只连接它，不会自己起。Windows 需安装 Git for Windows。
+日常停止使用 `npm run stop`。每个仓库副本只有一个 Pi 运行时，Linux 和 macOS 使用 Unix 套接字 `.local/run/pi-runtime.sock`，Windows 使用 `tcp://127.0.0.1:<端口>` 并需安装 Git for Windows。项目运行器在后端进程内连接该服务。
 
-单独起 API（开发用）：
+每次启动只重建 `workspace/projects/<pid>/` 对应的任务工作区，回存到 `.local/projects/<pid>/`。查日志见[工作区与归档](../docs/architecture/ARTIFACTS.md)。
+
+开发时可以单独启动 API。
 
 ```bash
 uv run uvicorn backend.api.app:app --app-dir src --host 127.0.0.1 --port 8800
 ```
 
-`PYTHONPATH`：`src`（加项目根，见根目录 `pyproject.toml`）。Python 导入一律以 `backend.` 开头。
+`PYTHONPATH` 包含 `src` 和仓库根目录，见 `pyproject.toml`。后端包的绝对导入使用 `backend.` 前缀。

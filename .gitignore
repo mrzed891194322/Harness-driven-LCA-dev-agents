@@ -43,8 +43,23 @@ src/frontend/web/.next/
 src/pi-runtime/dist/
 *.tsbuildinfo
 
-# Local BYOK credentials (never commit)
+# Local authentication, extensions, project archives and process state.
+# Only the explanation at the repository root is versioned.
 .local/
+!/.local/
+/.local/*
+!/.local/README.md
+/.local/README.md/
+
+# Keep case documents and test bundles private. Only the usage guide ships.
+foreground.zip
+/foreground/
+/src/tests/**/*.pdf
+/src/tests/**/*.zip
+/src/tests/cases/*
+!/src/tests/cases/foreground/
+/src/tests/cases/foreground/*
+!/src/tests/cases/foreground/README.md
 
 # Harness user overrides (GUI edits; never committed)
 harness/.user/
