@@ -21,6 +21,7 @@
 | `inputs/inventory.json` | 启动时已绑定的只读清单。 |
 | `inputs/<run_id>/foreground.json` | 外部资料直接做映射时生成的临时前景数据。映射角色读取该轮转换检查点。 |
 | `runs/<run_id>/nodes/` | 角色会话与回合临时文件。工作区重建时清除。 |
+| `runs/<run_id>/calculations/<calculation_id>.json` | 本轮可引用的计算回执。角色用 ID 引用，不能指定路径。 |
 | `current/<类型>.json` | 每种业务成果的固定工作稿，如 `foreground.json` 或 `mapping.json`。 |
 
 以下位置相对于 `.local/projects/<pid>/`。
@@ -30,6 +31,7 @@
 | `sources/<id>/raw`、`info.json` | 上传原件及名称、摘要和备注。后续任务按 ID 选择。 |
 | `current/`、`states/` | 回存的工作稿及归属、修订、父版和摘要。 |
 | `records/<节点执行标识>/` | 起点、逐次编辑、可选的 reviews.json、检查点和接收回执。 |
+| `records/<run_id>--0/calculations.json` | 本轮有计算回执时保存全集，含试算和随工作稿载入的回执。 |
 | `history/<类型>/vN/` | 成果 JSON 与 `manifest.json`。下载包按指定版本生成。 |
 | `runs/<run_id>/` | 该次任务的 `plan.json`、`state.json` 和 `logs.jsonl`。 |
 
@@ -41,12 +43,28 @@
 
 前景目标接手转换者填写的同一份工作稿。外部资料直接用于映射时，转换产生该轮独立输入，原有前景稿保持原样。修订时载入指定父版，按 `data.items[].id` 记录增删与变更，既有正式版本只读。
 
+## 清单行与映射
+
+`foreground@4` 的非空清单用 `reference_flow` 给出交付基准。每行用稳定的 `id` 标识，`role` 指明它在清单中的用途。转换交接至少需要一条非参数行。
+
+| `role` | 填写要求 | 允许标为 `matched` 或 `proxy` 的条件 |
+|---|---|---|
+| `flow` 独立流 | 填写方向与交换类别 | 不受汇总口径限制 |
+| `total` 汇总 | 必填 `map_as`，选 `components` 时至少有一条分项 | 本行选 `map_as=total` |
+| `component` 分项 | `parent_id` 指向同一清单的汇总行 | 父行选 `map_as=components` |
+| `parameter` 参数 | 用 `flow` 命名，可保留速率，不填 `direction` 和 `exchange` | 不参与映射 |
+
+除参数外，各行都要填 `direction` 和 `exchange`，已知数量按交付基准给出总量。分组只决定允许匹配的范围。总量是否等于分项之和、某一流是否应当映射，由研究者或 Agent 判断。
+
+旧版 @1、@2、@3 的定义冻结在 [legacy](../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
+
 ## 原件读数和修正
 
-`foreground@3` 用一条 `source` 表示一个原件字段。下例采用合成数据。原件标为 12 kg，编辑者对照更正单提出 15 kg，决定采用后才将行数量写成 15 kg。以下是该行的部分字段。
+一条 `source` 表示一个原件字段。下例采用合成数据。原件标为 12 kg，编辑者对照更正单提出 15 kg，决定采用后才将行数量写成 15 kg。以下是该行的部分字段。
 
 ```json
 {
+  "role": "flow",
   "quantity": 15,
   "unit": "kg",
   "trace": [{
@@ -66,9 +84,15 @@
 
 - `raw` 照录原件读数。数值要附单位，无量纲用 `1`。同一行、同一字段和出处下，更新已有读数时要保留原值。整稿替换也检查这一点。历史正式版和编辑记录保留在项目中。
 - `correction` 独立记录建议、提出者、理由与决定，沿用原单位。未提出修正时省略。上例若用 `proposed` 或 `rejected`，直接采用的数量仍是 12。无法定量时用 `unknown` 和缺口。采用修正不表示独立复核通过。
-- 换算时把原读数的字段命名为如 `daily_water`，给总量另写 `origin=derived` 的记录。把公式及其输入留在 `formula`、`inputs`。输入的 `observation` 指向本行原读数字段名时，校验器核对采用值与单位。换算与假设不填入 `raw`。
-- 结构校验可以发现引用不到读数、把待定修正当作采用值等不一致。原件是否抄准、修正是否合理、公式是否符合系统边界仍需核对。
-- `foreground@1` 和 `foreground@2` 可作为只读的映射输入。修订时另起新版工作稿，保留原始条目与既有依据，重新查证旧版的混合引文。不能通过改版本号替代核对。
+- 换算时给原始读数单独命名，如 `daily_water`。推算的总量另写 `origin=derived`。同行输入用 `observation` 指向读数字段，按采用值及原单位核对。换算和假设不填入 `raw`。
+- 跨行输入用 `item_id` 指向本清单另一条 `known` 行，沿用该行的数量和单位。需要该行未舍入的值时，再附上它采用的 `calculation_id`。同一输入不能同时用 `observation` 与 `item_id`。行顺序不限，禁止自引或循环引用。`parent_id` 仅表达分组。
+
+## 计算回执
+
+1. 采用[计算工具](MCP_TOOLS.md#计算服务)的结果时，将返回的 `quantity`、`unit` 写入清单行。在 `fields` 含 `quantity` 的 `derived` 记录中保留依据 `ref`，照录 `calculation_id`、`formula` 和展开后的 `inputs`。纯数字公式的回执允许 `inputs=[]`。手工推算可不填 ID，仍须给出依据、公式和非空输入。
+2. 预检和交卷会核对显式引用的回执。行数量、单位、公式和输入必须一致。输入中引用的上游回执按其未舍入值和单位核对。缺失或不一致时返回字段错误，由交卷人决定如何修订。校验器不执行稿件中的公式，原件解读和量纲由研究者或 Agent 核实。
+3. 正式版本的 `manifest.json` 顶层 `calculations` 按 ID 保存采用的回执及其上游回执。中间试算无需单列成行。未引用回执时可无该字段。排查全部试算时查本轮 `records/<run_id>--0/calculations.json`，调用者和失败原因查 `logs.jsonl`。
+4. 从项目内正式版本修订时，宿主随父版载入其回执。接续已回存工作稿时载入上轮归档的回执。外部 JSON 里仅有编号时，若本轮无对应回执，须重新计算后才能以该工具结果交付。
 
 ## 继续与重新启动
 

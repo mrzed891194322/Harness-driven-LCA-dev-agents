@@ -3,11 +3,11 @@
   "type": "object",
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {
-    "type": {"const": "foreground@3"},
+    "type": {"const": "foreground@4"},
     "id": {"$ref": "#/$defs/text"},
     "context": {"type": "object"},
     "reference_flow": {
-      "description": "本清单的计量基准。每项 quantity 均为这一次交付所需的总量。",
+      "description": "本清单的计量基准。除 parameter 外，每项 quantity 均为这一次交付所需的总量。",
       "type": "object",
       "required": ["name", "quantity", "unit"],
       "properties": {
@@ -48,14 +48,15 @@
   "$defs": {
     "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
     "amountUnit": {
-      "description": "基准量单位，如 kg、m³、kWh、GJ。将原始日耗、小时流量及功率保留在 trace.inputs。",
+      "description": "基准量单位，如 kg、m³、kWh、GJ。将原始日耗、小时流量及功率保留在 trace.inputs 或参数行。",
       "$ref": "#/$defs/text",
       "not": {
         "pattern": "(?:[/／]\\s*(?:s|min|h|hr|d|a|yr|sec|hour|day|month|year|秒|分|分钟|时|小时|日|天|月|年)|(?:[·⋅* ]|^)(?:s|min|h|hr|d|a|yr|秒|分|时|小时|日|天|月|年)\\s*(?:⁻¹|\\^?[-−]1))\\s*$"
       }
     },
+    "calculationID": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$", "maxLength": 29},
     "input": {
-      "description": "公式实际使用的数值。同一行已记录的原件读数用 observation 指向其字段名，按采用决定取值。",
+      "description": "公式实际使用的数值。同行读数用 observation 指向字段名，跨行用 item_id 指向已知 quantity。使用未舍入结果时附 calculation_id，与 item_id 并用须指向该行采用的回执。",
       "type": "object",
       "required": ["name", "quantity", "unit"],
       "properties": {
@@ -63,8 +64,11 @@
         "quantity": {"type": "number"},
         "unit": {"$ref": "#/$defs/text"},
         "ref": {"$ref": "#/$defs/text"},
-        "observation": {"$ref": "#/$defs/text"}
+        "observation": {"$ref": "#/$defs/text"},
+        "item_id": {"$ref": "#/$defs/text"},
+        "calculation_id": {"$ref": "#/$defs/calculationID"}
       },
+      "not": {"required": ["observation", "item_id"]},
       "additionalProperties": false
     },
     "value": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/text"}]},
@@ -105,7 +109,11 @@
         "imported_ref": {"$ref": "#/$defs/text"},
         "raw": {"$ref": "#/$defs/raw"},
         "correction": {"$ref": "#/$defs/correction"},
-        "inputs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/input"}},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "calculation_id": {
+          "description": "quantity 采用的计算回执。照录该回执的 formula 和 inputs，纯常数公式可用空数组。",
+          "$ref": "#/$defs/calculationID"
+        },
         "formula": {"$ref": "#/$defs/text"},
         "review": {
           "description": "独立复核记录保存在项目回执中，编辑者不能为条目自行核签。",
@@ -134,6 +142,17 @@
           "then": {"required": ["ref", "formula"]}
         },
         {
+          "if": {"required": ["calculation_id"]},
+          "then": {
+            "required": ["inputs"],
+            "properties": {
+              "origin": {"const": "derived"},
+              "fields": {"contains": {"const": "quantity"}}
+            }
+          },
+          "else": {"properties": {"inputs": {"minItems": 1}}}
+        },
+        {
           "if": {"properties": {"origin": {"const": "inference"}}},
           "then": {"required": ["ref", "reason"]}
         },
@@ -146,11 +165,17 @@
     "row": {
       "type": "object",
       "required": [
-        "id", "flow", "process", "scenario", "direction", "exchange", "kind",
+        "id", "role", "flow", "process", "scenario", "kind",
         "quantity", "unit", "basis", "state", "trace"
       ],
       "properties": {
         "id": {"$ref": "#/$defs/text"},
+        "role": {
+          "description": "flow 独立流，total 汇总行，component 分项，parameter 计算参数。参数用 flow 命名，允许速率单位，不填 direction、exchange，不参与映射。",
+          "enum": ["flow", "total", "component", "parameter"]
+        },
+        "map_as": {"description": "仅汇总行填写，选择映射总量或分项。", "enum": ["total", "components"]},
+        "parent_id": {"description": "仅分项填写，指向本清单的汇总行 ID。", "$ref": "#/$defs/text"},
         "flow": {"$ref": "#/$defs/text"},
         "process": {"$ref": "#/$defs/text"},
         "scenario": {"$ref": "#/$defs/text"},
@@ -164,14 +189,37 @@
         "unit": {"type": ["string", "null"]},
         "basis": {"$ref": "#/$defs/text"},
         "state": {"enum": ["known", "unknown", "excluded", "not_applicable"]},
-        "trace": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"}},
+        "trace": {
+          "description": "每行 quantity 最多采用一条计算回执。其他试算保留在计算档案中。",
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"},
+          "contains": {"required": ["calculation_id"]}, "minContains": 0, "maxContains": 1
+        },
         "reason": {"$ref": "#/$defs/text"}
       },
+      "allOf": [
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "parameter"}}},
+          "then": {"properties": {"direction": false, "exchange": false}},
+          "else": {"required": ["direction", "exchange"]}
+        },
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "total"}}},
+          "then": {"required": ["map_as"]},
+          "else": {"properties": {"map_as": false}}
+        },
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "component"}}},
+          "then": {"required": ["parent_id"]},
+          "else": {"properties": {"parent_id": false}}
+        }
+      ],
       "if": {"properties": {"state": {"const": "known"}}},
       "then": {
+        "if": {"properties": {"role": {"const": "parameter"}}},
+        "then": {"properties": {"unit": {"$ref": "#/$defs/text"}}},
+        "else": {"properties": {"unit": {"$ref": "#/$defs/amountUnit"}}},
         "properties": {
           "quantity": {"type": "number"},
-          "unit": {"$ref": "#/$defs/amountUnit"},
           "trace": {
             "description": "quantity 需单独给出依据。直接摘录用 raw，推算用 inputs 和 formula。",
             "contains": {
@@ -194,7 +242,10 @@
       },
       "else": {
         "required": ["reason"],
-        "properties": {"quantity": {"type": "null"}}
+        "properties": {
+          "quantity": {"type": "null"},
+          "trace": {"items": {"properties": {"calculation_id": false}}}
+        }
       }
     }
   }

@@ -1,5 +1,5 @@
 {
   "name": "calculation",
-  "version": "1.0.0",
-  "description": "Offline arithmetic and unit conversion for traceable LCA quantities."
+  "version": "1.1.0",
+  "description": "Offline arithmetic and unit conversion with run-scoped, exact LCA calculation receipts."
 }

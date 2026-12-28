@@ -19,4 +19,6 @@
 
 ## 计算工具
 
-按岗位添加 `calculation.evaluate` 和 `calculation.convert`，可分别授权。前者按具名变量求值，后者只支持同量纲单位。参见[公式与输入示例](../../../../harness/tools/calculation/README.md)。工具不会自动派工、改稿或审定数值。
+按岗位分别授权 `calculation.evaluate` 和 `calculation.convert`。前者只要求 `expression`、`unit`，纯数字算式省去变量。具名公式可用 `values` 数值字典，需单位、出处、跨行引用或精确续算时用 `inputs`，两者互斥。后者只支持同量纲换算。
+
+连续计算在下一步 `inputs` 中传 `name` 和上一步的 `calculation_id`，跨行可加 `item_id`。前景清单采用结果时记录最终回执，见[交付约定](schemas.md#前景清单)和[公式示例](../../../../harness/tools/calculation/README.md)。工具不会自动派工、改稿或审定数值。

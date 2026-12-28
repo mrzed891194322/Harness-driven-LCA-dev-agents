@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .definitions import mapping_eligible
 from .journal import Journal, scrub
 from .planning import Plan, digest, resolve, source_for
 from .runtime import run_node
@@ -49,6 +50,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
         inputs["inventory"] = inventory
         metadata.update(
             inventory_ids=[r["id"] for r in inventory["data"]["items"]],
+            mapping_ids=mapping_eligible(inventory),
             inventory_digest=digest(inventory),
             inventory_version=f"cp-{run}--0"
             if i

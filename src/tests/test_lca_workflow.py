@@ -50,6 +50,7 @@ def upload(api, raw, name="anything"):
 def record(ref):
     return dict(
         id="I17",
+        role="flow",
         flow="污泥",
         process="P1",
         scenario="S1",
@@ -75,7 +76,7 @@ def record(ref):
 def doc(ref):
     return dict(
         id="foreground",
-        type="foreground@3",
+        type="foreground@4",
         reference_flow={"name": "污水处理", "quantity": 1, "unit": "m³"},
         context={"basis": "per m³"},
         coverage="complete",
@@ -133,7 +134,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
                 assert list(
                     (root / "workspace/projects/case/inputs").glob("*/foreground.json")
                 )
-        elif draft["type"] == "foreground@3":
+        elif draft["type"] == "foreground@4":
             if len(visits) == 2:
                 assert observed[0] == path.stat().st_ino
                 assert draft == doc(ids[0])
@@ -488,7 +489,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
         visits.append(name)
         draft = call("read")["data"]
         if len(visits) == 1:
-            assert draft["type"] == "foreground@3"
+            assert draft["type"] == "foreground@4"
             revise(call, doc(sid))
             assert not call("review", verdict="checked", note="编辑自签")["ok"]
             assert call("send", to="reviewer", message="核对计量依据")["ok"]
@@ -512,3 +513,151 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
     assert review["actor"] == "reviewer" and not review["same_revision"]
     assert review["revision"] + 1 == receipt["revision"]
     assert (archive.path / "records" / receipt["owner"] / "reviews.json").is_file()
+
+
+def test_exact_receipts_survive_conversion_restart_revision_and_export(
+    root, monkeypatch
+):
+    from harness.tools.calculation.main import call as calculate
+
+    work = root / "workspace/projects/case"
+    receipts = []
+
+    def evaluate(**args):
+        result = calculate("evaluate", args)
+        assert not result.is_error
+        data = json.loads(result.content[0].text)
+        receipts.append(data["calculation_id"])
+        return data
+
+    def trace(result):
+        return dict(
+            origin="derived",
+            fields=["quantity"],
+            actor="normalize",
+            ref=sid + "#C17",
+            formula=result["formula"],
+            inputs=result["inputs"],
+            calculation_id=result["calculation_id"],
+        )
+
+    def driver(name, prompt, call):
+        draft = call("read")["data"]
+        run = json.loads((work / ".run.json").read_bytes())["run_id"]
+        folder = work / "runs" / run / "calculations"
+        folder.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("LCA_CALC_DIR", str(folder))
+        if name == "normalize":
+            evaluate(expression="0", unit="kg")  # discarded trial
+            evaluate(expression="2", unit="kg")
+            rate = evaluate(
+                expression="a/3",
+                unit="kg/h",
+                places=2,
+                inputs=[dict(name="a", calculation_id=receipts[1])],
+            )
+            total = evaluate(
+                expression="rate*3",
+                unit="kg",
+                inputs=[dict(name="rate", calculation_id=receipts[2], item_id="rate")],
+            )
+            draft = doc(sid)
+            row = draft["data"]["items"][0]
+            row.update(quantity=total["quantity"], trace=[trace(total)])
+            param = dict(
+                row,
+                id="rate",
+                flow="Rate",
+                role="parameter",
+                kind="rate",
+                unit="kg/h",
+                quantity=rate["quantity"],
+                trace=[trace(rate)],
+            )
+            del param["direction"], param["exchange"]
+            draft["data"]["items"].append(param)
+            assert param["quantity"] == 0.67 and row["quantity"] == 2
+            for field, bad in [
+                ("formula", "rate*4"),
+                ("calculation_id", "calc_" + "0" * 24),
+                ("inputs", [dict(total["inputs"][0], quantity=0.67)]),
+            ]:
+                row["trace"][0][field] = bad
+                revise(call, draft)
+                assert call("validate")["errors"][0]["code"] == "calculation"
+                assert not call("deliver")["ok"]
+                row["trace"][0] = trace(total)
+            row["quantity"] = 2.01
+            revise(call, draft)
+            assert call("deliver")["errors"][0]["path"] == "/data/items/0/quantity"
+            row["quantity"] = 2
+            revise(call, draft)
+        elif not paused:
+            paused.append(True)
+            assert call("pause", reason="确认基准")["ok"]
+            return
+        assert call("validate")["valid"]
+        assert call("deliver")["ok"]
+
+    paused = []
+    api = client(root, driver)
+    sid = upload(api, b"2 kg")
+    state = execute(api, plan(sid))
+    assert state["status"] == "waiting_input", state
+    saved = (
+        root / ".local/projects/case/records" / (state["id"] + "--0/calculations.json")
+    )
+    assert set(json.loads(saved.read_bytes())) == set(receipts)
+    resumed = Runner(root, "case", driver=driver).launch(notes="确认", background=False)
+    assert resumed["status"] == "committed", resumed
+    assert (
+        execute(api, plan(kind="standard", mode="revise", base="v1"))["version"] == "v2"
+    )
+    for version in ("v1", "v2"):
+        with ZipFile(
+            BytesIO(api.get(URL + f"/history/foreground/{version}/archive").content)
+        ) as z:
+            records = json.loads(z.read("manifest.json"))["calculations"]
+            assert set(records) == set(receipts[1:])
+            assert records[receipts[2]]["exact"] == "2/3"
+            assert records[receipts[3]]["quantity"] == 2
+    assert len(receipts) == 4
+
+
+def test_mapping_uses_declared_roles_in_inventory(root):
+    def driver(name, prompt, call):
+        draft = call("read")["data"]
+        row = dict(
+            id="M",
+            inventory_id="param",
+            state="matched",
+            reason="合成记录",
+            candidates=[dict(id="X", name="合成候选")],
+            selected="X",
+            trace=[dict(fields=["selected"], origin="tool", actor="editor", ref="db")],
+        )
+        draft["data"]["items"] = [row]
+        draft["gaps"] = ["核实范围"]
+        revise(call, draft)
+        assert call("deliver")["errors"][0]["code"] == "mapping"
+        row["inventory_id"] = "I17"
+        revise(call, draft)
+        assert call("deliver")["ok"]
+
+    api = client(root, driver)
+    inventory = doc("external")
+    parameter = dict(record("external"), id="param", role="parameter")
+    del parameter["direction"], parameter["exchange"]
+    inventory["data"]["items"].append(parameter)
+    sid = upload(api, json.dumps(inventory).encode(), "inventory.json")
+    request = dict(
+        workflow="mapping",
+        input_kind="standard",
+        source_ids=[sid],
+        fields={"database": "test"},
+    )
+    result = execute(api, request)
+    assert result["status"] == "committed", result
+    meta = api.get(URL).json()["history"]["mapping"][0]["metadata"]
+    assert meta["inventory_ids"] == ["I17", "param"]
+    assert meta["mapping_ids"] == ["I17"]

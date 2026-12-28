@@ -22,7 +22,9 @@
 
 ## 当前数据约定
 
-- 前景清单按 `foreground@3` 交卷。区分交付基准、行总量、边界类别、原件读数 `trace.raw` 与建议修正 `trace.correction`。仅 `adopted` 修正参与取值。保留采用理由和出处。旧版 @1、@2 可只读用于映射，修订时回查原件，另存新版。
-- `calculation.evaluate` 计算具名表达式，`calculation.convert` 换算同量纲单位。图表小字用 `file_reader.pdf_render` 的 `region` 局部放大，引用 `region_ref`。工具按岗位授权，协作、交卷及送审由 Agent 决定。
+- 前景清单按 [foreground@4](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3 冻结供读取，修订另存新版。按 `role` 区分独立流、汇总、分项与参数。汇总行声明 `map_as`，映射只选总量或分项，参数不映射。
+- 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。
+- `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。连续运算引用上一步的 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
+- 图表小字用 `file_reader.pdf_render` 的 `region` 局部放大，引用 `region_ref`。工具按岗位授权，协作、交卷及送审由 Agent 决定。
 - 主稿与输入的大结果按返回的 `next_offset` 续读，使用 `index` 或 `item_ids` 定位。禁止为读取超长结果开放临时目录。
 - `review: true` 只授权记录意见。复核绑定修订与摘要，是否邀请复核由 Agent 决定。用户诊断包用 `--collect` 生成，分享前核查成果内容。

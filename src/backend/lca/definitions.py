@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Any
 
@@ -229,6 +230,24 @@ class Catalog:
         }
 
 
+_AMOUNT_CONTRACTS = ("foreground@2", "foreground@3", "foreground@4")
+
+
+def mapping_eligible(data: dict) -> list[str]:
+    """Project the declared mapping choice of a validated inventory, in row order."""
+    rows = data["data"]["items"]
+    if data["type"] != "foreground@4":
+        return [row["id"] for row in rows]
+    split = {row["id"] for row in rows if row.get("map_as") == "components"}
+    return [
+        row["id"]
+        for row in rows
+        if row["role"] == "flow"
+        or row.get("map_as") == "total"
+        or row.get("parent_id") in split
+    ]
+
+
 def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict]:
     """Pure structural checks; no business decisions, dispatch or network access."""
     meta = metadata or {}
@@ -237,7 +256,8 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
     out = []
 
     def error(path, code, message):
-        out.append({"path": path, "code": code, "message": message})
+        if len(out) < 40:
+            out.append({"path": path, "code": code, "message": message})
 
     def finite(value, path):
         if isinstance(value, float) and not math.isfinite(value):
@@ -248,27 +268,40 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             "/" + str(x).replace("~", "~0").replace("/", "~1") for x in e.absolute_path
         )
         message = e.message[:400]
-        if contract in ("foreground@2", "foreground@3"):
+        if contract in _AMOUNT_CONTRACTS:
             if e.validator == "contains" and path.endswith("/trace"):
                 message = "known 行须说明 quantity 的依据。推算须附 inputs 数组（name、quantity、unit）。"
+            if e.validator == "maxContains" and path.endswith("/trace"):
+                message = (
+                    "同一行 quantity 最多采用一条计算回执。其他试算请留在计算档案中。"
+                )
             if e.validator == "not" and path.endswith("/unit"):
                 message = "此处需交付基准总量的单位。请将原始速率写入 trace.inputs，再按基准换算。"
+            if e.validator == "not" and "/inputs/" in path:
+                message = (
+                    "同行原始读数用 observation，跨行引用用 item_id，不能同时填写。"
+                )
         error(path, e.validator, message)
         if len(out) >= 40:
             return out
     if (
         out
         or not isinstance(data, dict)
-        or contract not in ("foreground@1", "foreground@2", "foreground@3", "mapping@1")
+        or contract not in ("foreground@1", *_AMOUNT_CONTRACTS, "mapping@1")
     ):
         return out
     rows = data["data"]["items"]
     known = set(meta.get("source_ids", []))
     seen = set()
-    if contract in ("foreground@2", "foreground@3") and "reference_flow" in data:
+    if contract in _AMOUNT_CONTRACTS and "reference_flow" in data:
         finite(data["reference_flow"]["quantity"], "/reference_flow/quantity")
-    if meta.get("conversion") and not rows:
-        error("/data/items", "empty_input", "没有能交给目标节点的条目，请补充资料")
+    if meta.get("conversion") and (
+        not rows
+        or (contract == "foreground@4" and all(r["role"] == "parameter" for r in rows))
+    ):
+        error(
+            "/data/items", "empty_input", "转换交接至少需要一个非参数条目，请补充资料"
+        )
     for i, row in enumerate(rows):
         path = f"/data/items/{i}"
         if row["id"] in seen:
@@ -282,14 +315,24 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 and row["inventory_id"] not in meta["inventory_ids"]
             ):
                 error(path + "/inventory_id", "reference", "清单行不存在")
+            elif (
+                "mapping_ids" in meta
+                and row["state"] in ("matched", "proxy")
+                and row["inventory_id"] not in meta["mapping_ids"]
+            ):
+                error(
+                    path + "/inventory_id",
+                    "mapping",
+                    "参数或未选用的汇总口径不能标为 matched 或 proxy。",
+                )
             if "selected" in row and row["selected"] not in {
                 c["id"] for c in row["candidates"]
             }:
                 error(path + "/selected", "reference", "选定项不在候选中")
-        if contract == "foreground@3":
+        if contract in ("foreground@3", "foreground@4"):
             _check_observations(row, path, error, finite)
         for j, t in enumerate(row["trace"]):
-            if contract in ("foreground@2", "foreground@3"):
+            if contract in _AMOUNT_CONTRACTS:
                 for k, original in enumerate(t.get("inputs", [])):
                     finite(
                         original["quantity"], f"{path}/trace/{j}/inputs/{k}/quantity"
@@ -302,7 +345,68 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
         if len(out) >= 40:
             break
+    if contract == "foreground@4" and not out:
+        _check_relations(rows, error)
     return out
+
+
+def _check_relations(rows, error):
+    """Check links by ID, independent of row order. Grouping is not a calculation."""
+    by_id = {row["id"]: row for row in rows}
+    parents = {row["parent_id"] for row in rows if row["role"] == "component"}
+    dependencies = TopologicalSorter()
+    for i, row in enumerate(rows):
+        path = f"/data/items/{i}"
+        if (
+            row["role"] == "component"
+            and by_id.get(row["parent_id"], {}).get("role") != "total"
+        ):
+            error(path + "/parent_id", "reference", "分项须指向本清单中的 total 行。")
+        if row.get("map_as") == "components" and row["id"] not in parents:
+            error(
+                path + "/map_as", "reference", "选择分项映射时至少需要一个 component。"
+            )
+        for j, trace in enumerate(row["trace"]):
+            for k, item in enumerate(trace.get("inputs", [])):
+                if "item_id" not in item:
+                    continue
+                location = f"{path}/trace/{j}/inputs/{k}"
+                other = by_id.get(item["item_id"])
+                if not other or other["state"] != "known":
+                    error(
+                        location + "/item_id",
+                        "reference",
+                        "item_id 须指向本清单中已有的 known 行。",
+                    )
+                    continue
+                dependencies.add(row["id"], other["id"])
+                if item["unit"] != other["unit"]:
+                    error(
+                        location + "/unit", "adoption", "跨行输入须沿用引用行的单位。"
+                    )
+                if receipt := item.get("calculation_id"):
+                    if not any(
+                        t.get("calculation_id") == receipt for t in other["trace"]
+                    ):
+                        error(
+                            location + "/calculation_id",
+                            "reference",
+                            "引用行未采用此计算回执。",
+                        )
+                elif item["quantity"] != other["quantity"]:
+                    error(
+                        location + "/quantity",
+                        "adoption",
+                        "跨行输入须与引用行 quantity 一致，引用未舍入值请附该行的 calculation_id。",
+                    )
+    try:
+        dependencies.prepare()
+    except CycleError as exc:
+        error(
+            "/data/items",
+            "cycle",
+            "条目不能自引或循环引用：" + " → ".join(exc.args[1])[:300],
+        )
 
 
 def _check_observations(row, path, error, finite):
@@ -351,7 +455,10 @@ def _check_observations(row, path, error, finite):
                 continue
             location = f"{path}/trace/{i}/inputs/{j}"
             if field not in readings:
-                error(location + "/observation", "reference", "本行没有同名原始读数。")
+                hint = "本行没有同名原始读数。"
+                if "role" in row:
+                    hint += "引用其他行的 quantity 请改用 item_id。"
+                error(location + "/observation", "reference", hint)
             elif (item["quantity"], item["unit"]) != readings[field]:
                 error(
                     location, "adoption", "计算输入须与引用读数的采用值及原单位一致。"

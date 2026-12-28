@@ -55,6 +55,7 @@ def source_for(p: Project, sid: str) -> dict:
 _OLD_FOREGROUND = {
     "foreground@1": "foreground.json",
     "foreground@2": "foreground-v2.json",
+    "foreground@3": "foreground-v3.json",
 }
 
 
@@ -73,14 +74,19 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
         ]
         if node.output == "foreground":
             prompt.append(
-                "按 foreground@3 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
-                "各行 quantity、unit 对应该基准的总量。exchange 选 external、internal、emission、waste 或 unknown。内部流避免重复计入。"
+                "按 foreground@4 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
+                "每行 role 选 flow 独立流、total 汇总、component 分项或 parameter 参数。"
+                "汇总行 map_as 选 total 或 components，分项 parent_id 指向汇总行。"
+                "参数如时长、速率用 flow 命名，省略 direction、exchange，不映射。"
+                "其余行 quantity、unit 对应该基准的总量，exchange 选 external、internal、emission、waste 或 unknown。"
                 "原件每个读数单列 origin=source，fields 只填一个名称，ref 精确定位，raw={value,unit} 照录，不要把修正写回原值。"
                 "如有分歧，在同一条 trace 另写 correction={value,actor,reason,decision}，沿用原单位。"
                 "decision 为 proposed、adopted 或 rejected，只有 adopted 使用修正值。无法判断时留缺口。"
                 '直接采用的总量用 fields=["quantity"]。日耗、功率、组分等分别命名。'
                 "换算另列 fields 含 quantity 的 derived，给出 ref、formula、inputs=[{name,quantity,unit}]。"
-                "引用本行读数时在 input 加 observation 指向其名称。不同表或工况有冲突要分开记录。"
+                "同行读数用 observation 指向字段名，跨行引用用 item_id 指向已知行，勿重复抄成同行读数。"
+                "采用工具结果时在该 derived 写 calculation_id，照录返回的 formula、inputs，行填返回的 quantity、unit。"
+                "外来回执无法在本项目核实时请重算。不同表或工况有冲突要分开记录。"
                 "写明有争议的 exchange 依据。known 只表示有值。"
                 "读取受阻时先纠正参数或请求补料。查证后确无可交付行才填 no_data，并列出 evidence 和 gaps。"
             )
@@ -92,10 +98,15 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
             prompt.append(
                 f"只读清单为旧版 {legacy}。先核对计量基准、速率和边界，无法确认时保留待核项。"
             )
+        if node.inputs.get("inventory") == "foreground":
+            prompt.append(
+                "参数和未选中的汇总或分项不能匹配或用代理。按 total 行 map_as 选汇总或全组分项，不重复计入。"
+            )
         if "calculation.evaluate" in role["tools"]:
             prompt.append(
-                "换算、缩放和差额优先用 calculation.evaluate(expression,inputs,unit)，变量用英文名。"
-                "用返回的 quantity 填结果，保留 formula、inputs 及出处，确认单位和基准。"
+                "优先用 calculation.evaluate，纯数字只填 expression、unit，具名变量用 values 或含来源的 inputs，二选一。"
+                "连续计算在 inputs 传 {name,calculation_id} 使用精确值，跨行再附 item_id。勿用舍入值继续算。"
+                "places 只控制展示，量纲和基准自行核对。"
             )
         if "calculation.convert" in role["tools"]:
             prompt.append(

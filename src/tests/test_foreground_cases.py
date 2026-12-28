@@ -269,3 +269,20 @@ def test_collect_includes_pdf_location_but_no_image_or_operands():
         )
     )
     assert "secret" not in str(calc)
+    filtered = case._filtered(
+        dict(
+            type="tool_result",
+            tool="mcp__calculation__evaluate",
+            result=dict(
+                ok=True,
+                calculation_id="calc_" + "a" * 24,
+                places=2,
+                inputs=[dict(name="secret")],
+                exact="1/3",
+                formula="secret",
+            ),
+        )
+    )
+    assert filtered["result"] == dict(
+        ok=True, calculation_id="calc_" + "a" * 24, places=2
+    )

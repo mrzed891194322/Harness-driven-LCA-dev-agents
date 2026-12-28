@@ -10,6 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from . import calculations
 from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -132,10 +133,16 @@ class Control:
         self.tools = descriptors(spec, actor)
         self.revision: int | None = None
 
-    def validate(self, data: dict) -> list[dict]:
+    def validate(self, data: dict, records: dict | None = None) -> list[dict]:
         from .definitions import validate
 
-        return validate(data, self.spec["schema"], self.spec["metadata"])
+        errors = validate(data, self.spec["schema"], self.spec["metadata"])
+        if errors or data.get("type") != "foreground@4":
+            return errors
+        folder = calculations.directory(self.project, self.spec["run_id"])
+        return calculations.collect(
+            folder, data, records if records is not None else {}
+        )
 
     def call(self, name: str, /, **args) -> dict:
         if self.submission.exists() or (self.turn / "closed").exists():
@@ -245,11 +252,13 @@ class Control:
         if name == "deliver":
             if self.revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
+            records = {}
             receipt = self.project.deliver(
                 key,
                 owner,
                 self.revision,
-                self.validate,
+                lambda data: self.validate(data, records),
+                calculations=records,
                 checkpoint=self.spec["checkpoint"],
                 metadata={**self.spec["metadata"], "agent": self.actor},
             )

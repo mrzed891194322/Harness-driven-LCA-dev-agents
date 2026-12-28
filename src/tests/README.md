@@ -15,7 +15,7 @@ npm run typecheck
 npm run build
 ```
 
-`test_lca_sources.py` 覆盖非 PDF 资料读取，`test_file_reader.py` 验证 PDF 全页、区域放大与定位，`test_calculation.py` 验证独立计算服务，`test_lca_contract.py` 核对交付基准、原始读数、建议修正、采用值与旧稿修订，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、资料用途、交接、重新运行和版本导出。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
+`test_lca_sources.py` 覆盖非 PDF 资料读取，`test_file_reader.py` 验证 PDF 全页、区域放大与定位，`test_calculation.py` 验证简写参数、精确值复用和回执隔离，`test_lca_contract.py` 核对交付基准、原始读数、建议修正、采用值、跨行引用、汇总和分项互斥及旧稿修订，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、资料用途、交接、重新运行、回执校验、修订继承及版本导出。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
 
 ## 本机模型实测
 

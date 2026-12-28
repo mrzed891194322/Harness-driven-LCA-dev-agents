@@ -24,8 +24,8 @@ npm run doctor
 ## 读资料与交付
 
 - [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面、原页图像和局部放大。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
-- [计算工具](harness/tools/calculation/README.md)可按公式求总量、缩放与差额，也可换算同量纲单位。按岗位显式授权，工具不会写稿或交卷。
-- 新交付使用 [foreground@3](harness/schemas/foreground.json)。原件读数与 Agent 修正分开保存，只有明确采用的修正进入计算。数量按本次交付基准计。旧版 @1 与 @2 可作为只读映射输入，修订另存新版本。参见[读数与修正示例](docs/architecture/ARTIFACTS.md#原件读数和修正)。
+- [计算工具](harness/tools/calculation/README.md)支持直接输入算式、传变量或换算同量纲单位。连续运算可凭回执使用上一步的精确值。核对正式交付时，查看版本清单 `manifest.json` 中的 [calculations](docs/architecture/ARTIFACTS.md#计算回执)，区分试算与实际采用的结果。
+- 新前景清单使用 [foreground@4](harness/schemas/foreground.json)。[原件读数与修正](docs/architecture/ARTIFACTS.md#原件读数和修正)分开保存。独立流、汇总和分项按交付基准计量，参数可保留速率。映射时总量与分项二选一，参数不参与。旧版 @1、@2、@3 仍可只读映射，修订另存新版。
 - [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。复核意见另存于回执，按修订核对。模型无法读到资料时应纠正参数或说明缺口。
 
 ## 每次运行与调试
@@ -42,7 +42,7 @@ npm run doctor
 | [workflows](harness/workflows) | 目标、计划字段与可选转换 |
 | [nodes](harness/nodes) | 输入、主稿、Agent 分工、联系人和唯一交卷人 |
 | [schemas](harness/schemas) | 前景清单、映射和证据结构 |
-| [tools](harness/tools) | 独立 PDF 阅读工具及 openLCA |
+| [tools](harness/tools) | PDF 阅读、计算与换算、openLCA 查询 |
 | [backend/lca](src/backend/lca) | 装配、调度、Pi 权限、控制服务及版本 |
 
 个人配置在 `.local/harness/`，常用提示在 `.local/prompts/`。Git 只跟踪本机目录中的[占位说明](.local/README.md)。请先备份旧项目，按资料用途导入。当前版本不自动迁移旧工作区，也不自动串联建模、计算、敏感性分析与报告。

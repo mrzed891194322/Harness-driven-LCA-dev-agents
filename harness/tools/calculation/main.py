@@ -1,4 +1,4 @@
-"""Local numeric tools. No file, network, model or project access."""
+"""Offline arithmetic with optional run-scoped, immutable calculation receipts."""
 
 from __future__ import annotations
 
@@ -6,9 +6,13 @@ import ast
 import asyncio
 import json
 import operator
+import os
 import re
+import secrets
+import tempfile
 from decimal import Context, Decimal, localcontext
 from fractions import Fraction
+from pathlib import Path
 
 import mcp.types as types
 from jsonschema import Draft202012Validator
@@ -71,11 +75,8 @@ def _number(value: object) -> Fraction:
     return Fraction(number)
 
 
-def _evaluate(expression: str, inputs: list[dict]) -> Fraction:
+def _evaluate(expression: str, variables: dict[str, Fraction]) -> tuple[Fraction, bool]:
     """Walk only the numeric subset of the syntax tree. Never execute user code."""
-    variables = {i["name"]: _number(i["quantity"]) for i in inputs}
-    if len(variables) != len(inputs):
-        raise CalculationError("变量名重复，请逐个命名。")
     if not re.fullmatch(r"[A-Za-z0-9_ .()+*/-]+", expression):
         raise CalculationError("表达式仅支持变量、十进制数、括号和 + - * /。")
     try:
@@ -92,7 +93,7 @@ def _evaluate(expression: str, inputs: list[dict]) -> Fraction:
             return _number(ast.get_source_segment(expression, n))
         if isinstance(n, ast.Name):
             if n.id not in variables:
-                raise CalculationError(f"inputs 缺少变量 {n.id}。")
+                raise CalculationError(f"缺少变量 {n.id}，请用 values 或 inputs 提供。")
             used.add(n.id)
             return variables[n.id]
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
@@ -106,17 +107,136 @@ def _evaluate(expression: str, inputs: list[dict]) -> Fraction:
         raise CalculationError("只允许变量、十进制数、括号和 + - * /。")
 
     result = visit(node)
-    if used != variables.keys():
-        raise CalculationError("inputs 存在未参与运算的变量，请核对公式。")
-    return result
+    if used and (extra := variables.keys() - used):
+        raise CalculationError(
+            "公式未使用变量 "
+            + ", ".join(sorted(extra))
+            + "。请删去多余变量或改用变量名列式。"
+        )
+    return result, bool(used)
 
 
-def _calculate(name: str, args: dict) -> dict:
+_ID = r"calc_[a-f0-9]{24}"
+_MAX_BYTES = 16 * 1024
+
+
+def _directory() -> Path | None:
+    raw = os.environ.get("LCA_CALC_DIR")
+    if raw is None:
+        return None
+    root = Path(raw)
+    if not root.is_absolute() or root.resolve() != root or not root.is_dir():
+        raise CalculationError("本轮计算目录不可用，请检查宿主配置。")
+    return root
+
+
+def _save(root: Path, key: str, payload: bytes) -> None:
+    # Publish a complete file with no replace, even across concurrent servers.
+    tmp = tempfile.NamedTemporaryFile(dir=root, delete=False)
+    try:
+        with tmp:
+            tmp.write(payload)
+        os.link(tmp.name, root / f"{key}.json")
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _quantity(value: Fraction) -> int | float:
+    return int(value) if value.denominator == 1 else float(value)
+
+
+def _precision(value: Fraction, places: int | None) -> dict:
+    if value and not Fraction(1, 10**100) <= abs(value) <= 10**100:
+        raise CalculationError("结果超出支持的数量级。")
+    with localcontext(Context(prec=34)):
+        decimal = Decimal(value.numerator) / Decimal(value.denominator)
+    rounded = round(value, places) if places is not None else value
+    return {
+        "exact": str(value),
+        "decimal": str(decimal),
+        "places": places,
+        "quantity": _quantity(rounded),
+    }
+
+
+def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
+    if root is None or not re.fullmatch(_ID, key):
+        raise CalculationError("请引用本轮已有的 calculation_id。")
+    path = root / f"{key}.json"
+    try:
+        if (
+            path.resolve() != path
+            or not path.is_file()
+            or path.stat().st_size > _MAX_BYTES
+        ):
+            raise ValueError
+        record = json.loads(path.read_bytes())
+        if (
+            record["calculation_id"] != key
+            or record["ok"] is not True
+            or not isinstance(record["formula"], str)
+            or not isinstance(record["inputs"], list)
+            or type(record["quantity"]) not in (int, float)
+        ):
+            raise ValueError
+        if not re.fullmatch(
+            r"-?[0-9]{1,1234}(?:/[1-9][0-9]{0,1233})?", record["exact"]
+        ):
+            raise ValueError
+        value = Fraction(record["exact"])
+        places = record["places"]
+        if places is not None and (type(places) is not int or not 0 <= places <= 12):
+            raise ValueError
+        if not isinstance(record["unit"], str) or not record["unit"].strip():
+            raise ValueError
+        if any(record[k] != v for k, v in _precision(value, places).items()):
+            raise ValueError
+        return value, record["unit"]
+    except (OSError, KeyError, ValueError, TypeError, RecursionError, RuntimeError):
+        raise CalculationError(
+            "未找到本轮有效计算回执，请核对 calculation_id。"
+        ) from None
+
+
+def _arguments(args: dict, root: Path | None) -> tuple[list[dict], dict[str, Fraction]]:
+    if "values" in args and "inputs" in args:
+        raise CalculationError("values 和 inputs 只选一种。")
+    items = args.get("inputs", []) or [
+        {"name": k, "quantity": v, "unit": "1"}
+        for k, v in args.get("values", {}).items()
+    ]
+    variables = {}
+    inputs = []
+    for item in items:
+        name = item["name"]
+        if name in variables:
+            raise CalculationError(f"变量名 {name} 重复，请逐个命名。")
+        if "calculation_id" in item:
+            value, unit = _read(root, item["calculation_id"])
+            # Also allow reusing the expanded inputs from a previous result.
+            actual = {"quantity": _quantity(value), "unit": unit}
+            if any(k in item and item[k] != v for k, v in actual.items()):
+                raise CalculationError(
+                    f"{name} 与原计算不一致，请只传 name、calculation_id 和可选 item_id。"
+                )
+            item = {**item, **actual}
+        else:
+            value = _number(item["quantity"])
+        variables[name] = value
+        inputs.append(item)
+    return inputs, variables
+
+
+def _calculate(name: str, args: dict, root: Path | None) -> dict:
+    warning = None
     if name == "evaluate":
         formula = args["expression"].strip()
-        inputs = args.get("inputs", [])
+        inputs, variables = _arguments(args, root)
         unit = args["unit"].strip()
-        value = _evaluate(formula, inputs)
+        value, named = _evaluate(formula, variables)
+        if not named and inputs:
+            warning = "纯数字公式仅计算式内数字，未采用附带变量。需保留输入出处时，请在公式中使用变量名。"
+            inputs = []
     else:
         source, unit = args["from_unit"], args["to_unit"]
         group, factor = _UNITS[source]
@@ -126,45 +246,46 @@ def _calculate(name: str, args: dict) -> dict:
                 "不能跨量纲换算。请核对单位，缺少密度或时长等依据时先补证。"
             )
         item = {"name": "value", "quantity": args["quantity"], "unit": source}
-        for key in ("ref", "observation"):
+        for key in ("ref", "observation", "item_id"):
             if key in args:
                 item[key] = args[key]
         inputs = [item]
         formula = f"value * {factor} / {divisor}"
         value = _number(args["quantity"]) * Fraction(factor) / Fraction(divisor)
 
+    if any("observation" in item and "item_id" in item for item in inputs):
+        raise CalculationError("同行读数 observation 和跨行引用 item_id 只选一种。")
     places = args.get("places")
     if places is not None and type(places) is not int:
         raise CalculationError("places 应为 0 至 12 的整数。")
-    if value and not Fraction(1, 10**100) <= abs(value) <= 10**100:
-        raise CalculationError("结果超出支持的数量级。")
-    with localcontext(Context(prec=34)):
-        decimal = Decimal(value.numerator) / Decimal(value.denominator)
-    rounded = round(value, places) if places is not None else value
     return {
         "ok": True,
+        "calculation_id": "calc_" + secrets.token_hex(12),
         "formula": formula,
         "inputs": inputs,
-        "decimal": str(decimal),
-        "places": places,
-        "quantity": int(rounded) if rounded.denominator == 1 else float(rounded),
         "unit": unit,
+        **_precision(value, places),
+        **({"warning": warning} if warning else {}),
     }
 
 
 _UNIT = {"type": "string", "minLength": 1, "maxLength": 40, "pattern": r"\S"}
 _KNOWN = {"type": "string", "enum": sorted(_UNITS)}
 _REF = {"type": "string", "minLength": 1, "maxLength": 160, "pattern": r"\S"}
+_NAME = {"type": "string", "pattern": r"^[A-Za-z][A-Za-z0-9_]{0,95}$"}
 _INPUT = {
     "type": "object",
     "properties": {
-        "name": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_]{0,31}$"},
+        "name": _NAME,
+        "item_id": _REF,
+        "calculation_id": {"type": "string", "pattern": f"^{_ID}$"},
         "quantity": {"type": "number"},
         "unit": _UNIT,
         "ref": _REF,
         "observation": _REF,
     },
-    "required": ["name", "quantity", "unit"],
+    "required": ["name"],
+    "anyOf": [{"required": ["quantity", "unit"]}, {"required": ["calculation_id"]}],
     "additionalProperties": False,
 }
 
@@ -196,21 +317,28 @@ def _tool(name: str, description: str, required: list[str], **properties) -> typ
 TOOLS = {
     "evaluate": _tool(
         "evaluate",
-        "以 + - * / 和括号计算总量、基准缩放或差额，如 (a+b)*target/base。inputs 使用采用值，记录变量名、数量、单位和可选 ref、observation。unit 是你声明的结果单位，公式不会自动核对量纲。保留公式和输入，用 quantity 填写结果。",
+        "用 + - * / 和括号计算，unit 是结果单位，需自行核对量纲。直接算数字可省略变量。具名公式如 a*b，可用 values={a:2,b:3}（输入单位默认 1），或用 inputs 列出 name、quantity、unit、可选出处 ref、observation 或 item_id。连续计算传 {name,calculation_id,item_id?} 使用前次精确值。保留 calculation_id。",
         ["expression", "unit"],
         expression={"type": "string", "minLength": 1, "maxLength": 512},
         inputs={"type": "array", "items": _INPUT, "maxItems": 32},
+        values={
+            "type": "object",
+            "propertyNames": _NAME,
+            "additionalProperties": {"type": "number"},
+            "maxProperties": 32,
+        },
         unit=_UNIT,
     ),
     "convert": _tool(
         "convert",
-        "同量纲单位换算，如 kWh 转 GJ。保留输入、出处 ref 和读数字段名 observation，quantity 为换算结果。单位区分大小写，功率转换为能量需要时长，请另用 evaluate。",
+        "同量纲单位换算，如 kWh 转 GJ。可附出处 ref、同行读数字段名 observation 或跨行 item_id。保留 calculation_id。单位区分大小写，功率转换为能量需要时长，请另用 evaluate。",
         ["quantity", "from_unit", "to_unit"],
         quantity={"type": "number"},
         from_unit=_KNOWN,
         to_unit=_KNOWN,
         ref=_REF,
         observation=_REF,
+        item_id=_REF,
     ),
 }
 
@@ -221,9 +349,15 @@ def call(name: str, args: dict) -> types.CallToolResult:
             TOOLS[name].input_schema
         ).is_valid(args):
             raise CalculationError("请核对参数类型、支持的单位、变量名和长度范围。")
-        result = _calculate(name, args)
-        if len(json.dumps(result, ensure_ascii=False).encode()) > 16384:
+        root = _directory()
+        result = _calculate(name, args, root)
+        payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
+        if len(payload) > _MAX_BYTES:
             raise CalculationError("输入记录过长，请分步计算。")
+        if root is not None:
+            _save(root, result["calculation_id"], payload)
+    except (OSError, RuntimeError):
+        result = {"ok": False, "error": "计算回执保存失败，请检查本轮目录。"}
     except UnicodeError:
         result = {"ok": False, "error": "输入文字编码无效。"}
     except ZeroDivisionError:

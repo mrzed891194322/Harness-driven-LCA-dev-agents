@@ -337,7 +337,7 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
-            if key == "foreground" and data.get("type") == "foreground@3":
+            if data.get("type") in ("foreground@3", "foreground@4"):
                 before = _observations(data)
                 for key_ref, raw in _observations(updated).items():
                     if key_ref in before and before[key_ref] != raw:
@@ -439,6 +439,7 @@ class Project:
         *,
         checkpoint: bool = False,
         metadata: Document | None = None,
+        calculations: Document | None = None,
     ) -> Document:
         """Validate and seal the very same working bytes under the writer lock."""
         with self._locked():
@@ -470,6 +471,8 @@ class Project:
                 "changes": _changes(base, data),
                 "metadata": metadata or {},
             }
+            if calculations:
+                receipt["calculations"] = calculations
             reviews = self._file(f"records/{safe_id(owner)}/reviews.json")
             if reviews.exists():
                 receipt["reviews"] = [

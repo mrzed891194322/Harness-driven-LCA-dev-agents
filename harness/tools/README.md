@@ -2,7 +2,7 @@
 
 [file_reader](file_reader/) 独立处理授权 PDF 的分页、检索和整页或局部渲染。
 
-[calculation](calculation/) 只用所给参数进行公式计算及同量纲换算。用 `calculation.evaluate` 或 `calculation.convert` 单独授权。
+[calculation](calculation/) 支持直接算式、具名变量及同量纲换算。按岗位分别授权 `calculation.evaluate` 和 `calculation.convert`。用 `calculation_id` 引用精确结果，见[计算回执](../../docs/architecture/ARTIFACTS.md#计算回执)。
 
 [control_openlca](control_openlca/) 提供数据库操作。内置映射节点只给 search 角色开放五项只读查询。[_adapter](_adapter/) 读取各包的 `.mcp.json` 和 `harness.yaml`。每个目录声明一个同名 stdio 服务。岗位用 `服务名.操作名` 明确选择只读操作。CLI 可在 MCP 内部实现。`shared/` 是共享代码。
 

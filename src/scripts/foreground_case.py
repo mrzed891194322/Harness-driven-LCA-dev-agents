@@ -147,7 +147,7 @@ def _filtered(event: dict) -> dict:
                 result,
                 "ok valid accepted id alias source format supported page pages ref "
                 "layout region region_ref offset total next_page next_offset has_images width height "
-                "revision has_more to item_count item_ids error_count",
+                "revision has_more to item_count item_ids error_count calculation_id places",
             )
             if isinstance(result.get("review"), dict):
                 info["review"] = _keep(

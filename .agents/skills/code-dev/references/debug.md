@@ -10,6 +10,7 @@
 |---|---|
 | 哪一次、什么时候、谁在做 | `project_id`、`run_id`、`seq`、`time`、`workflow`、`node`、`agent` |
 | 使用了什么工具，结果如何 | 按 `call_id` 关联调用和返回，核对 `tool`、`args`、`result`、`ok` |
+| 哪次计算被采用 | 用前景行 `trace[].calculation_id` 核对 `manifest.json` 顶层 `calculations` 及上游回执。全量回执见 `records/<run_id>--0/calculations.json`，本轮实际调用看日志 |
 | 谁转交给谁、是否被拒收 | 按 `type` 区分操作，查看 `agent`、`to`、消息和拒收原因 |
 | 哪个版本被接收 | 对照可用的 `version`、`digest` 以及 `records/<节点执行标识>/receipt.json` |
 

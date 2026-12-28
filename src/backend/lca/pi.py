@@ -26,6 +26,7 @@ from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
+from . import calculations
 from .control import Control, source_catalog
 from .storage import atomic_json, safe_id
 
@@ -121,6 +122,11 @@ def launch_spec(
         *("mcp__" + tool.replace(".", "__") for tool in cfg.get("tools", [])),
     ]
     bindings = business_bindings(root, cfg.get("tools", []))
+    if "calculation" in bindings:
+        folder = calculations.directory(control.project, spec["run_id"])
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        calc = bindings["calculation"]
+        calc["env"] = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder)}
     if "file_reader" in bindings:
         manifest = control.turn / "reader.json"
         entries = [

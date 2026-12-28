@@ -272,6 +272,7 @@ def test_real_stdio_control_reject_then_correct(tmp_path, task):
 def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     """Use a local SSE fixture as the model. Pi, MCP, file I/O and the graph are real."""
     import hashlib
+    import re
     import shutil
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -356,6 +357,19 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     turns = []
     ctl = "mcp__harness_control__"
     crop = {"source": "S2", "page": 1, "region": [0.1, 0.1, 0.5, 0.5]}
+
+    def use_portion(previous):
+        # 6666.7 * 3 would give 20000.1. Use the ID seen by the model, never
+        # the receipt file or the rounded quantity in the preceding message.
+        return {
+            "expression": "portion * count",
+            "inputs": [
+                {"name": "portion", "calculation_id": previous["calculation_id"]},
+                {"name": "count", "quantity": 3, "unit": "1"},
+            ],
+            "unit": "g",
+        }
+
     calls = [
         (ctl + "read", {"source": "S1"}),
         (ctl + "read", {"source": "F2"}),
@@ -371,21 +385,28 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         (
             "mcp__calculation__evaluate",
             {
-                "expression": "rate*hours",
-                "inputs": [
-                    {"name": "rate", "quantity": 2500, "unit": "g/h"},
-                    {"name": "hours", "quantity": 8, "unit": "h"},
-                ],
+                "expression": "total / parts",
+                "values": {"total": 20000, "parts": 3},
+                "places": 1,
                 "unit": "g",
             },
         ),
+        ("mcp__calculation__evaluate", use_portion),
         (
             "mcp__calculation__convert",
-            {"quantity": 20000, "from_unit": "g", "to_unit": "kg"},
+            lambda prev: {
+                "quantity": prev["quantity"],
+                "from_unit": prev["unit"],
+                "to_unit": "kg",
+            },
         ),
         (
             ctl + "edit",
-            {"changes": [{"op": "replace", "path": "/quantity", "value": 20}]},
+            lambda prev: {
+                "changes": [
+                    {"op": "replace", "path": "/quantity", "value": prev["quantity"]}
+                ]
+            },
         ),
         (ctl + "deliver", {}),
     ]
@@ -396,6 +417,8 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
             sequence = len(turns)
             turns.append(body)
             name, args = calls[min(sequence, len(calls) - 1)]
+            if callable(args):
+                args = args(json.loads(body["messages"][-1]["content"]))
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -510,12 +533,38 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         not results[10]["ok"]
         and results[10]["result"]["errors"][0]["path"] == "/quantity"
     )
-    for i, value, unit in [(11, 20000, "g"), (12, 20, "kg")]:
+    store = project.path / "runs" / spec["run_id"] / "calculations"
+    assert str(store) not in str(turns)
+    assert not (local.path / "runs" / spec["run_id"] / "calculations").exists()
+    exposed = {t["function"]["name"]: t["function"] for t in turns[11]["tools"]}
+    params = exposed["mcp__calculation__evaluate"]["parameters"]
+    assert set(params["required"]) == {"expression", "unit"}
+    assert {"values", "inputs"} <= params["properties"].keys()
+    assert actions[11]["args"] == calls[11][1]
+    for i, value, unit, exact in [
+        (11, 6666.7, "g", "20000/3"),
+        (12, 20000, "g", "20000"),
+        (13, 20, "kg", "20"),
+    ]:
         assert results[i]["ok"]
         answer = results[i]["result"]
-        assert (answer["quantity"], answer["unit"]) == (value, unit)
+        assert (answer["quantity"], answer["unit"], answer["exact"]) == (
+            value,
+            unit,
+            exact,
+        )
         assert answer["formula"] and answer["inputs"]
         assert json.loads(turns[i + 1]["messages"][-1]["content"]) == answer
+        receipt_id = answer["calculation_id"]
+        assert re.fullmatch(r"calc_[0-9a-f]{24}", receipt_id)
+        assert json.loads((store / f"{receipt_id}.json").read_bytes()) == answer
+    assert len(list(store.glob("*.json"))) == 3
+    first_id = results[11]["result"]["calculation_id"]
+    assert actions[12]["args"]["inputs"][0] == {
+        "name": "portion",
+        "calculation_id": first_id,
+    }
+    assert results[12]["result"]["inputs"][0]["calculation_id"] == first_id
     assert actions[-2]["args"]["changes"][0]["value"] == 20
     assert results[-1]["ok"] and results[-1]["result"]["receipt"]["version"] == "v1"
     starts = [e for e in events if e["event"] == "model_start"]
