@@ -4,7 +4,7 @@ import path from "node:path";
 export const REPO_PROCESS_PATTERNS = [
   { kind: "pi-runtime", re: /pi-runtime[\\/](dist[\\/]main\.js|src[\\/]main\.ts)/ },
   { kind: "orchestrator", re: /src[\\/]scripts[\\/]workflow\.py/ },
-  // v6 tool packages: harness/tools/<id>/main.py (incl. harness_control); shared/ and _adapter/ are not servers.
+  // Only packaged MCP entry points, never arbitrary module arguments.
   { kind: "mcp", re: /harness[\\/]tools[\\/](?!shared[\\/]|_adapter[\\/])[^\\/]+[\\/]main\.py(?=$|\s)/ },
   { kind: "backend", re: /backend\.api\.app:app/ },
   { kind: "web", re: /node_modules[\\/]\.bin[\\/]next dev|next[\\/]dist[\\/]bin[\\/]next dev|^next-server\b/ },
@@ -26,6 +26,7 @@ export function matchRepoProcess(args) {
     return words[0] === "backend.api.app:app" ? "backend" : null;
   }
   if (/^python(?:\d+(?:\.\d+)*)?(?:\.exe)?$/.test(exe)) {
+    if (words[0] === "-m" && words[1] === "backend.lca.control") return "mcp";
     if (words[0] === "-m" && words[1] === "uvicorn") {
       return words[2] === "backend.api.app:app" ? "backend" : null;
     }

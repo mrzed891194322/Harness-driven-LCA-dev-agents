@@ -6,11 +6,11 @@ const spec = {
   schema_version: 3,
   run_id: "r1",
   workflow: "full-lca",
-  node: "lca-bom",
+  node: "foreground",
   rev: 1,
   agent: "executor",
   attempt: 1,
-  session_key: "wf:r1:lca-bom@rev1.executor",
+  session_key: "wf:r1:foreground@rev1.executor",
   model_profile: { profile_id: "p/m", provider: "p", model_id: "m" },
   system_sections: [{ id: "workflow_system", content: "S", source_hash: "h" }],
   turn_context: { engine: "workflow" },
@@ -23,7 +23,7 @@ const spec = {
 
 test("a v3 launch spec passes", () => {
   assert.deepEqual(launchSpecErrors(spec), []);
-  assert.equal(checkedLaunchSpec(spec).node, "lca-bom");
+  assert.equal(checkedLaunchSpec(spec).node, "foreground");
 });
 
 test("old or malformed specs are rejected", () => {

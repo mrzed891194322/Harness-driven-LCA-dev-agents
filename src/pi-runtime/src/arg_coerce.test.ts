@@ -74,10 +74,10 @@ test("coerce stringified artifacts to array; leave already-array; leave bad stri
   const stringified = {
     status: "done",
     summary: "ok",
-    artifacts: '["workspace/artifacts/bom/claims.json"]',
+    artifacts: '[".local/projects/demo/current/foreground.json"]',
   };
   coerceStringifiedArrayArgs(stringified, submitParams);
-  assert.deepEqual(stringified.artifacts, ["workspace/artifacts/bom/claims.json"]);
+  assert.deepEqual(stringified.artifacts, [".local/projects/demo/current/foreground.json"]);
 
   const already = { status: "done", artifacts: ["/a"] };
   coerceStringifiedArrayArgs(already, submitParams);

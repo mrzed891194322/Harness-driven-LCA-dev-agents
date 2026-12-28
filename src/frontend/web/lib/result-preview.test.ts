@@ -4,19 +4,19 @@ import { parseJsonPreview, resolveResultHref, summarizeJson } from "./result-pre
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
-    resolveResultHref("workspace/artifacts/bom/bom.md", "bom.json"),
-    "workspace/artifacts/bom/bom.json",
+    resolveResultHref("workspace/artifacts/foreground/foreground.md", "foreground.json"),
+    "workspace/artifacts/foreground/foreground.json",
   );
   assert.equal(
-    resolveResultHref("workspace/artifacts/bom/bom.md", "../mapping/mapping.json"),
+    resolveResultHref("workspace/artifacts/foreground/foreground.md", "../mapping/mapping.json"),
     "workspace/artifacts/mapping/mapping.json",
   );
   assert.equal(
-    resolveResultHref("workspace/artifacts/bom/bom.md", "workspace/artifacts/report/report.md"),
+    resolveResultHref("workspace/artifacts/foreground/foreground.md", "workspace/artifacts/report/report.md"),
     "workspace/artifacts/report/report.md",
   );
-  assert.equal(resolveResultHref("workspace/artifacts/bom/bom.md", "https://example.com/a.md"), null);
-  assert.equal(resolveResultHref("workspace/artifacts/bom/bom.md", "#section"), null);
+  assert.equal(resolveResultHref("workspace/artifacts/foreground/foreground.md", "https://example.com/a.md"), null);
+  assert.equal(resolveResultHref("workspace/artifacts/foreground/foreground.md", "#section"), null);
 });
 
 test("summarizeJson and parseJsonPreview cover common shapes", () => {

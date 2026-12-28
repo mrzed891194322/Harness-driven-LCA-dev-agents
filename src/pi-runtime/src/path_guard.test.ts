@@ -339,9 +339,9 @@ test("session installation preserves builtin metadata and wraps replacement defi
   }
 });
 
-test("ls on an ancestor of allowlisted files lists the readable files (bom-extract knowledge)", () => {
+test("ls on an ancestor of allowlisted files lists the readable files (selected sources)", () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pguard-files-")));
-  const inputs = path.join(root, "harness", "knowledge", "inputs");
+  const inputs = path.join(root, ".local", "projects", "demo", "sources");
   fs.mkdirSync(inputs, { recursive: true });
   fs.mkdirSync(path.join(root, "workspace"), { recursive: true });
   fs.writeFileSync(path.join(inputs, "reference.md"), "doc");
@@ -352,8 +352,8 @@ test("ls on an ancestor of allowlisted files lists the readable files (bom-extra
     readGlobs: [`${root}/workspace/**`, path.join(inputs, "reference.md")],
     writeGlobs: [`${root}/workspace/**`],
   });
-  assert.equal(guard.onToolCall("read", { path: "harness/knowledge/inputs/reference.md" }), undefined);
-  for (const dir of ["harness/knowledge/", "harness/knowledge/inputs"]) {
+  assert.equal(guard.onToolCall("read", { path: ".local/projects/demo/sources/reference.md" }), undefined);
+  for (const dir of [".local/projects/demo/", ".local/projects/demo/sources"]) {
     const res = guard.onToolCall("ls", { path: dir });
     assert.equal(res?.block, true);
     assert.match(res!.reason, /该目录不可列出；可直接 read 的文件：/);
@@ -370,12 +370,12 @@ test("ls on an ancestor of allowlisted files lists the readable files (bom-extra
 test("v6 O7: a write glob without /** grants exactly that file, never its parent or siblings", () => {
   const { root } = setup();
   const art = path.join(root, "workspace/artifacts");
-  const file = path.join(art, "bom/bom.json");
+  const file = path.join(art, "foreground/foreground.json");
   const dir = path.join(art, "mapping/LCI");
   const g = new PathGuard({ sessionKey: "s", cwd: root, readGlobs: [`${art}/**`], writeGlobs: [file, `${dir}/**`] });
   assert.equal(g.check("write", file).allowed, true);
-  assert.equal(g.check("write", path.join(art, "bom/other.json")).allowed, false);
-  assert.equal(g.check("write", path.join(art, "bom")).allowed, false);
+  assert.equal(g.check("write", path.join(art, "foreground/other.json")).allowed, false);
+  assert.equal(g.check("write", path.join(art, "foreground")).allowed, false);
   assert.equal(g.check("write", path.join(dir, "processes/a.json")).allowed, true);
   assert.equal(g.check("write", path.join(art, "mapping/mapping.json")).allowed, false);
 });
