@@ -29,6 +29,7 @@
 | 路径 | 内容 |
 |---|---|
 | `sources/<id>/raw`、`info.json` | 上传原件及名称、摘要和备注。后续任务按 ID 选择。 |
+| `sources/user-annotations-<摘要>/raw`、`info.json` | 汇总用户注释的 Markdown 文档，以完整资料 ID 链接对应文件。`info.json` 标记 `kind=user_annotations`。每轮只装入本轮资料的注释，角色通过控制服务读取；该文档不列为上传资料，也不作为主清单。 |
 | `current/`、`states/` | 回存的工作稿及归属、修订、父版和摘要。 |
 | `records/<节点执行标识>/` | 起点、逐次编辑、可选的 reviews.json、检查点和接收回执。 |
 | `records/<run_id>--0/calculations.json` | 本轮有计算回执时保存全集，含试算和随工作稿载入的回执。 |
@@ -100,7 +101,7 @@
 
 ## 长期日志
 
-`journal.Journal` 向每次运行独立的 `logs.jsonl` 追加事件，包含已选输入摘要、工具调用与返回、角色交接、拒收、成果与结束状态。`seq` 给出轮内顺序，`call_id` 将工具调用和返回配对。再次启动后通过 `restart_of` 关联前一轮。界面只显示最近一次运行的最后 300 条预览事件。
+`journal.Journal` 向每次运行独立的 `logs.jsonl` 追加事件，包含已选输入摘要、工具调用与返回、角色交接、拒收、成果与结束状态。`seq` 给出轮内顺序，`call_id` 将工具调用和返回配对。再次启动后通过 `restart_of` 关联前一轮。界面只显示最近一次运行的最后 300 条预览事件。运行详情通过 `GET /api/lca/projects/{pid}/runs/{run_id}/activity` 只读获取该轮日志，按时间顺序和角色回合展示；`tool_call` 与 `tool_result` 按 `call_id` 合并为一条，超长参数和返回值只显示开头。缺少日志时使用 `state.json` 中的预览事件。
 
 查看[按运行编号排查](../../.agents/skills/code-dev/references/debug.md)。备份前确认宿主已完成回存，再备份相应的项目目录。正式 ZIP 不包含整套研究档案。日志中可能有研究数据，分享前需检查。
 

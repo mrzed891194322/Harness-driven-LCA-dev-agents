@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { parsePlanFile, planTemplate } from "./plan-template.ts";
+import type { Workflow } from "./workspace.ts";
+
+const mapping: Workflow = {
+  id: "mapping", target: "mapping", output: "mapping", title: "背景映射", description: "",
+  inventory: true, nodes: ["mapping"],
+  fields: [
+    { id: "database", label: "数据库及版本", required: true, placeholder: "" },
+    { id: "geography", label: "地域与时间", required: false, placeholder: "" },
+  ],
+};
+
+test("template reflects the current workflow and imports filled fields and notes", () => {
+  const template = planTemplate(mapping, "new");
+  assert.match(template, /## 数据库及版本 \*/);
+  assert.match(template, /## 地域与时间/);
+  const filled = template
+    .replace('<!-- lca-plan-field: "database" -->', '<!-- lca-plan-field: "database" -->\n\necoinvent 3.11')
+    .replace("<!-- lca-plan-notes -->", "<!-- lca-plan-notes -->\n\n第一行\n## 补充章节\n第二行");
+  assert.deepEqual(parsePlanFile("plan.md", filled, mapping), {
+    fields: { database: "ecoinvent 3.11", geography: "" },
+    notes: "第一行\n## 补充章节\n第二行",
+  });
+  assert.match(planTemplate(mapping, "revise"), /本次修改与保留范围/);
+});
+
+test("imports structured JSON and rejects invalid or mismatched plans", () => {
+  assert.deepEqual(parsePlanFile("plan.json", JSON.stringify({
+    workflow: "mapping", fields: { database: "TianGong v2.0.0" },
+  }), mapping), { fields: { database: "TianGong v2.0.0" } });
+  assert.throws(() => parsePlanFile("plan.md", planTemplate(mapping, "new"), mapping), /没有可导入/);
+  assert.throws(() => parsePlanFile("plan.md", planTemplate({ ...mapping, id: "foreground" }, "new"), mapping), /当前任务类型/);
+  assert.throws(() => parsePlanFile("plan.json", "{", mapping), /JSON/);
+  assert.throws(() => parsePlanFile("plan.json", '{"workflow":"mapping","fields":{"database":3}}', mapping), /文本/);
+  assert.throws(() => parsePlanFile("plan.json", '{"workflow":"mapping","fields":{"unknown":"x"}}', mapping), /没有字段/);
+  assert.throws(() => parsePlanFile("plan.md", "## 未知\n内容", mapping), /无法识别/);
+  assert.throws(() => parsePlanFile("plan.pdf", "content", mapping), /不支持/);
+});

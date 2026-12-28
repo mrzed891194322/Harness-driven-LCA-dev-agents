@@ -253,12 +253,15 @@ a.settings-launch {
 }
 
 html.status-fit,
-html.status-fit body {
+html:has(.runs-workspace),
+html.status-fit body,
+html:has(.runs-workspace) body {
   height: 100%;
   overflow: hidden;
 }
 
-html.status-fit .app-frame {
+html.status-fit .app-frame,
+html:has(.runs-workspace) .app-frame {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -266,11 +269,13 @@ html.status-fit .app-frame {
   overflow: hidden;
 }
 
-html.status-fit .app-header {
+html.status-fit .app-header,
+html:has(.runs-workspace) .app-header {
   flex: none;
 }
 
-html.status-fit .app-shell {
+html.status-fit .app-shell,
+html:has(.runs-workspace) .app-shell {
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -289,11 +294,13 @@ html.status-fit .app-shell {
   overflow: hidden;
 }
 
-html.status-fit .nav-row {
+html.status-fit .nav-row,
+html:has(.runs-workspace) .nav-row {
   flex: none;
 }
 
-html.status-fit .nav-row {
+html.status-fit .nav-row,
+html:has(.runs-workspace) .nav-row {
   margin: 14px 0 16px;
 }
 

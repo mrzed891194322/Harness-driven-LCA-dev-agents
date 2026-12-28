@@ -75,7 +75,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
   if (!doc) return error ? <Notice error={error}/> : <p>{version ? t("正在读取版本…", "Loading version…") : t("尚无工作稿。", "No working copy yet.")}</p>;
   const json = JSON.stringify(doc.data, null, 2);
   const coverage: Record<string, string> = { complete: t("完整", "Complete"), partial: t("部分", "Partial"), no_data: t("无数据", "No data") };
-  return <article className="lca-stack">
+  return <article className="lca-stack results-document">
     <header className="lca-bar">
       <h3>{output}.json · {version?.version ?? t("工作修订 ", "Draft revision ") + doc.revision}</h3>
       <div className="lca-actions">
@@ -147,7 +147,7 @@ function Documents({ catalog, project }: { catalog: Catalog; project: Project })
     <h3>{t("当前项目还没有成果", "No documents yet")}</h3>
     <Link href="/plan">{t("填写计划", "Plan a task")} →</Link>
   </div>;
-  return <div className="lca-split">
+  return <div className="lca-split workspace-split">
     <aside className="lca-stack">
       <label className="lca-field">{t("主文件", "Document")}
         <select value={output} disabled={dirty} onChange={e => { setOutput(e.target.value); setVersion(""); }}>
@@ -168,5 +168,5 @@ function Documents({ catalog, project }: { catalog: Catalog; project: Project })
 
 export default function ResultsPage() {
   const t = useText();
-  return <Workspace title={t("项目成果", "Project results")}>{view => <Documents {...view}/>}</Workspace>;
+  return <Workspace title={t("项目成果", "Project results")} fixedHeight>{view => <Documents {...view}/>}</Workspace>;
 }

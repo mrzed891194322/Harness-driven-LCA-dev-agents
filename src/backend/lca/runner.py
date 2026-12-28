@@ -7,6 +7,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from . import annotations
 from .definitions import mapping_eligible
 from .journal import Journal, scrub
 from .planning import Plan, digest, resolve, source_for
@@ -69,6 +70,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
         "owner": f"{run}--{i}",
         "schema": task["schemas"][out],
         "sources": task["sources"],
+        **({"annotations": task["annotations"]} if task.get("annotations") else {}),
         "inputs": inputs,
         "metadata": metadata,
         "workspace": True,
@@ -172,6 +174,20 @@ class Runner:
             if sid not in known
         ]
         task["sources"].extend(extra)
+        if any(annotations.is_generated(s) for s in task["sources"]):
+            raise ValueError("用户注释文档由系统自动提供，不能作为输入资料或主清单")
+        # Rebuild the annotation document from current user annotations for this run's files.
+        refreshed = []
+        for source in task["sources"]:
+            current = source_for(self.p, source["id"])
+            refreshed.append({**source, "note": current.get("note", "")})
+        task["sources"] = refreshed
+        annotation_doc = annotations.build(refreshed)
+        if annotation_doc:
+            task["annotations"] = annotation_doc
+        else:
+            task.pop("annotations", None)
+        annotations.apply_prompts(task["nodes"], annotation_doc)
         if notes:
             for node in task["nodes"]:
                 for role in node["agents"].values():
@@ -225,12 +241,13 @@ class Runner:
                 ],
                 schema_digests={k: digest(v) for k, v in task["schemas"].items()},
             )
-            try:
-                work = stage(self.root, self.p, task, run_id)
-            except Exception as exc:
-                journal.append("run_end", status="setup_error", reason=str(exc))
-                raise
-            atomic_json(folder / "plan.json", task)
+            with self.p._locked():
+                try:
+                    work = stage(self.root, self.p, task, run_id)
+                except Exception as exc:
+                    journal.append("run_end", status="setup_error", reason=str(exc))
+                    raise
+                atomic_json(folder / "plan.json", task)
             journal.append(
                 "workspace_ready", sources=[s["id"] for s in task["sources"]]
             )

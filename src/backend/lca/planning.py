@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from backend.core.agents.assignment_models import load_default_model
 
+from . import annotations
 from .control import descriptors
 from .definitions import Catalog, Node, load_schema, validate
 from .storage import Project, load_json, safe_id
@@ -22,6 +23,7 @@ class Plan(BaseModel):
     mode: Literal["new", "revise"] = "new"
     input_kind: Literal["external", "sources", "standard"]
     source_ids: list[str] = []
+    all_sources: bool = False
     base: str | None = None
     inventory: str | None = None
     fields: dict[str, str] = {}
@@ -176,7 +178,15 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         raise ValueError("请明确指定要修订的版本")
     if plan.inventory and not (target.inputs and plan.input_kind == "standard"):
         raise ValueError("请使用与清单来源相符的版本")
-    sources = [source_for(p, s) for s in dict.fromkeys(plan.source_ids)]
+    source_ids = list(dict.fromkeys(plan.source_ids))
+    if plan.all_sources:
+        source_ids = list(
+            dict.fromkeys(source_ids + [s["id"] for s in annotations.uploaded(p)])
+        )
+        plan = plan.model_copy(update={"source_ids": source_ids})
+    sources = [source_for(p, s) for s in source_ids]
+    if any(annotations.is_generated(s) for s in sources):
+        raise ValueError("用户注释文档由系统自动提供，不能作为输入资料或主清单")
     chain = [target]
     baseline = p.version(output, plan.base) if plan.base else None
     legacy = ""
@@ -260,19 +270,26 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
                 if trace.get("review") == "verified":
                     trace["review"] = "pending"
     nodes = [_assignment(root, n, plan, legacy) for n in chain]
+    annotation_doc = annotations.build(sources)
+    if annotation_doc:
+        annotations.apply_prompts(nodes, annotation_doc)
     schemas = {n.output: cat.schemas[n.output] for n in chain}
     result = {
         "project_id": p.path.name,
         "workflow": flow.id,
         "output": output,
         "nodes": nodes,
-        "plan": plan.model_dump(exclude={"token"}),
+        "plan": plan.model_dump(
+            exclude={"token"} if plan.all_sources else {"token", "all_sources"}
+        ),
         "sources": sources,
         "inherited": inherited,
         "schemas": schemas,
         "baseline": baseline,
         "inventory": inventory,
     }
+    if annotation_doc:
+        result["annotations"] = annotation_doc
     result["token"] = digest(result)
     return result
 

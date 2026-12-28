@@ -28,6 +28,13 @@ _IDS = {"type": "array", "items": _TEXT, "minItems": 1, "uniqueItems": True}
 _MESSAGE = {"type": "string", "minLength": 2, "maxLength": 4000}
 
 
+def readable_sources(spec: dict) -> list[dict]:
+    sources = list(spec.get("sources", []))
+    if spec.get("annotations"):
+        sources.append(spec["annotations"])
+    return sources
+
+
 def source_catalog(spec: dict) -> list[dict]:
     """Only aliases, immutable references and user annotations enter model context."""
     return [
@@ -35,7 +42,7 @@ def source_catalog(spec: dict) -> list[dict]:
             "alias": f"S{i}",
             **{k: s.get(k, "") for k in ("id", "name", "note", "sha256")},
         }
-        for i, s in enumerate(spec.get("sources", []), 1)
+        for i, s in enumerate(readable_sources(spec), 1)
     ]
 
 
@@ -194,7 +201,7 @@ class Control:
             if set(args) - {"source", "offset", "limit"}:
                 raise ValueError("资料读取只接受 source、offset、limit。")
             for entry, src in zip(
-                source_catalog(self.spec), self.spec["sources"], strict=True
+                source_catalog(self.spec), readable_sources(self.spec), strict=True
             ):
                 if args["source"] in (entry["alias"], entry["id"]):
                     source = src

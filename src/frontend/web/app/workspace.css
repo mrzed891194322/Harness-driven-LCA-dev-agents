@@ -136,3 +136,227 @@
   .lca-table table { min-width: 440px; }
   .lca-split > aside { padding: 12px; }
 }
+
+/* Fixed viewport layout shared by plan, runs and results. */
+html:has(.runs-workspace) .app-shell > .lca-app.runs-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace > * { flex-shrink: 0; }
+.lca-app.runs-workspace > .runs-workspace-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace > .status-banner {
+  max-height: 25%;
+  overflow: auto;
+}
+@media (max-width: 800px) {
+  html:has(.runs-workspace) .app-shell { padding-inline: 12px; }
+}
+
+.lca-app.runs-workspace .workspace-split {
+  height: 100%;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .workspace-split > aside {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.lca-app.runs-workspace .workspace-split > aside > * { min-width: 0; }
+.lca-app.runs-workspace .workspace-split > p {
+  min-height: 0;
+  overflow: auto;
+}
+
+.lca-app.runs-workspace .plan-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .plan-editor > * { flex: none; }
+.lca-app.runs-workspace .plan-editor > .status-banner {
+  flex: 0 1 auto;
+  max-height: 20%;
+  overflow: auto;
+}
+.lca-app.runs-workspace .plan-editor > fieldset {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
+}
+.lca-app.runs-workspace .plan-editor > fieldset > * { flex: none; }
+
+.lca-app.runs-workspace .results-document {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: -3px;
+}
+.lca-app.runs-workspace .results-document > * { flex: none; }
+.lca-app.runs-workspace .results-document > .lca-table {
+  flex: 0 0 auto;
+  max-height: 70%;
+}
+.lca-app.runs-workspace .results-document > textarea.lca-code {
+  flex: 1 0 160px;
+  max-height: none;
+}
+
+@media (max-width: 780px) {
+  .lca-app.runs-workspace .workspace-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, auto) minmax(0, 1fr);
+  }
+  .lca-app.runs-workspace .workspace-split > aside {
+    max-height: 30%;
+  }
+}
+
+.plan-layout { height: 100%; min-height: 0; container: plan / size; }
+.plan-layout > .plan-editor { height: 100%; }
+.plan-content-full { display: contents; }
+
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split,
+.lca-app.runs-workspace .plan-layout > .plan-editor.plan-split {
+  display: grid;
+  grid-template-columns: minmax(210px, 24%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 26px;
+  align-items: start;
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.lca-app.runs-workspace .plan-layout .plan-split ::-webkit-scrollbar,
+.lca-app.runs-workspace .plan-layout .plan-split::-webkit-scrollbar {
+  display: none;
+}
+.lca-app.runs-workspace .plan-layout .plan-split > .plan-settings {
+  align-self: stretch;
+  max-height: 100%;
+  min-height: 0;
+}
+.lca-app.runs-workspace .plan-layout .plan-split > .plan-content {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-height: 0;
+  max-height: 100%;
+}
+.lca-app.runs-workspace .plan-layout .plan-content > * { flex: none; }
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-field:has(> textarea) {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-field > textarea {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 100%;
+  resize: none;
+  scrollbar-width: none;
+}
+.lca-app .plan-layout .plan-task-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.1rem;
+  line-height: 1.3;
+  margin-bottom: 5px;
+}
+.lca-app .plan-layout .plan-task-label svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+}
+.lca-app .plan-layout .plan-tabs { align-self: center; }
+
+@container plan (max-height: 560px) and (min-width: 741px) {
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-settings,
+  .lca-app.runs-workspace .plan-layout .plan-settings > fieldset,
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-content {
+    gap: 10px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-content .lca-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+    gap: 10px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-split .lca-field { gap: 4px; }
+}
+
+@container plan (max-height: 460px) and (min-width: 741px) {
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-settings {
+    padding: 10px;
+    gap: 6px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-settings > fieldset,
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-content {
+    gap: 6px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-settings p { line-height: 1.35; }
+  .lca-app.runs-workspace .plan-layout .plan-split .lca-field :is(input, select) {
+    padding-block: 4px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-content .lca-fields {
+    grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
+    gap: 6px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-editor:has(> .plan-split) {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 780px) {
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split,
+  .lca-app.runs-workspace .plan-layout > .plan-editor.plan-split {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 8px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-settings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+    padding: 8px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-settings > fieldset {
+    grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+    grid-column: 1 / -1;
+    gap: 6px;
+    align-items: end;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-settings > fieldset > :is(:first-child, p) {
+    grid-column: 1 / -1;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-split > .plan-content {
+    gap: 8px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-content .lca-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-split .lca-field { gap: 4px; }
+}

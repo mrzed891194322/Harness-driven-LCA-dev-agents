@@ -1,0 +1,205 @@
+.lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topologies {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  gap: 6px;
+}
+.lca-app .agent-topologies-grid {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.lca-app .agent-topology {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background-color: #fff;
+  background-image: radial-gradient(#dfe5dc .8px, transparent .8px);
+  background-size: 16px 16px;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topology-head {
+  flex: none;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: #fbfcf9;
+  color: var(--ink);
+  box-shadow: none;
+}
+.lca-app .agent-topology-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+.lca-app .agent-topology-canvas > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.agent-topology-edge {
+  fill: none;
+  stroke: #829187;
+  stroke-width: 1.6;
+}
+.agent-topology-edge[data-active="true"] {
+  stroke: var(--accent);
+  stroke-width: 2.3;
+}
+.agent-topology-edge[data-muted="true"] { opacity: .4; }
+.agent-topology-arrow.normal { fill: #829187; }
+.agent-topology-arrow.active { fill: var(--accent); }
+.agent-topology-node { cursor: pointer; outline: none; }
+.agent-topology-box {
+  fill: #fff;
+  stroke: #b8c5b7;
+  stroke-width: 1.4;
+}
+.agent-topology-node[data-submitter="true"] .agent-topology-box {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.agent-topology-node:hover .agent-topology-box,
+.agent-topology-node[aria-pressed="true"] .agent-topology-box,
+.agent-topology-node:focus-visible .agent-topology-box {
+  stroke: var(--accent);
+  stroke-width: 3;
+}
+.agent-topology-icon { color: var(--accent); }
+.agent-topology-name {
+  fill: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+.agent-topology-detail {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.agent-topology-node[data-submitter="true"] .agent-topology-detail { fill: var(--accent); }
+@media (max-width: 1000px) {
+  .lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topologies {
+    grid-column: 1;
+    grid-row: auto;
+    min-height: 320px;
+  }
+}
+
+.lca-app .agent-topology-terminal {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 4px;
+  border: 1px solid #829187;
+  border-radius: 12px;
+  background: #f4f7f2;
+  text-align: center;
+  line-height: 1.3;
+}
+.lca-app .agent-topology-terminal strong {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+}
+.lca-app .agent-topology-terminal small { font-size: 11px; line-height: 1.3; }
+.lca-app .agent-topology-external {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+.agent-topology-terminal-edge { stroke-dasharray: 6 4; }
+
+.lca-app.runs-workspace .plan-layout .plan-roles-board .flow-default-model .lca-field {
+  gap: 8px;
+}
+.lca-app .flow-default-model-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.lca-app.runs-workspace .plan-layout .plan-roles-board .flow-default-model select {
+  width: 100%;
+  min-height: 36px;
+}
+.lca-app .flow-default-model .flow-block-body > * + * { margin-top: 8px; }
+
+.lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topology-head {
+  box-sizing: border-box;
+  min-height: 40px;
+  height: 40px;
+  overflow: hidden;
+}
+.lca-app .agent-topology-head strong,
+.lca-app .agent-topology-head small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lca-app .agent-topology-head strong { flex: none; }
+
+.lca-app .agent-topology-head-prefix {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.lca-app .agent-topology-head-prefix svg {
+  flex: none;
+  color: var(--accent);
+}
+.lca-app .agent-topology-head strong {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.lca-app .agent-topology-head small {
+  flex: 0 100 auto;
+  min-width: 0;
+}
+.lca-app .agent-topology-head-prefix {
+  margin-right: -6px;
+}
+.lca-app .agent-topology {
+  container-type: inline-size;
+}
+@container (max-width: 280px) {
+  .lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topology-head {
+    padding-inline: 8px;
+    gap: 4px;
+  }
+  .lca-app .agent-topology-head-prefix {
+    gap: 4px;
+    margin-right: -4px;
+  }
+  .lca-app .agent-topology-head small {
+    display: none;
+  }
+}
+@container (max-width: 220px) {
+  .lca-app.runs-workspace .plan-layout .plan-roles-board .agent-topology-head {
+    padding-inline: 6px;
+  }
+  .lca-app .agent-topology-head-prefix,
+  .lca-app .agent-topology-head strong {
+    font-size: 13px;
+  }
+}

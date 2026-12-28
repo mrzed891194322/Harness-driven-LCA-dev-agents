@@ -51,6 +51,7 @@ from backend.services.credentials_service import (
 from backend.services.diagnostics_service import (
     environment_report,
     openlca_endpoint,
+    openlca_status,
     save_openlca_port,
 )
 from backend.services.project_paths import PROJECT_ROOT
@@ -166,6 +167,20 @@ def diagnostics_environment() -> dict[str, Any]:
 def read_openlca() -> dict[str, Any]:
     host, port = openlca_endpoint(PROJECT_ROOT)
     return {"id": "openlca", "host": host, "port": port}
+
+
+@app.get("/api/lca/openlca/status")
+def read_openlca_status() -> dict[str, Any]:
+    try:
+        return openlca_status(PROJECT_ROOT)
+    except OSError:
+        return {
+            "id": "openlca",
+            "ok": False,
+            "status": "down",
+            "message": "无法读取 openLCA 连接状态",
+            "database": "",
+        }
 
 
 @app.put("/api/lca/openlca")

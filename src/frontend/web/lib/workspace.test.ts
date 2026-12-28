@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, draftKey, initialPlan, inputChoices, planNodes, toggleSource,
+  activePlan, allSourceIds, draftKey, initialPlan, inputChoices, planNodes,
   type Catalog, type Workflow,
 } from "./workspace.ts";
 
@@ -51,6 +51,17 @@ test("evidence stays attached to a chosen baseline, conversion starts from exter
   assert.deepEqual(inputChoices(flow, "revise", "v1"), ["standard"]);
   assert.deepEqual(inputChoices(flow, "revise"), ["external"]);
   assert.deepEqual(inputChoices({ ...flow, inventory: true }, "revise", "v2"), ["standard", "external"]);
-  assert.deepEqual(toggleSource(["table", "paper"], "table"), ["paper"]);
-  assert.deepEqual(toggleSource(["table", "paper"], "input"), ["table", "paper", "input"]);
+});
+
+test("all uploaded files are inputs while preserving the primary inventory", () => {
+  const files = [
+    { id: "paper", name: "paper.pdf", size: 1, note: "" },
+    { id: "inventory", name: "inventory.json", size: 1, note: "existing" },
+    { id: "table", name: "table.csv", size: 1, note: "" },
+  ];
+  assert.deepEqual(allSourceIds(files, []), ["paper", "inventory", "table"]);
+  assert.deepEqual(allSourceIds(files, [], true), ["inventory", "paper", "table"]);
+  assert.deepEqual(allSourceIds(files, ["table", "missing"], true), ["table", "paper", "inventory"]);
+  assert.deepEqual(allSourceIds(files, ["inventory"], true), ["inventory", "paper", "table"]);
+  assert.deepEqual(allSourceIds([], ["missing"]), []);
 });

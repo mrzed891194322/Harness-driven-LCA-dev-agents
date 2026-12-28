@@ -1,0 +1,346 @@
+.lca-app .run-body {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+.lca-app .run-side {
+  flex: none;
+  width: 300px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 0 16px;
+  padding: 0 2px 2px 16px;
+  border-left: 1px solid var(--line);
+}
+.lca-app .run-node {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 8px;
+  background: var(--accent-soft);
+}
+.lca-app .run-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lca-app .run-node-head > span:first-child {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+.lca-app .run-node strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font-size: 0.92rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+.lca-app .run-node-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lca-app .run-node-attempt {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+.lca-app .run-node-foot .run-node-action {
+  align-self: center;
+  margin-top: 0;
+  margin-left: auto;
+}
+.lca-app .run-node.is-off {
+  border-color: var(--line);
+  background: #fbfcf9;
+}
+.lca-app .run-node.is-off .run-node-head > span:first-child,
+.lca-app .run-node.is-off strong {
+  color: var(--muted);
+  font-weight: 600;
+}
+.lca-app .run-node.is-fail {
+  border-color: #e7c4c4;
+  background: #fdf8f8;
+}
+.lca-app .run-node.is-fail .run-node-head > span:first-child {
+  color: var(--danger);
+}
+.lca-app .run-node-action {
+  align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 0;
+  margin-top: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border-color: var(--line);
+  background: #fff;
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.lca-app .run-node-action svg {
+  flex: none;
+}
+.lca-app .run-node.is-fail .run-node-action {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 28%, white);
+  background: #fff;
+}
+.lca-app .run-live-dot {
+  position: relative;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: run-live-breathe 1.4s ease-in-out infinite;
+}
+.lca-app .run-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 72%, transparent);
+  animation: run-live-pulse 1.4s ease-out infinite;
+}
+.lca-app .activity-summary {
+  flex: 1;
+  width: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+  overflow: auto;
+}
+.lca-app .activity-chip {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.lca-app .activity-chip-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.lca-app .activity-chip-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--muted);
+}
+.lca-app .activity-chip.is-live .activity-chip-mark {
+  color: var(--accent);
+}
+.lca-app .activity-chip.is-live .activity-chip-mark svg {
+  transform-origin: center;
+  animation: activity-mark-live 1.4s ease-in-out infinite;
+}@keyframes activity-mark-live {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(0.82);
+    opacity: 0.4;
+  }
+}
+.lca-app .activity-chip-head strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lca-app .activity-chip-body {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.lca-app .activity-chip-err {
+  font-style: normal;
+  color: var(--danger);
+}
+.lca-app .activity-chip-running {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes run-live-breathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  50% {
+    transform: scale(0.72);
+    opacity: 0.45;
+  }
+}
+
+@keyframes run-live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 72%, transparent);
+  }
+
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px transparent;
+  }
+}
+
+.lca-app .run-body { align-items: stretch; }
+.lca-app .run-main { flex: 1; min-width: 0; }
+.lca-app .run-side { padding-top: 0; }
+.lca-app .run-side .activity-summary { min-height: 0; }
+.lca-app .run-side .activity-chip-head strong { font-size: .86rem; }
+.lca-app .run-side .activity-chip-mark svg { display: block; }
+.lca-app .run-side button.run-node-action {
+  min-height: 0;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: .72rem;
+}
+.lca-app .run-side .agent-spinner {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid color-mix(in srgb, var(--accent) 25%, white);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: agent-spin .7s linear infinite;
+}
+@media (min-width: 801px) {
+  .lca-app .run-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 280px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .lca-app .run-side {
+    width: auto;
+    overflow-y: auto;
+  }
+}
+@media (max-width: 800px) {
+  .lca-app .run-body { flex-direction: column; gap: 12px; }
+  .lca-app .run-side {
+    width: auto;
+    max-height: 260px;
+    margin: 0;
+    padding: 0 0 12px;
+    border-left: 0;
+    border-bottom: 1px solid var(--line);
+    order: -1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lca-app .run-side * { animation: none; }
+}
+
+html:has(.runs-workspace) .app-shell > .lca-app.runs-workspace {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace > .lca-bar { flex: none; }
+.lca-app.runs-workspace .runs-workspace-content {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .run-panel,
+.lca-app.runs-workspace .run-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.lca-app.runs-workspace .run-panel { height: 100%; }
+.lca-app.runs-workspace .run-panel > .status-banner.error {
+  flex: 0 0 auto;
+  max-height: 40%;
+  overflow: auto;
+}
+.lca-app.runs-workspace .run-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .run-main > * { flex: none; }
+.lca-app.runs-workspace .run-main > .agent-stream {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+.lca-app.runs-workspace .run-side {
+  min-height: 0;
+  overflow: auto;
+}
+.lca-app.runs-workspace .run-side > * { flex-shrink: 0; }
+.lca-app.runs-workspace .run-side > .activity-summary {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+@media (max-width: 800px) {
+  html:has(.runs-workspace) .app-shell { padding-inline: 12px; }
+  .lca-app.runs-workspace .run-side {
+    flex: 0 0 auto;
+    max-height: 32%;
+    overflow: auto;
+  }
+  .lca-app.runs-workspace .run-side > .activity-summary {
+    flex: none;
+    overflow: visible;
+  }
+  .lca-app.runs-workspace .run-main { flex: 1 1 0; }
+}
+
+/* Very short viewports can scroll within the same fixed-height container. */
+@media (max-height: 560px) {
+  .lca-app.runs-workspace .runs-workspace-content { overflow: auto; }
+  .lca-app.runs-workspace .run-panel { min-height: 480px; }
+}
+
+@media (max-width: 800px) {
+  .lca-app.runs-workspace .run-side {
+    max-height: 22%;
+    padding-bottom: 8px;
+  }
+}

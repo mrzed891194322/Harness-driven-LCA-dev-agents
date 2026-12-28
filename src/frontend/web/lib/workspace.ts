@@ -9,7 +9,7 @@ export type Workflow = {
 export type Catalog = { origins: Record<string, string>; projects: string[]; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
 export type Plan = {
   workflow: string; mode: "new" | "revise"; input_kind: "sources" | "external" | "standard";
-  base?: string; inventory?: string; source_ids: string[]; fields: Record<string, string>;
+  base?: string; inventory?: string; source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
 };
 export type Preview = { token: string; nodes: NodeSpec[]; output: string };
@@ -66,8 +66,13 @@ export function activePlan(plan: Plan, workflow: Workflow, nodes: NodeSpec[]): P
   };
 }
 
-export function toggleSource(ids: string[], id: string) {
-  return ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id];
+// Every uploaded file is an input. The first ID identifies the primary inventory.
+export function allSourceIds(files: Source[], previous: string[] = [], standard = false): string[] {
+  const ids = files.map(file => file.id);
+  const available = new Set(ids);
+  const prior = previous.find(id => available.has(id));
+  const primary = prior ?? (standard ? files.find(file => /\.json$/i.test(file.name))?.id : undefined);
+  return primary ? [primary, ...ids.filter(id => id !== primary)] : ids;
 }
 
 export function localTime(value?: string) {

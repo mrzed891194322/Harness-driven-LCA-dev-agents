@@ -69,7 +69,7 @@ export function Roles({ node }: { node: NodeSpec }) {
 type View = { catalog: Catalog; project: Project };
 const key = "lca.active.project";
 
-export function Workspace({ title, children }: { title: string; children: (view: View) => ReactNode }) {
+export function Workspace({ title, children, showProjectControls = true, fixedHeight = false, titleIcon }: { title: string; titleIcon?: ReactNode; children: (view: View) => ReactNode; showProjectControls?: boolean; fixedHeight?: boolean }) {
   const t = useText();
   const [id, setId] = useState("");
   const [view, setView] = useState<View>();
@@ -95,10 +95,10 @@ export function Workspace({ title, children }: { title: string; children: (view:
     return () => controller.abort();
   }, [id, reload]);
 
-  return <main className="settings-card lca-app">
+  return <main className={"settings-card lca-app" + (fixedHeight ? " runs-workspace" : "")}>
     <header className="lca-bar">
-      <h2>{title}</h2>
-      <div className="lca-actions">
+      <h2 className={titleIcon ? "workspace-title-with-icon" : undefined}>{titleIcon}{title}</h2>
+      {showProjectControls && <div className="lca-actions">
         {view && <label className="inline-field">{t("项目", "Project")}
           <select value={view.project.project_id} onChange={event => { setCreating(false); setId(event.target.value); }}>
             {view.catalog.projects.map(item => <option key={item}>{item}</option>)}
@@ -110,7 +110,7 @@ export function Workspace({ title, children }: { title: string; children: (view:
         <button type="button" aria-label={t("刷新", "Refresh")} onClick={() => setReload(n => n + 1)}>
           <RefreshCw size={16} />
         </button>
-      </div>
+      </div>}
     </header>
     {creating && <form className="lca-actions" onSubmit={event => {
       event.preventDefault();
@@ -126,7 +126,7 @@ export function Workspace({ title, children }: { title: string; children: (view:
     </form>}
     <Notice error={error} />
     {error && !view && <button onClick={() => { setId(""); setReload(n => n + 1); }}>{t("返回项目列表", "Back to projects")}</button>}
-    {view ? <div key={view.project.project_id}>{children(view)}</div>
+    {view ? <div key={view.project.project_id} className={fixedHeight ? "runs-workspace-content" : undefined}>{children(view)}</div>
       : !error && <p role="status">{t("正在载入项目…", "Loading project…")}</p>}
   </main>;
 }

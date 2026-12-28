@@ -6,7 +6,7 @@ import os
 import shutil
 from pathlib import Path
 
-from . import calculations
+from . import annotations, calculations
 from .planning import source_for
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -83,6 +83,19 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
         )
         staged.append(source_for(work, src["id"]))
     task["sources"] = staged
+    if document := task.get("annotations"):
+        with archive._locked():
+            annotations.refresh_project(archive)
+            stored = annotations.persist(archive, document)
+            dest = work._file(f"sources/{safe_id(stored['id'])}/raw")
+            dest.parent.mkdir(mode=0o700, parents=True)
+            shutil.copyfile(stored["path"], dest)
+            dest.chmod(0o400)
+            atomic_json(
+                dest.with_name("info.json"),
+                {k: v for k, v in stored.items() if k != "path"},
+            )
+            task["annotations"] = source_for(work, stored["id"])
     return work
 
 

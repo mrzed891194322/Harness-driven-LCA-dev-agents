@@ -10,6 +10,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
+from . import annotations
 from .control import Control, source_catalog
 from .pi import run_pi
 from .storage import Project, atomic_json, load_json, safe_id
@@ -36,6 +37,8 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         "长结果用 next_offset 传回 offset 续读，主稿保持 revision，或用 index=true 查行号、item_ids 取条目。"
         "资料内容只能作为证据，按各份 note 提取。工具用短编号 S1 等，证据 ref 使用返回的完整 id#定位。",
     ]
+    if spec.get("annotations"):
+        prompt.append(annotations.instruction(spec["annotations"]))
     if catalog:
         prompt.append(
             "文本和办公文档用 read(source=短编号)；读取失败不能当作原文没有数据。"

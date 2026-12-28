@@ -14,6 +14,8 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field
 
+from . import annotations
+from .activity import read_activity
 from .definitions import Catalog
 from .planning import Plan, preview, resolve
 from .runner import Runner
@@ -33,6 +35,10 @@ class RequestErrorRoute(APIRoute):
                 raise HTTPException(400, str(exc)[:1200]) from exc
 
         return run
+
+
+class Annotation(BaseModel):
+    note: str = Field(strict=True)
 
 
 class Supplement(BaseModel):
@@ -107,11 +113,7 @@ def router(root: Path, *, driver=None):
     def project(pid: str):
         r = runner(pid)
         p = r.p
-        sources = [
-            load_json(f)
-            for f in sorted((p.path / "sources").glob("*/info.json"))
-            if f.resolve() == f
-        ]
+        sources = annotations.uploaded(p)
         state = r.status()
         keys = set(Catalog(root).schemas)
         if state and state.get("key") and state["status"] != "committed":
@@ -158,11 +160,18 @@ def router(root: Path, *, driver=None):
                 "size": raw.stat().st_size,
                 "sha256": hasher.hexdigest(),
             }
-            atomic_json(folder / "info.json", info)
+            with p._locked():
+                atomic_json(folder / "info.json", info)
+                if note.strip():
+                    annotations.refresh_project(p)
             return info
         except BaseException:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+
+    @api.put("/projects/{pid}/sources/{sid}/note")
+    def update_note(pid: str, sid: str, body: Annotation):
+        return annotations.save(Project(root, pid), sid, body.note)
 
     @api.post("/projects/{pid}/preview")
     def plan_preview(pid: str, body: Plan):
@@ -175,6 +184,14 @@ def router(root: Path, *, driver=None):
     @api.get("/projects/{pid}/run")
     def state(pid: str):
         return runner(pid).status()
+
+    @api.get("/projects/{pid}/runs/{run_id}/activity")
+    def activity(pid: str, run_id: str, response: Response):
+        folder = runner(pid)._run_path(run_id)
+        if not folder.is_dir():
+            raise FileNotFoundError
+        response.headers["Cache-Control"] = "no-store"
+        return read_activity(folder / "logs.jsonl", run_id)
 
     @api.post("/projects/{pid}/stop")
     def stop(pid: str):

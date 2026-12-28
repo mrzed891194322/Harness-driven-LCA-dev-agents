@@ -1,0 +1,360 @@
+.lca-app .workspace-title-with-icon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font);
+}
+.lca-app .plan-title-icon { flex: none; color: var(--accent); }
+
+.lca-app.runs-workspace .plan-layout .plan-editor { gap: 12px; }
+.lca-app .plan-layout .plan-restored-pager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  padding-bottom: 12px;
+  border-top: 0;
+  border-bottom: 0;
+}
+.lca-app.runs-workspace:has(.plan-layout) > header.lca-bar {
+  border-bottom: 0;
+}
+.lca-app .plan-layout .plan-restored-pager > button {
+  justify-self: start;
+  min-width: 112px;
+  background: #fbfcf9;
+  box-shadow: none;
+}
+.lca-app .plan-layout .plan-restored-pager > .lca-actions {
+  justify-content: flex-end;
+}
+.lca-app .plan-layout .plan-tabs button[aria-pressed="true"] {
+  background: #fff;
+  color: var(--accent);
+}
+
+.lca-app.runs-workspace .plan-layout .plan-split > .plan-settings {
+  padding: 14px;
+  gap: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcf9;
+}
+.lca-app.runs-workspace .plan-layout .plan-settings > fieldset { gap: 14px; }
+.lca-app.runs-workspace .plan-layout .plan-content { gap: 12px; }
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-field:has(> textarea) {
+  flex: 1 1 auto;
+  min-height: 80px;
+}
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-field > textarea {
+  flex: 1 1 0;
+  min-height: 60px;
+  padding: 18px 22px;
+  font: .96rem/1.85 ui-monospace, monospace;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset[data-step="1"] {
+  display: flex;
+  flex-direction: column;
+  align-content: stretch;
+  gap: 12px;
+  overflow: hidden;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset[data-step="1"] .plan-input-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.lca-app .plan-input-panel[hidden] { display: none; }
+
+.lca-app .plan-sources {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 30%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 14px;
+}
+.lca-app .plan-source-upload {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.lca-app .plan-source-drop {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px 16px;
+  text-align: center;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  background: #fbfcf9;
+  color: var(--muted);
+}
+.lca-app .plan-source-drop strong { color: var(--ink); font-size: .95rem; }
+.lca-app .plan-source-drop p { font-size: .82rem; }
+.lca-app .plan-source-drop > input { width: 100%; }
+.lca-app .plan-source-drop > .lca-actions { justify-content: center; }
+.lca-app .plan-source-drop[data-active="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.lca-app .plan-source-drop[data-active="true"] strong { color: var(--accent); }
+.lca-app .plan-source-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.lca-app .plan-source-head {
+  flex: none;
+  min-height: 42px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 9px 9px 0 0;
+  background: #f4f7f1;
+  font-size: .88rem;
+}
+.lca-app .plan-source-message { flex: none; padding: 8px 12px 0; }
+.lca-app .plan-source-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 12px;
+  scrollbar-width: none;
+}
+.lca-app .plan-sources ::-webkit-scrollbar { display: none; }
+.lca-app .plan-source-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 10px;
+  max-height: none;
+  overflow: visible;
+}
+.lca-app .plan-source-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 148px;
+  min-height: 148px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfcf9;
+}
+.lca-app .plan-source-card > .plan-source-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.lca-app .plan-source-card > .plan-source-info > span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.lca-app .plan-source-name,
+.lca-app .plan-source-note {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.lca-app .plan-source-name { font-size: .82rem; line-height: 1.35; }
+.lca-app .plan-source-card > button {
+  min-height: 28px;
+  padding: 2px 4px;
+  font-size: .78rem;
+}
+
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset,
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset * {
+  scrollbar-width: none;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset::-webkit-scrollbar,
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset *::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 1000px) {
+  .lca-app .plan-layout .plan-restored-pager {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .lca-app .plan-layout .plan-restored-pager > .plan-tabs {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+}
+@media (max-width: 780px) {
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset[data-step="1"] { overflow: auto; }
+  .lca-app .plan-sources {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(200px, 1fr);
+  }
+}
+
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split {
+  grid-template-rows: minmax(0, 1fr) auto;
+  row-gap: 12px;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-settings {
+  grid-column: 1;
+  grid-row: 1;
+  align-self: stretch;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-content {
+  grid-column: 2;
+  grid-row: 1;
+}
+.lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-template-actions {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  width: 100%;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.lca-app.runs-workspace .plan-layout .plan-template-actions button {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 32px;
+  padding: 4px 12px;
+  font-size: .86rem;
+  white-space: nowrap;
+}
+@media (max-width: 780px) {
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-settings {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-content {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-template-actions {
+    grid-row: 3;
+  }
+}
+
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-fields > .lca-field {
+  align-content: start;
+  align-items: start;
+}
+.lca-app.runs-workspace .plan-layout .plan-content > .lca-fields > .lca-field > input {
+  align-self: start;
+  box-sizing: border-box;
+}
+.lca-app .plan-layout .plan-database-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 22px;
+  font-size: .78rem;
+  font-weight: 400;
+  line-height: 1.3;
+  color: var(--muted);
+}
+.lca-app .plan-layout .plan-database-message {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lca-app .plan-layout .plan-database-message[data-status="ok"] { color: var(--accent); }
+.lca-app .plan-layout .plan-database-status button {
+  flex: none;
+  min-height: 22px;
+  padding: 1px 5px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: .78rem;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.lca-app .plan-layout .plan-content > .plan-details-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+.lca-app .plan-layout .plan-content > .plan-details-heading > svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.lca-app .plan-source-card > button.plan-source-annotate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.lca-app .plan-note-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg-elevated, #fff);
+  color: var(--ink);
+  box-shadow: 0 16px 48px rgba(28, 31, 26, .2);
+}
+.lca-app .plan-note-dialog::backdrop { background: rgba(28, 31, 26, .45); }
+.lca-app .plan-note {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 18px;
+}
+.lca-app .plan-note h2 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.lca-app .plan-note textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 148px;
+  max-height: 280px;
+  resize: vertical;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  line-height: 1.5;
+  color: var(--ink);
+  background: #fff;
+}
+.lca-app .plan-note textarea:focus { outline: 2px solid var(--accent); }
+.lca-app .plan-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.lca-app .plan-note-actions .plan-note-clear { margin-right: auto; }
+.lca-app .plan-mode button:disabled { opacity: .5; cursor: not-allowed; }

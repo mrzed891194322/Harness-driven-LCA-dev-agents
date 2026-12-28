@@ -27,7 +27,7 @@ from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
 from . import calculations
-from .control import Control, source_catalog
+from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
 
@@ -107,7 +107,7 @@ def launch_spec(
         profile.parameters["thinking"] = chosen
 
     actions = list(control.tools)
-    for source in spec["sources"]:
+    for source in readable_sources(spec):
         expected = control.project.path / "sources" / safe_id(source["id"]) / "raw"
         if (
             not control.project.workspace
@@ -132,6 +132,7 @@ def launch_spec(
         entries = [
             {k: s[k] for k in ("id", "alias", "name", "sha256")}
             for s in source_catalog(spec)
+            if s["id"] != (spec.get("annotations") or {}).get("id")
         ]
         atomic_json(
             manifest, {"workspace": str(control.project.path), "sources": entries}
