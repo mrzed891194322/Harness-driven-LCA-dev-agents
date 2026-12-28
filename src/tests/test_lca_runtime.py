@@ -271,9 +271,12 @@ def test_real_stdio_control_reject_then_correct(tmp_path, task):
 @pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
 def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     """Use a local SSE fixture as the model. Pi, MCP, file I/O and the graph are real."""
+    import hashlib
     import shutil
     import threading
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from pypdf import PdfWriter
 
     import backend.lca.pi as adapter
     from backend.lca.definitions import Catalog
@@ -301,6 +304,20 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     outside = tmp_path / "private.txt"
     outside.write_text("outside evidence")
     spec["sources"] = [{"id": "F1", "name": "notes.txt", "path": str(raw)}]
+    pdf_path = project.path / "sources/F3/raw"
+    pdf_path.parent.mkdir(parents=True)
+    writer = PdfWriter()
+    writer.add_blank_page(width=240, height=180)
+    writer.write(pdf_path)
+    spec["sources"].append(
+        {
+            "id": "F3",
+            "name": "paper.pdf",
+            "path": str(pdf_path),
+            "sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
+        }
+    )
+    spec["agents"]["C"]["tools"] = ["file_reader.pdf_read", "file_reader.pdf_render"]
     # Start the actual search MCP for discovery only. Never call a live database.
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
     (tmp_path / "pyproject.toml").touch()
@@ -332,9 +349,11 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     turns = []
     ctl = "mcp__harness_control__"
     calls = [
-        ("read", {"path": str(raw)}),
-        ("read", {"path": str(hidden)}),
-        ("read", {"path": str(outside)}),
+        (ctl + "read", {"source": "S1"}),
+        (ctl + "read", {"source": "F2"}),
+        ("mcp__file_reader__pdf_read", {"source": "S2", "page": 1}),
+        ("mcp__file_reader__pdf_render", {"source": "S2", "page": 1}),
+        (ctl + "send", {"to": "A", "message": "["}),
         (ctl + "send", {"to": "A", "message": "核对原始资料"}),
         ("mcp__extra__lookup", {}),
         (ctl + "send", {"to": "C", "message": "请处理计量单位"}),
@@ -416,10 +435,10 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert "permitted evidence" in str(turns[1])
     assert "unselected evidence" not in str(turns)
     assert "outside evidence" not in str(turns)
-    assert "permitted evidence" not in str(turns[4])
-    assert "local result" in str(turns[5])
-    assert "permitted evidence" in str(turns[6])  # C's own transcript was restored.
-    assert "/quantity" in turns[8]["messages"][-1]["content"]
+    assert "permitted evidence" not in str(turns[6])
+    assert "local result" in str(turns[7])
+    assert "permitted evidence" in str(turns[8])  # C's own transcript was restored.
+    assert "/quantity" in turns[10]["messages"][-1]["content"]
     actions = [e for e in events if e["event"] == "tool_call"]
     results = [e for e in events if e["event"] == "tool_result"]
     assert [e["tool"] for e in actions] == [c[0] for c in calls]
@@ -427,15 +446,26 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert [e["call_id"] for e in actions] == [e["call_id"] for e in results]
     assert len({e["call_id"] for e in actions}) == len(calls)
     assert all(e["_archive_only"] and e["turn_id"] for e in [*actions, *results])
-    assert "end of long response" in results[0]["result"]
-    assert not results[1]["ok"] and not results[2]["ok"]
-    assert results[4]["agent"] == "A" and results[4]["result"] == "local result"
+    assert "end of long response" in results[0]["result"]["text"]
+    assert not results[1]["ok"] and results[2]["ok"]
+    assert results[2]["result"]["id"] == "F3" and results[2]["result"]["page"] == 1
+    assert "Received arguments:" not in str(turns[2]["messages"][-1])
+    assert "%PDF-" not in str(events)
+    assert str(raw) not in str(turns)
+    assert not results[3]["ok"] and "图片输入能力" in str(results[3]["result"])
+    assert not results[4]["ok"] and results[5]["result"]["message"] == "核对原始资料"
+    assert [e["message"] for e in events if e["event"] == "send"] == [
+        "核对原始资料",
+        "请处理计量单位",
+    ]
+
+    assert results[6]["agent"] == "A" and results[6]["result"] == "local result"
     assert (
-        not results[7]["ok"]
-        and results[7]["result"]["errors"][0]["path"] == "/quantity"
+        not results[9]["ok"]
+        and results[9]["result"]["errors"][0]["path"] == "/quantity"
     )
-    assert actions[8]["args"]["changes"][0]["value"] == 20
-    assert results[9]["ok"] and results[9]["result"]["receipt"]["version"] == "v1"
+    assert actions[10]["args"]["changes"][0]["value"] == 20
+    assert results[11]["ok"] and results[11]["result"]["receipt"]["version"] == "v1"
     starts = [e for e in events if e["event"] == "model_start"]
     ends = [e for e in events if e["event"] == "model_end"]
     assert [e["agent"] for e in starts] == ["C", "A", "C"]
@@ -446,19 +476,117 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert not list(project.path.rglob("lca-pi-*"))
     assert project.version("inventory", "v1")["quantity"] == 20
     common = {
-        "read",
         *(
             ctl + t
             for t in ("read", "edit", "send", "inspect_schema", "validate", "pause")
         ),
     }
     for i, body in enumerate(turns):
-        if i in (4, 5):
+        if i in (6, 7):
             wanted = (
                 common
                 | {"mcp__extra__lookup"}
                 | {"mcp__" + t.replace(".", "__") for t in search}
             )
         else:
-            wanted = common | {ctl + "deliver"}
+            wanted = common | {
+                ctl + "deliver",
+                "mcp__file_reader__pdf_read",
+                "mcp__file_reader__pdf_render",
+            }
         assert {t["function"]["name"] for t in body["tools"]} == wanted
+
+
+def test_review_is_attributed_without_granting_write_or_delivery(tmp_path, task):
+    project, spec = task
+    spec["agents"]["D"]["review"] = True
+    project.edit(
+        "inventory",
+        spec["owner"],
+        1,
+        [{"op": "add", "path": "/data", "value": {"items": [{"id": "R7"}]}}],
+    )
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    writer = Control(project, spec, "C", tmp_path / "a")
+    reader = Control(project, spec, "D", tmp_path / "b")
+    args = dict(verdict="uncertain", note="请核对原表", item_ids=["R7"])
+    assert not reader.call("review", **args)["ok"]
+    assert not writer.call("review", **args)["ok"]
+    assert not reader.call("deliver")["ok"]
+    first = reader.call("read")
+    assert not reader.call("review", actor="editor", **args)["ok"]
+    assert not reader.call(
+        "review", verdict="checked", note="原文确认", item_ids=["fake"]
+    )["ok"]
+    record = reader.call("review", **args)["review"]
+    assert record["actor"] == "D" and record["revision"] == first["revision"]
+    assert reader.call("read") == first
+    writer.call("read")
+    fix(writer.call)
+    assert not reader.call("review", **args)["ok"]
+    reader.call("read")
+    assert reader.call("review", verdict="checked", note="单位已复查")["ok"]
+    result = writer.call("deliver")["receipt"]
+    assert [r["same_revision"] for r in result["reviews"]] == [False, True]
+    assert result["reviews"][1]["digest"] == result["digest"]
+    assert project.history("inventory")[0]["reviews"] == result["reviews"]
+
+
+def test_long_utf8_inputs_and_current_are_lossless_by_bytes(tmp_path, task):
+    from backend.lca.pages import BUDGET, encode
+
+    project, spec = task
+    rows = [{"id": f"R{i}", "text": '混合\\\n"㎥🧪' * 270} for i in range(17)]
+    data = {"data": {"items": rows}, "notes": "合计" * 500}
+    spec["inputs"]["inventory"] = data
+    p = Control(project, spec, "C", tmp_path)
+    p.call("read")
+    p.call("edit", changes=[{"op": "replace", "path": "", "value": data}])
+    for options in ({}, {"input": "inventory"}):
+        assert p.call("read", **options, index=True)["item_ids"] == [
+            r["id"] for r in rows
+        ]
+        assert p.call("read", **options, item_ids=["R8"])["items"] == [rows[8]]
+        assert not p.call("read", **options, item_ids=["R70"])["ok"]
+        r = p.call("read", **options)
+        assembled = ""
+        while True:
+            assert len(encode(r).encode()) <= BUDGET
+            assert r["offset"] == len(assembled)
+            assembled += r["text"]
+            if not r["has_more"]:
+                break
+            assert r["next_offset"] == len(assembled)
+            r = p.call("read", **options, offset=r["next_offset"], limit=64000)
+        assert json.loads(assembled) == data and r["next_offset"] is None
+    assert not p.call("read", offset=30, revision=1)["ok"]
+    assert not p.call("read", offset=len(assembled) + 1)["ok"]
+    assert not p.call("read", source="S1", item_ids=["R1"])["ok"]
+
+
+def test_read_alias_message_and_utf8_journal(tmp_path, task):
+    from backend.lca.journal import Journal
+    from backend.lca.pages import BUDGET, encode
+
+    project, spec = task
+    raw = tmp_path / "long"
+    raw.write_text("水量測試🚀" * 9000, encoding="utf-8")
+    sid = "s-fcbbfad672b4"
+    spec["sources"] = [dict(name="notes", id=sid, path=str(raw))]
+    c = Control(project, spec, "C", tmp_path)
+    assert "S1" in c.call("read", source="s")["error"]
+    assert not c.call("read", input="f")["ok"]
+    first = c.call("read", source="S1", limit=64000)
+    assert first["id"] == sid and len(encode(first).encode()) <= BUDGET
+    assert first == c.call("read", source=sid)
+    assert first["has_more"]
+    for bad in ("[", "… ", "??", "  ", "s"):
+        assert not c.call("send", to="A", message=bad)["ok"]
+        assert not c.submission.exists()
+    assert c.call("send", to="A", message="[复核] 请检查用水量")["ok"]
+    x = "水\x85量\u2029表\u2028"
+    j = Journal(tmp_path, "sample", "fg")
+    j.append("turn", message=x)
+    lines = j.path.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and json.loads(lines[0])["message"] == x

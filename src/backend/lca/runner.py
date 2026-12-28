@@ -79,7 +79,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
     if initial is None:
         initial = {
             "id": out,
-            "type": f"{out}@1",
+            "type": "foreground@2" if out == "foreground" else f"{out}@1",
             "context": dict(plan["fields"]),
             "coverage": "partial",
             "gaps": [],
@@ -216,7 +216,8 @@ class Runner:
                 nodes=task["nodes"],
                 definition=task["token"],
                 sources=[
-                    {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
+                    {"alias": f"S{i}", **{k: s[k] for k in ("id", "name", "sha256")}}
+                    for i, s in enumerate(task["sources"], 1)
                 ],
                 schema_digests={k: digest(v) for k, v in task["schemas"].items()},
             )

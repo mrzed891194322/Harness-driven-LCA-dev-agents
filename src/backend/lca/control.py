@@ -10,6 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
+from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
 
@@ -17,7 +18,30 @@ def _object(**properties):
     return {"type": "object", "properties": properties, "additionalProperties": False}
 
 
-_TEXT = {"type": "string", "minLength": 1, "pattern": r"\S"}
+_TEXT = {"type": "string", "minLength": 1}
+_PAGE = {
+    "offset": {"type": "integer", "minimum": 0},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 64000},
+}
+_IDS = {"type": "array", "items": _TEXT, "minItems": 1, "uniqueItems": True}
+_MESSAGE = {"type": "string", "minLength": 2, "maxLength": 4000}
+
+
+def source_catalog(spec: dict) -> list[dict]:
+    """Only aliases, immutable references and user annotations enter model context."""
+    return [
+        {
+            "alias": f"S{i}",
+            **{k: s.get(k, "") for k in ("id", "name", "note", "sha256")},
+        }
+        for i, s in enumerate(spec.get("sources", []), 1)
+    ]
+
+
+def _choice(values: list[str]) -> dict:
+    return {"type": "string", "enum": values} if values else _TEXT
+
+
 _CHANGE = {
     **_object(
         op={"enum": ["add", "replace", "remove"]}, path={"type": "string"}, value={}
@@ -29,24 +53,42 @@ _CHANGE = {
 def descriptors(spec: dict, actor: str) -> dict:
     """One declaration for Pi permission policy, MCP discovery and tool enforcement."""
     role = spec["agents"][actor]
+    aliases = [v for s in source_catalog(spec) for v in (s["alias"], s["id"])]
     tools = {
         "read": (
-            "读取当前稿，并记录本次读取的修订号。传 source 读授权资料，传 input 读绑定输入。"
-            "offset 和 limit 可分页读取长资料。",
+            "read() 读当前稿。input 选只读输入，source 选非 PDF 资料。"
+            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。可传 revision 防止跨版本拼接。",
             _object(
-                source=_TEXT,
-                input=_TEXT,
-                offset={"type": "integer", "minimum": 0},
-                limit={"type": "integer", "minimum": 1, "maximum": 64000},
+                source=_choice(aliases),
+                input=_choice(list(spec.get("inputs", {}))),
+                item_ids=_IDS,
+                index={"type": "boolean"},
+                revision={"type": "integer", "minimum": 0},
+                **_PAGE,
             ),
         ),
-        "inspect_schema": ("读取目标主文件的 JSON Schema。", _object()),
+        "inspect_schema": (
+            "读取目标 JSON Schema。长结果用 next_offset 续读。",
+            _object(**_PAGE),
+        ),
         "validate": ("检查当前稿格式和引用，不交卷。", _object()),
         "pause": (
             "说明缺少的资料或阻塞原因，暂停并保留工作稿。",
-            {**_object(reason=_TEXT), "required": ["reason"]},
+            {**_object(reason=_MESSAGE), "required": ["reason"]},
         ),
     }
+    if role.get("review"):
+        tools["review"] = (
+            "读取主稿后登记复核意见。item_ids 留空时针对整稿，note 说明核查依据与范围。意见绑定所读修订，不交卷。",
+            {
+                **_object(
+                    verdict=_choice(["checked", "disputed", "uncertain"]),
+                    note=_MESSAGE,
+                    item_ids=_IDS,
+                ),
+                "required": ["verdict", "note"],
+            },
+        )
     if role.get("write"):
         tools["edit"] = (
             "先 read 当前稿，再以 JSON Patch 数组 changes 修改。支持 add、replace、remove。"
@@ -61,7 +103,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             "向指定联系人传递问题或结果，结束本回合。",
             {
                 **_object(
-                    to={"type": "string", "enum": role["contacts"]}, message=_TEXT
+                    to={"type": "string", "enum": role["contacts"]}, message=_MESSAGE
                 ),
                 "required": ["to", "message"],
             },
@@ -106,10 +148,31 @@ class Control:
                 None,
             )
             if error:
-                raise ValueError(f"{error.json_path}: {error.message}")
+                if name == "read" and error.validator == "enum":
+                    raise ValueError(
+                        f"{error.json_path} 未绑定。请使用完整编号，可选 {error.validator_value[:12]}"
+                    )
+                raise ValueError(f"{error.json_path}: {error.message[:350]}")
             result = self._invoke(name, args)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
-            result = {"ok": False, "error": str(exc)}
+            result = {"ok": False, "error": str(exc)[:750]}
+        if not fits(result):
+            # Never let Pi replace a long receipt or validation error with a temp path.
+            if "errors" in result:
+                errors = result["errors"]
+                result["error_count"] = len(errors)
+                while result["errors"] and not fits(result):
+                    result["errors"].pop()
+                if not fits(result):
+                    result = {"ok": False, "error": "请检查校验错误，分批修正。"}
+            elif "receipt" in result:
+                receipt = result["receipt"]
+                result["receipt"] = {
+                    k: receipt[k]
+                    for k in ("accepted", "version", "digest", "revision", "checkpoint")
+                }
+            else:
+                result = {"ok": False, "error": "内容过长，请分批处理。"}
         if name in {"send", "pause", "deliver"} and not result.get("ok"):
             with self.rejections.open("a", encoding="utf-8") as out:
                 out.write(
@@ -121,33 +184,33 @@ class Control:
         if "source" in args and "input" in args:
             raise ValueError("每次读取请选择一个输入或一个资料。")
         if "source" in args:
-            source = next(
-                (s for s in self.spec["sources"] if s["id"] == args["source"]), None
-            )
-            if source is None:
-                raise ValueError("没有绑定该资料。")
+            if set(args) - {"source", "offset", "limit"}:
+                raise ValueError("资料读取只接受 source、offset、limit。")
+            for entry, src in zip(
+                source_catalog(self.spec), self.spec["sources"], strict=True
+            ):
+                if args["source"] in (entry["alias"], entry["id"]):
+                    source = src
+                    break
+            else:
+                raise ValueError("没有绑定该资料，请查看授权资料编号。")
             if self.project.workspace:
                 raw = self.project._file(f"sources/{safe_id(source['id'])}/raw")
                 if Path(source["path"]) != raw:
                     raise ValueError("资料不在本次工作区")
             from .sources import read_source
 
-            return {
-                "ok": True,
-                **read_source(source, args.get("offset", 0), args.get("limit", 16000)),
-            }
+            return read_source(source, args.get("offset", 0), args.get("limit", 16000))
         if "input" in args:
-            data = self.spec["inputs"][args["input"]]
-            result = {"ok": True, "data": data}
-        else:
-            result = {"ok": True, **self.project.read(self.spec["key"])}
-            self.revision = result["revision"]
-        if "offset" in args or "limit" in args:
-            text = json.dumps(result.pop("data"), ensure_ascii=False)
-            start, size = args.get("offset", 0), args.get("limit", 16000)
-            result.update(
-                text=text[start : start + size], offset=start, total=len(text)
-            )
+            if "revision" in args or args["input"] not in self.spec["inputs"]:
+                raise ValueError("只读输入无需 revision，请使用本轮已绑定的输入名。")
+            return document(self.spec["inputs"][args["input"]], args)
+        current = self.project.read(self.spec["key"])
+        revision = current["revision"]
+        if "revision" in args and args["revision"] != revision:
+            raise ValueError("修订已变更，请重新读取主稿。")
+        result = document(current["data"], args, revision=revision)
+        self.revision = revision
         return result
 
     def _invoke(self, name: str, args: dict) -> dict:
@@ -155,7 +218,7 @@ class Control:
         if name == "read":
             return self._read(args)
         if name == "inspect_schema":
-            return {"ok": True, "schema": self.spec["schema"]}
+            return document(self.spec["schema"], args, field="schema")
         if name == "validate":
             errors = self.validate(self.project.read(key)["data"])
             return {"ok": True, "valid": not errors, "errors": errors}
@@ -167,6 +230,17 @@ class Control:
             )
             self.revision = updated["revision"]
             return {"ok": True, "revision": self.revision}
+        if name in ("send", "pause", "review"):
+            field = {"send": "message", "pause": "reason", "review": "note"}[name]
+            if sum(c.isalnum() for c in args[field]) < 2:
+                raise ValueError("说明过短或只有符号。请写明任务、对象和问题。")
+        if name == "review":
+            if self.revision is None:
+                raise ValueError("请先读取本次复核的主稿。")
+            if len(encode(args).encode()) > 14000:
+                raise ValueError("复核范围过大，请分批登记或针对整稿。")
+            record = self.project.review(key, owner, self.revision, self.actor, **args)
+            return {"ok": True, "review": record}
         action: dict[str, Any] = {"actor": self.actor, "tool": name}
         if name == "deliver":
             if self.revision is None:
@@ -183,6 +257,8 @@ class Control:
                 return {"ok": False, "accepted": False, "errors": receipt["errors"]}
             action["receipt"] = receipt
         elif name in {"send", "pause"}:
+            if not fits({"ok": True, "accepted": True, **action, **args}):
+                raise ValueError("说明过长，请缩短说明后重试。")
             action.update(args)
         else:
             raise ValueError("不支持的操作。")
@@ -207,11 +283,7 @@ async def serve(control: Control) -> None:
         result = control.call(params.name, **(params.arguments or {}))
         return types.CallToolResult(
             is_error=not result["ok"],
-            content=[
-                types.TextContent(
-                    type="text", text=json.dumps(result, ensure_ascii=False)
-                )
-            ],
+            content=[types.TextContent(type="text", text=encode(result))],
         )
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, list_tools)

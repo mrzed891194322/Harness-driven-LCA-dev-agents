@@ -26,6 +26,7 @@ class Role(Definition):
     contacts: list[str] = []
     tools: list[str] = []
     write: list[str] = []
+    review: bool = False
     model: str = ""
 
 
@@ -87,6 +88,20 @@ def _refs(value):
     if isinstance(value, list):
         for v in value:
             _refs(v)
+
+
+def load_schema(file: Path) -> dict:
+    if file.resolve() != file.absolute():
+        raise ValueError("Schema 不能使用符号链接")
+    schema = json.loads(file.read_bytes())
+    if not isinstance(schema, dict):
+        raise ValueError("Schema 须为对象")
+    _refs(schema)
+    try:
+        Draft202012Validator.check_schema(schema)
+    except SchemaError as exc:
+        raise ValueError(f"{file.stem}: {exc.message}") from exc
+    return schema
 
 
 def _check_node(node: Node, schemas: dict, root: Path):
@@ -154,15 +169,7 @@ class Catalog:
             load_plugin(file.parents[3], key)
             self.tools.append(key)
         for key, file in discover("schemas", "*.json"):
-            schema = json.loads(file.read_bytes())
-            if not isinstance(schema, dict):
-                raise ValueError("Schema 须为对象")
-            _refs(schema)
-            try:
-                Draft202012Validator.check_schema(schema)
-            except SchemaError as exc:
-                raise ValueError(f"{key}: {exc.message}") from exc
-            self.schemas[key] = schema
+            self.schemas[key] = load_schema(file)
         for key, file in discover("nodes", "*/node.yaml"):
             raw = _definition(file)
             agents = raw.get("agents")
@@ -225,27 +232,41 @@ class Catalog:
 def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict]:
     """Pure structural checks; no business decisions, dispatch or network access."""
     meta = metadata or {}
+    type_rule = schema.get("properties", {}).get("type")
+    contract = type_rule.get("const") if isinstance(type_rule, dict) else None
     out = []
 
     def error(path, code, message):
         out.append({"path": path, "code": code, "message": message})
 
+    def finite(value, path):
+        if isinstance(value, float) and not math.isfinite(value):
+            error(path, "finite", "数量必须为有限数字")
+
     for e in Draft202012Validator(schema).iter_errors(data):
         path = "".join(
             "/" + str(x).replace("~", "~0").replace("/", "~1") for x in e.absolute_path
         )
-        error(path, e.validator, e.message[:400])
+        message = e.message[:400]
+        if contract == "foreground@2":
+            if e.validator == "contains" and path.endswith("/trace"):
+                message = "known 行须说明 quantity 的依据。原文或推算须附 inputs 数组（name、quantity、unit）。"
+            if e.validator == "not" and path.endswith("/unit"):
+                message = "此处需交付基准总量的单位。请将原始速率写入 trace.inputs，再按基准换算。"
+        error(path, e.validator, message)
         if len(out) >= 40:
             return out
     if (
         out
         or not isinstance(data, dict)
-        or data.get("type") not in ("foreground@1", "mapping@1")
+        or contract not in ("foreground@1", "foreground@2", "mapping@1")
     ):
         return out
     rows = data["data"]["items"]
     known = set(meta.get("source_ids", []))
     seen = set()
+    if data["type"] == "foreground@2" and "reference_flow" in data:
+        finite(data["reference_flow"]["quantity"], "/reference_flow/quantity")
     if meta.get("conversion") and not rows:
         error("/data/items", "empty_input", "没有能交给目标节点的条目，请补充资料")
     for i, row in enumerate(rows):
@@ -253,11 +274,8 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         if row["id"] in seen:
             error(path + "/id", "duplicate", "条目 ID 重复")
         seen.add(row["id"])
-        if data["type"] == "foreground@1":
-            if isinstance(row["quantity"], float) and not math.isfinite(
-                row["quantity"]
-            ):
-                error(path + "/quantity", "finite", "数量必须为有限数字")
+        if data["type"] in ("foreground@1", "foreground@2"):
+            finite(row["quantity"], path + "/quantity")
         else:
             if (
                 "inventory_ids" in meta
@@ -269,6 +287,11 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             }:
                 error(path + "/selected", "reference", "选定项不在候选中")
         for j, t in enumerate(row["trace"]):
+            if data["type"] == "foreground@2":
+                for k, original in enumerate(t.get("inputs", [])):
+                    finite(
+                        original["quantity"], f"{path}/trace/{j}/inputs/{k}/quantity"
+                    )
             if (
                 t["origin"] == "source"
                 and "source_ids" in meta

@@ -4,8 +4,6 @@ from zipfile import ZipFile
 
 import pytest
 from openpyxl import Workbook
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from backend.lca.sources import read_source
 
@@ -94,29 +92,11 @@ def test_word_paragraph_runs_and_table_text_and_unsafe_dtd(tmp_path):
     assert not word("<!DOCTYPE doc>" + xml)["supported"]
 
 
-def test_pdf_page_locators_and_page_without_extractable_text(tmp_path):
-    writer = PdfWriter()
-    page = writer.add_blank_page(width=120, height=120)
-    font = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica"),
-        }
-    )
-    page[NameObject("/Resources")] = DictionaryObject(
-        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
-    )
-    contents = DecodedStreamObject()
-    contents.set_data(b"BT /F1 12 Tf 10 70 Td (Meter 17 kWh) Tj ET")
-    page[NameObject("/Contents")] = contents
-    writer.add_blank_page(width=120, height=120)
-    raw = BytesIO()
-    writer.write(raw)
-    page = read_source(source(tmp_path, raw.getvalue()))
-    assert page["format"] == "pdf" and page["supported"]
-    assert "[p.1]" in page["text"] and "Meter 17 kWh" in page["text"]
-    assert "[p.2]" in page["text"] and "OCR" in page["text"]
+def test_pdf_needs_independent_reader_even_when_text_is_present(tmp_path):
+    evidence = source(tmp_path, b"%PDF-1.7\nnot a text dump")
+    result = read_source(evidence)
+    assert result["format"] == "pdf" and not result["supported"]
+    assert "file_reader" in result["text"] and "%PDF" not in result["text"]
 
 
 def test_unknown_binary_preserved_and_changed_input_rejected(tmp_path):

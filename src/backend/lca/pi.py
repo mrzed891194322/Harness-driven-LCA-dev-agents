@@ -26,7 +26,7 @@ from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
-from .control import Control
+from .control import Control, source_catalog
 from .storage import atomic_json, safe_id
 
 
@@ -106,7 +106,6 @@ def launch_spec(
         profile.parameters["thinking"] = chosen
 
     actions = list(control.tools)
-    raw_files = []
     for source in spec["sources"]:
         expected = control.project.path / "sources" / safe_id(source["id"]) / "raw"
         if (
@@ -117,13 +116,26 @@ def launch_spec(
             or not expected.is_file()
         ):
             raise ValueError("仅可授权当前工作区中已选资料的副本。")
-        raw_files.append(str(expected))
     policies = [
-        *(["read"] if raw_files else []),
         *(f"mcp__harness_control__{action}" for action in actions),
         *("mcp__" + tool.replace(".", "__") for tool in cfg.get("tools", [])),
     ]
     bindings = business_bindings(root, cfg.get("tools", []))
+    if "file_reader" in bindings:
+        manifest = control.turn / "reader.json"
+        entries = [
+            {k: s[k] for k in ("id", "alias", "name", "sha256")}
+            for s in source_catalog(spec)
+        ]
+        atomic_json(
+            manifest, {"workspace": str(control.project.path), "sources": entries}
+        )
+        reader = bindings["file_reader"]
+        reader["env"] = {
+            **reader.get("env", {}),
+            "LCA_READER_MANIFEST": str(manifest),
+            "PYTHONPATH": os.pathsep.join([str(root / "src"), str(root)]),
+        }
     context = control.turn / "context.json"
     atomic_json(context, {"root": str(root), "actor": actor, "spec": spec})
     bindings["harness_control"] = {
@@ -180,8 +192,8 @@ def launch_spec(
         mcp_bindings=bindings,
         permission_policy=PermissionPolicy(
             allowed_tools=policies,
-            allowed_read_globs=raw_files,
-            read_grants=raw_files,
+            allowed_read_globs=[],
+            read_grants=[],
             allowed_write_globs=[],
             denied_read_globs=[str(root / ".local"), str(agent_dir)],
             deny_shell=True,

@@ -1,7 +1,7 @@
 """Read selected evidence by its contents, independently of the workflow choice.
 
 Source files stay byte-for-byte intact. The text projection is for inspection,
-not conversion into LCA records. Unsupported formats can still be read by Pi.
+not conversion into LCA records. PDF access lives in the opt-in file_reader MCP.
 """
 
 from __future__ import annotations
@@ -14,7 +14,8 @@ from zipfile import ZipFile, is_zipfile
 
 from defusedxml.ElementTree import fromstring
 from openpyxl import load_workbook
-from pypdf import PdfReader
+
+from .pages import page
 
 # This is an expansion budget for the optional Office text preview, not a file
 # type, row count, sheet count or upload restriction.
@@ -83,21 +84,6 @@ def _docx(archive: ZipFile) -> str:
     return "\n".join(lines)
 
 
-def _pdf(raw: bytes) -> tuple[str, bool]:
-    pdf = PdfReader(BytesIO(raw))
-    if pdf.is_encrypted and not pdf.decrypt(""):
-        return "PDF 受密码保护，请提供已解锁的副本。", False
-    pages, found = [], False
-    for i, page in enumerate(pdf.pages, 1):
-        text = page.extract_text() or ""
-        if text.strip():
-            found = True
-        else:
-            text = "本页未提取到文字，需核对原页或补充 OCR。"
-        pages.append(f"[p.{i}]\n{text}")
-    return "\n".join(pages), found
-
-
 def _text(raw: bytes) -> str | None:
     if raw.startswith((b"\xff\xfe\0\0", b"\0\0\xfe\xff")):
         encodings = ("utf-32",)
@@ -120,10 +106,12 @@ def _text(raw: bytes) -> str | None:
 def _preview(raw: bytes) -> tuple[str, str, bool]:
     fmt = "binary"
     try:
-        if raw.lstrip().startswith(b"%PDF-"):
-            fmt = "pdf"
-            text, supported = _pdf(raw)
-            return fmt, text, supported
+        if b"%PDF-" in raw[:1024]:
+            return (
+                "pdf",
+                "PDF 请改用独立工具 file_reader.pdf_read 或 pdf_search；无权限时请请求补充。",
+                False,
+            )
         if is_zipfile(BytesIO(raw)):
             with ZipFile(BytesIO(raw)) as archive:
                 names = set(archive.namelist())
@@ -133,7 +121,7 @@ def _preview(raw: bytes) -> tuple[str, str, bool]:
                 ):
                     return (
                         "archive",
-                        "解压内容超出预览预算，请分批提供资料或查看原件。",
+                        "解压内容超出预览预算，请分批提供资料。",
                         False,
                     )
                 if "xl/workbook.xml" in names:
@@ -154,7 +142,7 @@ def _preview(raw: bytes) -> tuple[str, str, bool]:
         )
     return (
         fmt,
-        "未提供该二进制格式的文字预览，请读取已授权的原件或提供可读副本。",
+        "未提供该二进制格式的文字预览，请提供原件的可读副本。",
         False,
     )
 
@@ -172,15 +160,14 @@ def read_source(source: dict, offset: int = 0, limit: int = 16000) -> dict:
     fmt, text, supported = _preview(raw)
     if not text.strip():
         supported, text = False, "没有可预览的文字，请核对原件。"
-    stop = offset + limit
-    return {
-        "id": source["id"],
-        "name": source["name"],
-        "note": source.get("note", ""),
-        "format": fmt,
-        "supported": supported,
-        "text": text[offset:stop],
-        "offset": offset,
-        "next_offset": stop if stop < len(text) else None,
-        "total": len(text),
-    }
+    return page(
+        text,
+        offset,
+        limit,
+        ok=True,
+        id=source["id"],
+        name=source["name"],
+        note=source.get("note", ""),
+        format=fmt,
+        supported=supported,
+    )

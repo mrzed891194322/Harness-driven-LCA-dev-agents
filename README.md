@@ -21,12 +21,18 @@ npm run doctor
 3. 预览实际节点、岗位、模型、权限和提示后启动。获准的作者修改同一份工作稿。指定交卷人调用 `deliver()`，服务验证当前稿并出具回执。
 4. 查看版本、来源、缺口与变更。可以从旧版修订或下载包含成果与版本清单的 ZIP。结构通过仍需研究者复核事实与适用性。
 
+## 读资料与交付
+
+- [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面和原页图像。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
+- 新交付使用 [foreground@2](harness/schemas/foreground.json)。每项数量按本次交付基准计，日耗、流率及计算依据留在原始输入中。旧版可作为只读映射输入，修订时需补齐新版字段。
+- [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。复核意见另存于回执，按修订核对。模型无法读到资料时应纠正参数或说明缺口。
+
 ## 每次运行与调试
 
 - 宿主先重建 `workspace/projects/<pid>/`，只装入本轮所选资料、必要结构和指定的输入。角色读取获准的资料副本，经控制工具编辑同一主稿。结束后，宿主将研究记录和成果回存 `.local/projects/<pid>/`。
 - **「继续本次运行」会启动新一轮。** 系统分配新运行编号，重新装载已回存稿和选定材料，包括补充资料与说明，从待处理节点的入口开始。旧会话和临时文件不会恢复。
 - 在「运行详情」记录运行编号。按编号查 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。面板仅预览最近一次运行的最后 300 条事件，长期日志保留完整时间线。
-- 本机实测请按[外部测试包说明](src/tests/cases/foreground/README.md)操作。论文、案例和测试包均在仓库外。分享前先检查日志中的研究数据。详见[工作区与归档](docs/architecture/ARTIFACTS.md)。
+- 本机实测请按[外部测试包说明](src/tests/cases/foreground/README.md)操作。支持 ZIP 及已解压目录，`--run --collect` 在本机另存精简调试包。论文、案例和测试包均在仓库外。分享前先检查日志中的研究数据。详见[工作区与归档](docs/architecture/ARTIFACTS.md)。
 
 ## 定义和存储
 
@@ -35,7 +41,7 @@ npm run doctor
 | [workflows](harness/workflows) | 目标、计划字段与可选转换 |
 | [nodes](harness/nodes) | 输入、主稿、Agent 分工、联系人和唯一交卷人 |
 | [schemas](harness/schemas) | 前景清单、映射和证据结构 |
-| [tools](harness/tools) | 受限 MCP 业务操作及 openLCA |
+| [tools](harness/tools) | 独立 PDF 阅读工具及 openLCA |
 | [backend/lca](src/backend/lca) | 装配、调度、Pi 权限、控制服务及版本 |
 
 个人配置在 `.local/harness/`，常用提示在 `.local/prompts/`。Git 只跟踪本机目录中的[占位说明](.local/README.md)。请先备份旧项目，按资料用途导入。当前版本不自动迁移旧工作区，也不自动串联建模、计算、敏感性分析与报告。

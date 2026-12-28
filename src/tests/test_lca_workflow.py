@@ -54,6 +54,7 @@ def record(ref):
         process="P1",
         scenario="S1",
         direction="output",
+        exchange="waste",
         kind="waste",
         quantity=20,
         unit="kg",
@@ -65,6 +66,7 @@ def record(ref):
                 origin="source",
                 actor="normalize",
                 raw="20 kg",
+                inputs=[dict(name="原始污泥量", quantity=20, unit="kg")],
                 ref=ref + "#C17",
             )
         ],
@@ -74,7 +76,8 @@ def record(ref):
 def doc(ref):
     return dict(
         id="foreground",
-        type="foreground@1",
+        type="foreground@2",
+        reference_flow={"name": "污水处理", "quantity": 1, "unit": "m³"},
         context={"basis": "per m³"},
         coverage="complete",
         gaps=[],
@@ -131,7 +134,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
                 assert list(
                     (root / "workspace/projects/case/inputs").glob("*/foreground.json")
                 )
-        elif draft["type"] == "foreground@1":
+        elif draft["type"] == "foreground@2":
             if len(visits) == 2:
                 assert observed[0] == path.stat().st_ino
                 assert draft == doc(ids[0])
@@ -341,7 +344,7 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
 
     def driver(name, prompt, call):
         assert not (work / "stale").exists() and not (work / "old-link").exists()
-        assert str(work) in prompt and ".local" not in prompt
+        assert str(work) not in prompt and ".local" not in prompt and "S1" in prompt
         assert not (work / "sources" / hidden).exists()
         assert not call("read", source=hidden)["ok"]
         raw = work / "sources" / selected / "raw"
@@ -473,3 +476,36 @@ def test_older_parent_is_not_the_version_allocator(root):
     assert api.get(URL + "/history/foreground/v2").json() == doc(sid)
     assert api.get(URL).json()["history"]["foreground"][0]["parent"] == "v1"
     assert not (root / "workspace/projects/case/history/foreground/v2").exists()
+
+
+def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
+    visits = []
+
+    def driver(name, prompt, call):
+        visits.append(name)
+        draft = call("read")["data"]
+        if len(visits) == 1:
+            assert draft["type"] == "foreground@2"
+            revise(call, doc(sid))
+            assert not call("review", verdict="checked", note="编辑自签")["ok"]
+            assert call("send", to="reviewer", message="核对计量依据")["ok"]
+        elif name == "reviewer":
+            assert call(
+                "review", verdict="checked", note="原记录已核对", item_ids=["I17"]
+            )["ok"]
+            assert call("send", to="editor", message="请补充工序说明")["ok"]
+        else:
+            draft["context"]["notes"] = "补充工序"
+            revise(call, draft)
+            assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    sid = upload(api, b"synthetic")
+    state = execute(api, plan(sid, kind="sources"))
+    assert state["status"] == "committed"
+    archive = Project(root, "case")
+    receipt = archive.history("foreground")[0]
+    review = receipt["reviews"][0]
+    assert review["actor"] == "reviewer" and not review["same_revision"]
+    assert review["revision"] + 1 == receipt["revision"]
+    assert (archive.path / "records" / receipt["owner"] / "reviews.json").is_file()

@@ -129,7 +129,6 @@
                     "review": {
                       "enum": [
                         "pending",
-                        "verified",
                         "disputed"
                       ]
                     }

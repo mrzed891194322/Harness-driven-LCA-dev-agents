@@ -1,0 +1,454 @@
+{
+  "type": "object",
+  "properties": {
+    "type": {
+      "const": "foreground@1"
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "context": {
+      "type": "object"
+    },
+    "coverage": {
+      "enum": [
+        "complete",
+        "partial",
+        "no_data"
+      ]
+    },
+    "gaps": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      }
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "flow": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "process": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "scenario": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "direction": {
+                "enum": [
+                  "input",
+                  "output"
+                ]
+              },
+              "kind": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "quantity": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "unit": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "basis": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              },
+              "state": {
+                "enum": [
+                  "known",
+                  "unknown",
+                  "excluded",
+                  "not_applicable"
+                ]
+              },
+              "trace": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "fields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "pattern": "\\S"
+                      },
+                      "minItems": 1
+                    },
+                    "origin": {
+                      "enum": [
+                        "source",
+                        "tool",
+                        "derived",
+                        "inference",
+                        "assumption",
+                        "unsupported"
+                      ]
+                    },
+                    "actor": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S"
+                    },
+                    "ref": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S"
+                    },
+                    "raw": {},
+                    "formula": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S"
+                    },
+                    "review": {
+                      "enum": [
+                        "pending",
+                        "verified",
+                        "disputed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "fields",
+                    "origin",
+                    "actor"
+                  ],
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "origin": {
+                            "enum": [
+                              "source"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "origin"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "ref",
+                          "raw"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "origin": {
+                            "enum": [
+                              "tool"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "origin"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "ref"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "origin": {
+                            "enum": [
+                              "derived"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "origin"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "ref",
+                          "formula"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "origin": {
+                            "enum": [
+                              "inference"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "origin"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "ref",
+                          "reason"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "origin": {
+                            "enum": [
+                              "assumption",
+                              "unsupported"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "origin"
+                        ]
+                      },
+                      "then": {
+                        "required": [
+                          "reason"
+                        ]
+                      }
+                    }
+                  ]
+                },
+                "minItems": 1
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "id",
+              "flow",
+              "process",
+              "scenario",
+              "direction",
+              "kind",
+              "quantity",
+              "unit",
+              "basis",
+              "state",
+              "trace"
+            ],
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "known"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "quantity": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "\\S"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "state": {
+                      "enum": [
+                        "unknown",
+                        "excluded",
+                        "not_applicable"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "quantity": {
+                      "type": "null"
+                    }
+                  },
+                  "required": [
+                    "reason"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "type",
+    "id",
+    "context",
+    "coverage",
+    "gaps",
+    "data"
+  ],
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "coverage": {
+            "enum": [
+              "complete",
+              "partial"
+            ]
+          }
+        },
+        "required": [
+          "coverage"
+        ]
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "properties": {
+              "items": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "coverage": {
+            "enum": [
+              "complete"
+            ]
+          }
+        },
+        "required": [
+          "coverage"
+        ]
+      },
+      "then": {
+        "properties": {
+          "gaps": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "coverage": {
+            "enum": [
+              "partial",
+              "no_data"
+            ]
+          }
+        },
+        "required": [
+          "coverage"
+        ]
+      },
+      "then": {
+        "properties": {
+          "gaps": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "coverage": {
+            "enum": [
+              "no_data"
+            ]
+          }
+        },
+        "required": [
+          "coverage"
+        ]
+      },
+      "then": {
+        "required": [
+          "evidence"
+        ],
+        "properties": {
+          "data": {
+            "properties": {
+              "items": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

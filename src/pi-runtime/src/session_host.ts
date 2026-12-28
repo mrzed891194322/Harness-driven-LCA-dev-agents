@@ -32,7 +32,7 @@ import {
   runProviderLogout,
 } from "./auth_login.js";
 import { currentPeer, emitEvent, listPeers } from "./protocol.js";
-import { ActivityRelay, isHandoffTool } from "./activity.js";
+import { ActivityRelay, isHandoffTool, validationDiagnostic } from "./activity.js";
 import { shutdownPiSession } from "./lifecycle.js";
 import { PathGuard, type GuardRecord } from "./path_guard.js";
 import {
@@ -422,12 +422,28 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           if (roleTools && !roleTools.has(event.toolName)) {
             return { block: true, reason: "当前角色没有该工具的权限。" };
           }
+          if (roleTools && event.toolName === "mcp__file_reader__pdf_render" &&
+              !model.input?.includes("image")) {
+            return { block: true, reason: "当前模型未声明图片输入能力。请用 pdf_read 核对文字，缺图内数据时记录页码并请求补证。" };
+          }
           const input = event.input as Record<string, unknown>;
           const pathBlock = guard.onToolCall(event.toolName, input);
           if (pathBlock) return pathBlock;
           if (settle) return settle.onToolCall(event.toolName, input, () => ctx.abort());
           return undefined;
         });
+        if (roleTools) {
+          // Validator errors may occur before MCP execution. Remove the redundant
+          // argument echo from subsequent model requests, including restored turns.
+          pi.on("context", (event) => ({
+            messages: event.messages.map(message => {
+              if (message.role !== "toolResult" || !message.isError) return message;
+              return { ...message, content: message.content.map(part =>
+                part.type === "text" ? { ...part, text: validationDiagnostic(part.text) } : part
+              ) };
+            }),
+          }));
+        }
         // MCP may re-register tools after connect/reconnect; re-wrap prepareArguments.
         pi.on("mcp_servers_change", () => {
           if (sessionRef) {

@@ -40,3 +40,13 @@ test("audit tool pairs retain unabridged structured evidence but exclude binary 
   ]);
   assert.doesNotMatch(JSON.stringify(events), /private-|sensitive-key|secret-value/);
 });
+
+test("schema failures omit echoed patches, retaining path and corrective hint", () => {
+  const events: ActivityEvent[] = [];
+  const relay = new ActivityRelay("lca", event => events.push(event), true);
+  const text = 'Validation failed for tool "mcp__harness_control__edit":\n  - changes.3.value2: unknown field\n\nReceived arguments:\n' + "private-data".repeat(6000);
+  relay.handle({ type: "tool_execution_end", toolName: "mcp__harness_control__edit",
+    toolCallId: "call_2", result: { content: [{ type: "text", text }] }, isError: true });
+  assert.match(String(events[0].result), /changes.3.value2.*\n.*JSON Patch/);
+  assert.doesNotMatch(JSON.stringify(events), /private-data/);
+});

@@ -98,6 +98,9 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
             }:
                 raise ValueError("工作稿归属不匹配")
             writes[f"{prefix}/start.json"] = record
+            reviews = work._file(f"{prefix}/reviews.json")
+            if reviews.is_file():
+                writes[f"{prefix}/reviews.json"] = load_json(reviews)
             for path in sorted(work._file(f"{prefix}/edits").glob("*.json")):
                 if path.stem.isdecimal():
                     name = f"{prefix}/edits/{path.name}"

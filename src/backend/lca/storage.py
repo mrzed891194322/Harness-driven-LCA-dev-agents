@@ -321,6 +321,42 @@ class Project:
             )
             return {"data": updated, "revision": revision + 1}
 
+    def review(
+        self,
+        key: str,
+        owner: str,
+        revision: int,
+        actor: str,
+        *,
+        verdict: str,
+        note: str,
+        item_ids: list[str] | None = None,
+    ) -> Document:
+        """Record an observation on the exact draft, outside all editable JSON."""
+        with self._locked():
+            data, state = self._editable(key, owner, revision)
+            if item_ids:
+                rows = _rows(data)
+                if not set(item_ids).issubset(rows):
+                    raise ValueError("请先核对待复核的条目 ID。")
+                if len(rows) != len(data["data"]["items"]):
+                    raise ValueError("请先确保每个条目的 ID 唯一。")
+            record = {
+                "actor": actor,
+                "created_at": _now(),
+                "revision": revision,
+                "digest": state["digest"],
+                "verdict": verdict,
+                "note": note,
+                "scope": "items" if item_ids else "document",
+                "item_ids": item_ids or [],
+            }
+            relative = f"records/{safe_id(owner)}/reviews.json"
+            target = self._file(relative)
+            reviews = load_json(target) if target.exists() else []
+            self._commit({relative: [*reviews, record]})
+            return record
+
     def receipt(self, owner: str) -> Document | None:
         with self._locked():
             path = self._file(f"records/{safe_id(owner)}/receipt.json")
@@ -396,6 +432,16 @@ class Project:
                 "changes": _changes(base, data),
                 "metadata": metadata or {},
             }
+            reviews = self._file(f"records/{safe_id(owner)}/reviews.json")
+            if reviews.exists():
+                receipt["reviews"] = [
+                    {
+                        **entry,
+                        "same_revision": entry["revision"] == revision
+                        and entry["digest"] == state["digest"],
+                    }
+                    for entry in load_json(reviews)
+                ]
             writes: Document = {}
             if checkpoint:
                 writes[f"records/{owner}/checkpoint.json"] = data

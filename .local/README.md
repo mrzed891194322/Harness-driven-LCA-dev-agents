@@ -22,3 +22,5 @@
 宿主将本次所选材料装入 `workspace/projects/<pid>/`。这个工作区在每次启动前重建，请勿在其中长期存放资料。需要保留整个项目时，确认任务结束且已回存，再备份相应的 `projects/<pid>/`。分享前先检查日志、上下文和研究材料中的敏感内容，尤其不要发送整个 `.local/`。
 
 见[工作区与归档](../docs/architecture/ARTIFACTS.md)和[项目说明](../README.md)。
+
+使用前景试跑脚本的 `--collect` 选项后，`diagnostics/<pid>_<run_id>.zip` 保存筛选日志和调试摘要，正式交卷另含成果与回执。完整长期记录留在项目内。

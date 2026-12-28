@@ -117,22 +117,40 @@ function safeJson(value: unknown): string {
   }
 }
 
+/** Pi's argument validator repeats the entire patch on errors. Keep the diagnostic only. */
+export function validationDiagnostic(text: string): string {
+  if (!text.startsWith("Validation failed for tool ")) return text;
+  const reason = text.split("\n\nReceived arguments:", 1)[0].slice(0, 1600);
+  if (reason.includes("harness_control__edit")) {
+    return reason + '\n请按 JSON Patch 提交 changes，每项只用 op、path 和 value。';
+  }
+  if (reason.includes("harness_control__send")) {
+    return reason + '\n请写明接收人和要处理的具体问题。';
+  }
+  return reason;
+}
+
 /** Keep the tool response the model saw. Omit provider internals and binary attachments. */
-function auditResult(result: any): unknown {
+function auditResult(result: any, isError: boolean): unknown {
   if (!Array.isArray(result?.content)) {
-    return typeof result === "string" ? result : result?.message ?? null;
+    const value = typeof result === "string" ? result : result?.message ?? null;
+    return isError && typeof value === "string" ? validationDiagnostic(value) : value;
   }
   const parts = result.content.map((part: any) => {
     if (part?.type !== "text") return { type: part?.type ?? "unknown", omitted: true };
     const text = String(part.text ?? "");
-    // An MCP response may be a JSON object encoded as text. Parse it before
-    // applying key-based redaction, and keep ordinary text verbatim.
-    if (/^\s*[\[{]/.test(text)) {
-      try { return JSON.parse(text); } catch { /* unstructured text */ }
-    }
-    return text;
+    return parseAuditText(isError ? validationDiagnostic(text) : text);
   });
   return parts.length === 1 ? parts[0] : parts;
+}
+
+function parseAuditText(text: string): unknown {
+  // An MCP response may be a JSON object encoded as text. Parse it before
+  // applying key-based redaction, and keep ordinary text verbatim.
+  if (/^\s*[\[{]/.test(text)) {
+    try { return JSON.parse(text); } catch { /* unstructured text */ }
+  }
+  return text;
 }
 
 type SessionEventLike = {
@@ -184,7 +202,7 @@ export class ActivityRelay {
         kind: "tool_result",
         tool,
         tool_call_id: callId,
-        ...(this.captureTools ? { result: auditResult(ev.result) } : { args }),
+        ...(this.captureTools ? { result: auditResult(ev.result, Boolean(ev.isError)) } : { args }),
         summary: this.captureTools ? "" : resultSummary(ev.result),
         is_error: Boolean(ev.isError),
         ...(typeof ev.durationMs === "number" ? { duration_ms: Math.round(ev.durationMs) } : {}),

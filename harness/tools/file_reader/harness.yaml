@@ -1,0 +1,5 @@
+servers:
+  file_reader:
+    readonly_tools: [pdf_read, pdf_search, pdf_render]
+    tool_timeout_sec: 90
+    contract_version: 1

@@ -39,3 +39,9 @@ print(counts)
 「继续本次运行」会重建工作区、装载已回存的稿件并分配新运行编号。核对 `run_start.restart_of` 后，分别保留前后两次的日志。非正常退出时先确认最后一次成功回存，避免把新启动当成自动断点恢复。
 
 [工作区与归档](../../../../docs/architecture/ARTIFACTS.md) · [离线验证](constraints.md)
+
+## 调试包和长内容
+
+使用 `src/scripts/foreground_case.py --collect --project <pid> --run-id <run_id>` 导出指定轮次。不要将本地诊断包或真实原文加入 Git。调试包内日志经过筛选，缺原文时按序号在本机对照完整日志。
+
+排查资料调用时核对本轮别名、原始 ID 与 PDF 页码。检查 `next_offset`、`next_page`、图像提示、长稿分段和工作稿修订。读取失败与原件缺数据要分开记录。遇到旧版 Pi 行为先确认已重新构建并重启服务。

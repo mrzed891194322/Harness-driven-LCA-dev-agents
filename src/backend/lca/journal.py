@@ -60,6 +60,9 @@ class Journal:
             line = json.dumps(
                 entry, ensure_ascii=False, allow_nan=False, separators=(",", ":")
             )
+            # str.splitlines also recognises NEL and Unicode line/paragraph separators.
+            for ch in ("\x85", "\u2028", "\u2029"):
+                line = line.replace(ch, f"\\u{ord(ch):04x}")
             with self.path.open("a", encoding="utf-8") as stream:
                 stream.write(line + "\n")
                 stream.flush()

@@ -1,6 +1,6 @@
 # 复用或增加 Schema
 
-可用定义见 `harness/schemas/`。文件名 `<id>.json` 的名称部分用于节点 `output`。例如 `foreground` 对应 `foreground.json`，其数据内的 `type` 为 `foreground@1`。
+可用定义见 `harness/schemas/`。文件名 `<id>.json` 的名称部分用于节点 `output`。例如 `foreground` 对应 `foreground.json`，其数据内的 `type` 为 `foreground@2`。
 
 - 使用 JSON Schema Draft 2020-12。复用片段放在同一文件的 `$defs`，通过 `#/$defs/...` 引用。避免外部引用。
 - 先核对现有类型是否已能表达目标。研究假设、分工和角色写入范围分别属于计划和节点配置。改变交付格式才需要新的数据类型。
@@ -9,3 +9,9 @@
 - 新增合法、缺关键字段、错类型、缺依据和空结果样例。核对首版交付和载回修订。数量和单位分开保存，缺失不填零，保留原值、出处、推算输入和假设依据。
 
 目前的前置转换只生成前景清单。若自定义目标既不使用清单输入也不输出前景清单，不能直接引用该转换节点。
+
+## 前景清单
+
+非空交付需给出 `reference_flow` 的名称、数量和单位。每行用 `exchange` 标明对外交换、内部流、排放、废物或未知。已知量的最终单位不得写成日耗或小时流量，原始量写入 `trace.inputs`，由公式换算出总量。科学判断和缺口仍由人或 Agent 负责。旧版定义仅作输入检查。
+
+核签不得由作者填入 `trace.review`。岗位配置 `review: true` 后可读取主稿并用 `review` 记录意见。核对回执中的角色、修订号及 `same_revision`。

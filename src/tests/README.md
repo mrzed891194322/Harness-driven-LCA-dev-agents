@@ -15,8 +15,8 @@ npm run typecheck
 npm run build
 ```
 
-`test_lca_sources.py` 覆盖资料读取，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、资料用途、交接、重新运行和版本导出。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
+`test_lca_sources.py` 覆盖非 PDF 资料读取，`test_file_reader.py` 验证独立 PDF 服务，`test_lca_contract.py` 核对交付基准和旧稿修订，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、资料用途、交接、重新运行和版本导出。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
 
 ## 本机模型实测
 
-见[外部测试包说明](cases/foreground/README.md)。仓库提供通用脚本与合成用例，论文及真实案例单独保存。下载的压缩包请放在仓库外。正式运行后记下项目 ID 与运行编号，从 `.local/projects/<pid>/runs/<run_id>/logs.jsonl` 查工具结果、交接和交付。
+见[外部测试包说明](cases/foreground/README.md)。仓库提供通用脚本与合成用例，论文及真实案例单独保存。下载的 ZIP 或解压目录请放在仓库外。使用 `--run --collect` 生成单次回传包。正式运行后记下项目 ID 与运行编号，从 `.local/projects/<pid>/runs/<run_id>/logs.jsonl` 查工具结果、交接和交付。
