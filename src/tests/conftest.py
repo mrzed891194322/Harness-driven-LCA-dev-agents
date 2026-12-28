@@ -59,7 +59,7 @@ def _blocked(address: object) -> bool:
     if isinstance(address, (str, bytes)):
         path = address.decode() if isinstance(address, bytes) else address
         norm = Path(path).resolve().as_posix() if path else ""
-        if norm.endswith(".sock") and str(_LOCAL_RUN_SOCK_DIR) in norm:
+        if norm.endswith(".sock") and norm.startswith(_LOCAL_RUN_SOCK_DIR.as_posix() + '/'):
             return True
     return False
 

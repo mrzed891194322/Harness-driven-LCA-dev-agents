@@ -388,6 +388,9 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   const guardSink: { emit: ((record: GuardRecord) => void) | null } = { emit: null };
   const injectionSink: { emit: ((record: Record<string, unknown>) => void) | null } = { emit: null };
   const hooks = { guardMounted: false, firstRequestHook: false, firstRequestSeen: false };
+  const roleTools = spec.turn_context.engine === "lca"
+    ? new Set(spec.permission_policy.allowed_tools)
+    : null;
   const settlePolicy = settlePolicyOf(spec.turn_context);
   const settle = settlePolicy ? new SettleGuard(settlePolicy) : null;
   const secrets = knownSecrets(spec);
@@ -407,6 +410,10 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
     extensionFactories: [
       (pi) => {
         pi.on("tool_call", (event, ctx) => {
+          // MCP reconnects may register additional operations after session setup.
+          if (roleTools && !roleTools.has(event.toolName)) {
+            return { block: true, reason: "当前角色没有该工具的权限。" };
+          }
           const input = event.input as Record<string, unknown>;
           const pathBlock = guard.onToolCall(event.toolName, input);
           if (pathBlock) return pathBlock;
@@ -416,6 +423,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
         // MCP may re-register tools after connect/reconnect; re-wrap prepareArguments.
         pi.on("mcp_servers_change", () => {
           if (sessionRef) {
+            if (roleTools) sessionRef.setActiveToolsByName([...roleTools]);
             installArgCoerceOnSession(sessionRef);
             installGuardedReadToolsOnSession(sessionRef, guard, cwd);
           }
@@ -480,6 +488,12 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   await session.bindExtensions({});
   try {
     await assertMcpServersReady(session, spec);
+    if (roleTools) {
+      session.setActiveToolsByName([...roleTools]);
+      const active = new Set(session.getActiveToolNames());
+      const absent = [...roleTools].filter((name) => !active.has(name));
+      if (absent.length) throw new Error(`缺少已声明工具：${absent.join(", ")}`);
+    }
   } catch (error) {
     // Do not leave the servers that did start running behind a failed create.
     await shutdownPiSession(session);

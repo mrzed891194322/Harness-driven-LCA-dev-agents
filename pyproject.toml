@@ -5,6 +5,10 @@ description = "Harness-driven LCA orchestration agents"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+  "defusedxml>=0.7.1",
+  "jsonpatch>=1.33",
+  "openpyxl>=3.1.5",
+  "pypdf>=5.3",
   "fastapi>=0.115.0",
   "jsonschema>=4.26.0",
   "langgraph>=0.6",

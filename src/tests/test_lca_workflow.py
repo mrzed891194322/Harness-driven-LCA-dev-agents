@@ -1,0 +1,314 @@
+"""A real FastAPI → planning → queue → LangGraph → tools → history walk, without remote models."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import time
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile
+
+import pytest
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from openpyxl import Workbook
+
+from backend.lca.api import router
+from backend.lca.definitions import Catalog, validate
+from backend.lca.planning import Plan, resolve
+from backend.lca.runner import Runner
+from backend.lca.storage import Project
+
+ROOT = Path(__file__).resolve().parents[2]
+URL = "/api/lca/projects/case"
+
+
+@pytest.fixture
+def root(tmp_path):
+    shutil.copytree(
+        ROOT / "harness",
+        tmp_path / "harness",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    return tmp_path
+
+
+def client(root, driver=None):
+    app = FastAPI()
+    app.include_router(router(root, driver=driver))
+    return TestClient(app)
+
+
+def upload(api, raw, name="anything"):
+    r = api.post(URL + "/sources", params={"name": name}, content=raw)
+    assert r.status_code == 200, r.text
+    return r.json()["id"]
+
+
+def record(ref):
+    return dict(
+        id="I17",
+        flow="污泥",
+        process="P1",
+        scenario="S1",
+        direction="output",
+        kind="waste",
+        quantity=20,
+        unit="kg",
+        basis="B1",
+        state="known",
+        trace=[
+            dict(
+                fields=["quantity", "unit"],
+                origin="source",
+                actor="normalize",
+                raw="20 kg",
+                ref=ref + "#C17",
+            )
+        ],
+    )
+
+
+def doc(ref):
+    return dict(
+        id="foreground",
+        type="foreground@1",
+        context={"basis": "per m³"},
+        coverage="complete",
+        gaps=[],
+        data={"items": [record(ref)]},
+    )
+
+
+def revise(call, data):
+    assert call("edit", changes=[{"op": "replace", "path": "", "value": data}])["ok"]
+
+
+def plan(*ids, kind="external", **overrides):
+    return dict(
+        workflow="foreground",
+        input_kind=kind,
+        fields={"product": "污泥", "basis": "per m³"},
+        source_ids=list(ids),
+        **overrides,
+    )
+
+
+def execute(api, request):
+    response = api.post(URL + "/preview", json=request)
+    assert response.is_success, response.text
+    preview = response.json()
+    start = api.post(URL + "/start", json={**request, "token": preview["token"]})
+    assert start.is_success, start.text
+    for _ in range(200):
+        state = api.get(URL + "/run").json()
+        if state["status"] != "running":
+            return state
+        time.sleep(0.02)
+    raise AssertionError("worker did not stop")
+
+
+def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
+    visits = []
+    path = root / ".local/projects/case/current/foreground.json"
+    observed = []
+
+    def driver(name, prompt, call):
+        visits.append(name)
+        draft = call("read")["data"]
+        if name == "normalize":
+            assert "C17" in call("read", source=ids[0])["text"]
+            assert "20 kg" in call("read", source=ids[1])["text"]
+            assert "二" in call("read", source=ids[2])["text"]
+            revise(call, doc(ids[0]))
+            observed.append(path.stat().st_ino)
+        elif draft["type"] == "foreground@1":
+            if len(visits) == 2:
+                assert observed[0] == path.stat().st_ino
+                assert draft == doc(ids[0])
+                draft["data"]["items"][0]["quantity"] = "20 kg"
+                revise(call, draft)
+                refused = call("deliver")
+                assert refused["errors"][0]["path"] == "/data/items/0/quantity"
+                assert not Project(root, "case").history("foreground")
+                draft["data"]["items"][0]["quantity"] = 20
+            else:
+                draft["context"]["note"] = "revised"
+            revise(call, draft)
+        else:
+            assert call("read", input="inventory")["data"] == doc(ids[0])
+            draft["gaps"] = ["待确认候选"]
+            draft["data"]["items"] = [
+                dict(
+                    id="M17",
+                    inventory_id="I17",
+                    state="pending",
+                    reason="待核对地域",
+                    candidates=[],
+                    trace=[
+                        dict(
+                            fields=["state"],
+                            actor="editor",
+                            origin="tool",
+                            ref="query:1",
+                        )
+                    ],
+                )
+            ]
+            revise(call, draft)
+        assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    data = BytesIO()
+    book = Workbook()
+    book.active["C17"] = "20 kg"
+    book.create_sheet("more")["B1"] = "备注"
+    book.save(data)
+    ids = [
+        upload(api, data.getvalue(), "name.without.xlsx.suffix"),
+        upload(api, b"20 kg", "name.without.xlsx.suffix"),
+        upload(api, "二".encode(), "notes.txt"),
+    ]
+    req = plan(*ids)
+    pre = api.post(URL + "/preview", json=req).json()
+    assert [n["id"] for n in pre["nodes"]] == ["normalize-foreground", "foreground"]
+    assert (
+        api.post(
+            URL + "/start", json={**req, "token": pre["token"], "notes": "changed"}
+        ).status_code
+        == 400
+    )
+    assert execute(api, req)["status"] == "committed"
+    assert visits == ["normalize", "editor"]
+    assert api.get(URL + "/history/foreground/v1").json() == doc(ids[0])
+    new = execute(api, plan(kind="standard", mode="revise", base="v1"))
+    assert new["version"] == "v2"
+    assert visits == ["normalize", "editor", "editor"]
+    saved = path.read_bytes()
+    assert (
+        execute(
+            api,
+            {
+                "workflow": "mapping",
+                "fields": {"database": "test"},
+                "input_kind": "external",
+                "source_ids": ids,
+            },
+        )["status"]
+        == "committed"
+    )
+    assert visits[-2:] == ["normalize", "editor"]
+    assert saved == path.read_bytes()
+    project = api.get(URL).json()
+    assert project["history"]["foreground"][0]["parent"] == "v1"
+    assert len(project["history"]["foreground"]) == 2
+    assert project["history"]["mapping"][0]["metadata"]["inventory_version"].startswith(
+        "cp-"
+    )
+    zipdata = api.get(URL + "/history/foreground/v1/archive")
+    with ZipFile(BytesIO(zipdata.content)) as z:
+        assert set(z.namelist()) == {"foreground.json", "manifest.json"}
+        assert json.loads(z.read("foreground.json")) == doc(ids[0])
+
+
+def test_resume_does_not_repeat_conversion_and_keeps_paused_edits(root):
+    actors = []
+
+    def driver(name, prompt, call):
+        actors.append(name)
+        draft = call("read")["data"]
+        if name == "normalize":
+            revise(call, doc(sid))
+        elif len(actors) == 2:
+            assert call("pause", reason="缺少基准")["ok"]
+            return
+        else:
+            assert draft["context"]["basis"] == "fixed"
+            assert call("read", source=extra)["text"] == "receipt"
+        assert call("deliver")["ok"]
+
+    api = client(root, driver)
+    sid = upload(api, b"20 kg")
+    state = execute(api, plan(sid))
+    assert state["status"] == "waiting_input"
+    assert api.get(URL).json()["history"]["foreground"] == []
+    curr = api.get(URL).json()["current"]["foreground"]
+    curr["data"]["context"]["basis"] = "fixed"
+    assert api.put(URL + "/current/foreground", json=curr).is_success
+    assert not api.put(URL + "/current/foreground", json=curr).is_success
+    extra = upload(api, b"receipt")
+    r = Runner(root, "case", driver=driver)
+    resumed = r.launch(source_ids=[extra], notes="补充", background=False)
+    assert resumed["status"] == "committed", resumed
+    assert actors == ["normalize", "editor", "editor"]
+
+
+def test_choices_are_explicit_and_personal_definitions_resolve(root):
+    api = client(root)
+    s = upload(api, b"\x00unreadable", "../../any.foo")
+    assert not (root / "any.foo").exists()
+    assert api.post(URL + "/preview", json=plan(s, kind="standard")).status_code == 400
+    assert (
+        len(api.post(URL + "/preview", json=plan(s, kind="sources")).json()["nodes"])
+        == 1
+    )
+    assert len(api.post(URL + "/preview", json=plan(s)).json()["nodes"]) == 2
+    standard = upload(api, json.dumps(doc("origin")).encode(), "file.dat")
+    compiled = resolve(
+        root, Project(root, "case"), Plan(**plan(standard, kind="standard"))
+    )
+    assert not validate(
+        compiled["baseline"],
+        compiled["schemas"]["foreground"],
+        {"source_ids": [standard]},
+    )
+    assert (
+        api.post("/api/lca/prompts", json={"name": "常用", "text": "按湿基"}).json()[
+            "prompts"
+        ]["常用"]
+        == "按湿基"
+    )
+    loc = root / ".local/harness"
+    node = loc / "nodes/mine/node.yaml"
+    node.parent.mkdir(parents=True)
+    raw = {
+        "id": "mine",
+        "title": "个人节点",
+        "output": "foreground",
+        "entry": "writer",
+        "agents": {"writer": {"task": "核算", "write": ["foreground"]}},
+    }
+    node.write_text(yaml.safe_dump(raw))
+    (loc / "workflows").mkdir()
+    (loc / "workflows/mine.yaml").write_text("id: mine\ntitle: Mine\ntarget: mine\n")
+    assert Catalog(root).nodes["mine"].delivery.by == "writer"
+    raw["agents"]["worker"] = {"task": "test"}
+    node.write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError, match="唯一交卷人"):
+        Catalog(root)
+    node.unlink()
+    (loc / "workflows/mine.yaml").unlink()
+    (loc / "workflows/foreground.yaml").write_text("{}")
+    with pytest.raises(ValueError, match="冲突"):
+        Catalog(root)
+
+
+def test_structural_only_and_coverage(root):
+    fg = Catalog(root).schemas["foreground"]
+    data = doc("source")
+    item = data["data"]["items"][0]
+    item["quantity"] = 30  # inconsistent with raw text; a reviewer's concern
+    assert not validate(data, fg, {"source_ids": ["source"]})
+    assert validate(data, fg, {"source_ids": ["other"]})
+    item.update(quantity=None, state="unknown")
+    assert validate(data, fg)
+    item["reason"] = "missing"
+    data.update(coverage="partial", gaps=["quantity missing"])
+    assert not validate(data, fg)
+    data.update(coverage="no_data", data={"items": []})
+    assert validate(data, fg)
+    data["evidence"] = ["source#p2"]
+    assert not validate(data, fg)
+    assert validate(data, fg, {"conversion": True})

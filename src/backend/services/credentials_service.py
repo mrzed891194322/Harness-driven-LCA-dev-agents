@@ -365,6 +365,8 @@ def _oauth_has_refresh(entry: dict[str, Any]) -> bool:
 
 def _oauth_access_expired(entry: dict[str, Any]) -> bool:
     raw = entry.get("expires")
+    if raw is None:
+        return False
     try:
         expires_ms = float(raw)
     except (TypeError, ValueError):
@@ -732,7 +734,7 @@ def list_custom_endpoints(project_root: Path) -> list[dict[str, Any]]:
     sync_custom_profiles_into_pi_models(project_root)
     profiles = load_profiles(project_root)
     stored = load_pi_models(project_root)
-    providers = stored.get("providers") if isinstance(stored.get("providers"), dict) else {}
+    providers = stored["providers"] if isinstance(stored.get("providers"), dict) else {}
     rows: list[dict[str, Any]] = []
     covered: set[tuple[str, str]] = set()
 
@@ -745,7 +747,7 @@ def list_custom_endpoints(project_root: Path) -> list[dict[str, Any]]:
             continue
         provider = str(profile.get("provider") or "").strip()
         model_id = str(profile.get("model_id") or "").strip()
-        cfg = providers.get(provider) if isinstance(providers.get(provider), dict) else {}
+        cfg = providers[provider] if isinstance(providers.get(provider), dict) else {}
         rows.append(
             {
                 "profile_id": str(profile_id),

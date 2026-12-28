@@ -1,13 +1,18 @@
-# Tests (v5)
+# 离线验证
 
-Principle: clear everything, keep only what's needed, add slowly. Every test runs in temp dirs; nothing writes to the
-real `workspace/` (incl. `workspace/artifacts/plan/`), and live openLCA ports are blocked (`conftest.py`).
+在仓库根同步依赖并构建 Pi。请使用临时测试项目和本地模拟模型。
 
-- `uv run pytest src/tests` — `t_v5/` (host locks, YAML loading and `{{var}}` rendering, end-of-node decision,
-  graph flow, resume, write boundary, demo acceptance) + `t_harness/tools/control_openlca/test_write_guards.py`,
-  `test_readonly_scope.py` (openLCA project-category lock).
-- `npm run test -w @harness/pi-runtime` — `settle_guard` (nudges, max_rejections, turn/time limits) and `path_guard`
-  (write boundary, plan read-only).
-- `npm test -w @harness/web` — `/runs` select and model dropdown helpers.
+```bash
+uv sync
+npm install
+npm run build -w @harness/pi-runtime
+npm run doctor
+uv run --no-sync pytest -q
+npm run test:runtime
+npm test -w @harness/web
+node --test src/scripts/*.test.mjs
+npm run typecheck
+npm run build
+```
 
-What was deleted and why: `docs/ops/ISSUES.md` I-15.
+`test_lca_sources.py` 覆盖资料读取，`test_lca_storage.py` 验证共享工作稿、修订、回执与中断恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、资料用途、交接、续跑和版本导出。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。

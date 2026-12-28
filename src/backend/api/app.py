@@ -9,9 +9,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from backend.core.agents.assignment_models import (
@@ -27,6 +27,7 @@ from backend.core.runtime.model_profiles import (
     resolve_model_profile,
     upsert_local_profile,
 )
+from backend.lca.api import router as lca_router
 from backend.pi_client.process import close_shared_runtime, shared_runtime
 from backend.services.auth_login_service import (
     login_status,
@@ -52,26 +53,6 @@ from backend.services.diagnostics_service import (
     openlca_endpoint,
     save_openlca_port,
 )
-from backend.services.plan_form import (
-    DEFAULT_TEMPLATE_ID,
-    PlanFormConflict,
-    PlanFormError,
-    delete_reference,
-    import_plan_bytes,
-    list_references,
-    read_plan_document,
-    save_plan,
-    save_reference_note,
-    save_reference_type,
-    save_references,
-    apply_reference_types,
-    snapshot_previous_artifacts,
-    template_markdown,
-    MAX_PLAN_BYTES,
-    as_markdown,
-    PlanDocument,
-    parse_items,
-)
 from backend.services.project_paths import PROJECT_ROOT
 from backend.services.tutorial_browser import (
     TutorialPathError,
@@ -80,7 +61,6 @@ from backend.services.tutorial_browser import (
     tutorial_catalog,
 )
 from backend.settings import load_flat, normalize_gui_lang, upsert_flat
-from backend.workflow.results import Results
 
 
 def _web_origins() -> list[str]:
@@ -108,7 +88,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-_results = Results(PROJECT_ROOT)
+app.include_router(lca_router(PROJECT_ROOT))
 
 
 class CredentialUpdate(BaseModel):
@@ -150,28 +130,6 @@ class ProviderApiUpdate(BaseModel):
 
 class OpenLcaPortUpdate(BaseModel):
     port: int = Field(ge=1, le=65535)
-
-
-class PlanUpdate(BaseModel):
-    content: str | None = None
-    template_id: str = ""
-    items: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class WorkflowStart(BaseModel):
-    workflow: str = ""
-    plan: str = ""
-    template_id: str = ""
-    items: list[dict[str, Any]] = Field(default_factory=list)
-    references: list[dict[str, Any]] = Field(default_factory=list)
-
-
-class ReferenceNoteUpdate(BaseModel):
-    note: str = ""
-
-
-class ReferenceTypeUpdate(BaseModel):
-    type: str = "knowledge"
 
 
 class CustomEndpointDelete(BaseModel):
@@ -371,7 +329,7 @@ def _connected_models(project_root: Path) -> tuple[list[dict[str, str]], list[st
                     label=str(declared.get("name") or model_id).strip() or model_id,
                 )
             continue
-        models = catalog.get("models") if isinstance(catalog.get("models"), list) else []
+        models = catalog["models"] if isinstance(catalog.get("models"), list) else []
         for model in models:
             if not isinstance(model, dict):
                 continue
@@ -661,194 +619,6 @@ def remove_custom_endpoint(body: CustomEndpointDelete) -> dict[str, Any]:
     }
 
 
-@app.get("/api/results")
-def workflow_results() -> dict[str, Any]:
-    return _results.results()
-
-
-@app.get("/api/results/file")
-def workflow_result_file(path: str) -> dict[str, Any]:
-    try:
-        return _results.read_result_file(path)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="文件不存在") from exc
-
-
-@app.get("/api/results/archive")
-def workflow_result_archive() -> Response:
-    try:
-        payload = _results.archive_outputs()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return Response(
-        content=payload,
-        media_type="application/zip",
-        headers={"Content-Disposition": 'attachment; filename="lca-outputs.zip"'},
-    )
-
-
-
-
-def _workflow() -> Any:
-    global _workflow_service
-    if _workflow_service is None:
-        from backend.workflow.service import WorkflowService
-
-        _workflow_service = WorkflowService(PROJECT_ROOT)
-    return _workflow_service
-
-
-_workflow_service: Any = None
-
-
-@app.post("/api/workflow/start")
-def start_workflow(body: WorkflowStart) -> dict[str, Any]:
-    """Send the current editor text, or the saved plan on a restart."""
-    from backend.workflow.config import ConfigError, load_workflow
-
-    workflow = body.workflow
-    try:
-        wf, _ = load_workflow(_workflow().root, workflow)
-        if "plan" in body.model_fields_set:
-            plan = body.plan
-        elif body.items:
-            plan = as_markdown(PlanDocument(items=tuple(parse_items(body.items, require_valid=True))))
-        else:
-            plan = str(read_plan_document(_workflow().root, workflow=workflow).get("content") or "")
-        if not plan.strip():
-            raise PlanFormError("修订计划为空" if wf.plan_file.startswith("revise_plan.") else "请先填写或导入计划")
-        if len(plan.encode("utf-8")) > MAX_PLAN_BYTES:
-            raise PlanFormError("计划文档超过 2 MB")
-        if body.references:
-            apply_reference_types(PROJECT_ROOT, body.references)
-        return _workflow().start(workflow, plan_text=plan)
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except (ValueError, ConfigError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-@app.post("/api/workflow/stop")
-def stop_workflow() -> dict[str, str]:
-    try:
-        return _workflow().stop()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-class WorkflowResume(BaseModel):
-    workflow: str
-
-
-@app.post("/api/workflow/resume")
-def workflow_resume(body: WorkflowResume) -> dict[str, Any]:
-    from backend.workflow.config import ConfigError
-
-    try:
-        return _workflow().start(body.workflow, resume=True)
-    except (ValueError, ConfigError) as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-@app.get("/api/workflow/workflows")
-def workflow_workflows() -> dict[str, Any]:
-    return {"workflows": _workflow().workflows()}
-
-
-@app.get("/api/workflow/preview")
-def workflow_preview(workflow: str) -> dict[str, Any]:
-    """Read-only injection preview for /plan 预览执行 (no run, no writes). <plan> = the saved plan the run would write."""
-    try:
-        return _workflow().preview(workflow, plan_text=_saved_plan_text(workflow))
-    except Exception as exc:  # noqa: BLE001 - ConfigError / unknown workflow
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.post("/api/workflow/preview")
-def preview_draft(body: WorkflowStart) -> dict[str, Any]:
-    """Preview the exact unsaved text without overwriting the persisted plan."""
-    try:
-        return _workflow().preview(body.workflow, plan_text=body.plan)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-def _saved_plan_text(workflow: str) -> str:
-    return str(read_plan_document(_workflow().root, workflow=workflow).get("content") or "")
-
-
-@app.get("/api/workflow/agent-models")
-def workflow_agent_models() -> dict[str, Any]:
-    from backend.workflow import agent_models
-
-    return {"agents": agent_models.load(_workflow().root), "thinking_levels": list(agent_models.THINKING_LEVELS)}
-
-
-@app.post("/api/workflow/agent-models")
-def workflow_agent_models_save(body: dict[str, Any]) -> dict[str, Any]:
-    from backend.workflow import agent_models
-
-    try:
-        data = agent_models.save(_workflow().root, str(body.get("workflow") or ""), str(body.get("node") or ""),
-                                 str(body.get("agent") or ""), str(body.get("model") or ""),
-                                 str(body.get("thinking") or ""))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"agents": data}
-
-
-@app.get("/api/workflow/progress")
-def workflow_progress(after_seq: int = 0, run_id: str = "") -> dict[str, Any]:
-    """#1 structured activity stream: status + items after ``after_seq`` (``reset`` when run_id changed)."""
-    return _workflow().progress(after_seq, run_id)
-
-
-@app.get("/api/workflows")
-def workflows_list() -> dict[str, Any]:
-    """599ed0a workflow list shape: main = full-lca, revise = the workflow with start_rev: next, others demo."""
-    out = []
-    for w in _workflow().workflows():
-        mode = "revise" if w.get("start_rev") == "next" else "main" if w["id"] == "full-lca" else "demo"
-        out.append({"name": w["id"], "id": w["id"], "title": w.get("title") or w["id"], "mode": mode,
-                    "file": f"workflows/{w['id']}/workflow.yaml"})
-    out.sort(key=lambda w: {"main": 0, "revise": 1}.get(w["mode"], 2))
-    return {"workflows": out}
-
-
-@app.get("/api/workflow/status")
-def workflow_status() -> dict[str, Any]:
-    return _workflow().status()
-
-
-@app.get("/api/workflow/harness")
-def workflow_harness() -> dict[str, Any]:
-    """Read-only harness YAML (rules, agents, specs, workflows) with load errors."""
-    from backend.workflow.harness_view import harness_view
-
-    return harness_view(_workflow().root)
-
-
-@app.get("/api/workflow/events")
-def workflow_events(offset: int = 0) -> dict[str, Any]:
-    return _workflow().events(offset)
-
-
-@app.get("/api/workflow/nodes/{node}/feedback/{round_no}")
-def workflow_feedback(node: str, round_no: int) -> dict[str, Any]:
-    try:
-        return {"node": node, "round": round_no, "text": _workflow().feedback(node, round_no)}
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="反馈不存在") from exc
-
-
 @app.get("/api/tutorial/catalog")
 def read_tutorial_catalog() -> dict[str, Any]:
     return tutorial_catalog(PROJECT_ROOT)
@@ -873,164 +643,6 @@ def read_tutorial_asset(path: str) -> FileResponse:
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="asset not found") from exc
     return FileResponse(asset)
-
-
-@app.get("/api/plan")
-def read_plan(workflow: str = "full-lca") -> dict[str, Any]:
-    try:
-        return read_plan_document(PROJECT_ROOT, workflow=workflow)
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.put("/api/plan")
-def write_plan(body: PlanUpdate, workflow: str = "full-lca") -> dict[str, Any]:
-    try:
-        content = body.content
-        if content is None:
-            content = as_markdown(PlanDocument(items=tuple(parse_items(body.items, require_valid=True))))
-        save_plan(PROJECT_ROOT, content, workflow=workflow)
-        return {"status": "saved", **read_plan_document(PROJECT_ROOT, workflow=workflow)}
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/api/plan/template")
-def download_plan_template(template_id: str = DEFAULT_TEMPLATE_ID) -> Response:
-    if template_id != DEFAULT_TEMPLATE_ID:
-        raise HTTPException(status_code=404, detail="未知计划模板")
-    return Response(content=template_markdown(root=PROJECT_ROOT), media_type="text/markdown",
-                    headers={"Content-Disposition": 'attachment; filename="lca-plan.md"'})
-
-
-@app.get("/api/plan/templates")
-def plan_templates() -> dict[str, Any]:
-    return {"templates": [{"id": DEFAULT_TEMPLATE_ID, "title": "LCA 研究计划", "format": "markdown"}]}
-
-
-@app.get("/api/plan/templates/{template_id}")
-def plan_template_detail(template_id: str) -> dict[str, Any]:
-    if template_id != DEFAULT_TEMPLATE_ID:
-        raise HTTPException(status_code=404, detail="未知计划模板")
-    return {"id": template_id, "content": template_markdown(root=PROJECT_ROOT)}
-
-
-@app.post("/api/plan/import")
-async def import_plan(
-    file: UploadFile = File(...),
-    workflow: str = "full-lca",
-    overwrite: bool = False,
-) -> dict[str, Any]:
-    data = await file.read(MAX_PLAN_BYTES + 1)
-    try:
-        return import_plan_bytes(
-            PROJECT_ROOT,
-            workflow=workflow,
-            filename=file.filename or "",
-            data=data,
-            overwrite=overwrite,
-        )
-    except PlanFormConflict as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-
-@app.get("/api/references")
-def read_references() -> dict[str, Any]:
-    return {"files": list_references(PROJECT_ROOT)}
-
-
-@app.post("/api/references")
-async def upload_references(
-    files: list[UploadFile] = File(...),
-    paths: list[str] | None = Form(default=None),
-    types: list[str] | None = Form(default=None),
-) -> dict[str, Any]:
-    supplied = [item for item in (paths or []) if item is not None]
-    if supplied and len(supplied) != len(files):
-        raise HTTPException(status_code=400, detail="文件路径数量不匹配")
-    if types and len(types) != len(files):
-        raise HTTPException(status_code=400, detail="文件类型数量不匹配")
-    uploads: list[tuple[str, bytes]] = []
-    for index, item in enumerate(files):
-        name = supplied[index] if supplied else (item.filename or "")
-        uploads.append((name, await item.read()))
-    try:
-        saved = save_references(PROJECT_ROOT, uploads, types)
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"status": "saved", "saved": saved, "files": list_references(PROJECT_ROOT)}
-
-
-@app.put("/api/references/{name:path}/type")
-def write_reference_type(name: str, body: ReferenceTypeUpdate, ref_type: str = "") -> dict[str, Any]:
-    try:
-        item = save_reference_type(
-            PROJECT_ROOT,
-            name,
-            body.type,
-            current_type=ref_type or None,
-        )
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="file not found") from exc
-    return {"status": "saved", "file": item, "files": list_references(PROJECT_ROOT)}
-
-
-@app.put("/api/references/{name:path}/note")
-def write_reference_note(name: str, body: ReferenceNoteUpdate, ref_type: str = "") -> dict[str, Any]:
-    try:
-        item = save_reference_note(PROJECT_ROOT, name, body.note, ref_type=ref_type or None)
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="file not found") from exc
-    return {"status": "saved", "file": item, "files": list_references(PROJECT_ROOT)}
-
-
-@app.delete("/api/references/{name:path}")
-def remove_reference(name: str, ref_type: str = "") -> dict[str, Any]:
-    try:
-        delete_reference(PROJECT_ROOT, name, ref_type=ref_type or None)
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=404, detail="file not found") from exc
-    return {"status": "deleted", "files": list_references(PROJECT_ROOT)}
-
-
-
-class FixedKnowledgeUpdate(BaseModel):
-    enabled: bool = True
-
-
-@app.get("/api/input/fixed-knowledge")
-def read_fixed_knowledge() -> dict[str, Any]:
-    from backend.workflow.input_copy import load_fixed_knowledge_enabled
-
-    return {"enabled": load_fixed_knowledge_enabled(PROJECT_ROOT)}
-
-
-@app.put("/api/input/fixed-knowledge")
-def write_fixed_knowledge(body: FixedKnowledgeUpdate) -> dict[str, Any]:
-    from backend.workflow.input_copy import save_fixed_knowledge_enabled
-
-    enabled = save_fixed_knowledge_enabled(PROJECT_ROOT, body.enabled)
-    return {"status": "saved", "enabled": enabled}
-
-
-@app.post("/api/revise/previous")
-def revise_previous_snapshot() -> dict[str, Any]:
-    """Copy workspace/artifacts (excluding plan/) into staging previous/ (D25)."""
-    if _workflow().running:
-        raise HTTPException(status_code=409, detail="运行进行中，不能保存上一轮产物")
-    try:
-        result = snapshot_previous_artifacts(PROJECT_ROOT, PROJECT_ROOT / "workspace")
-    except PlanFormError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return {"status": "saved", **result, "files": list_references(PROJECT_ROOT)}
 
 
 @app.get("/api/settings/env")

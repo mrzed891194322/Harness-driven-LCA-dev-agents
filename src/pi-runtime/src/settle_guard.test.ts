@@ -398,3 +398,19 @@ test("handoff abort is requested once, independent of tool name/summary; next se
   assert.equal(aborts, 2);
   g.clear();
 });
+
+test("LCA role reminder never assigns repair work or grants delivery", async () => {
+  let lines = 0;
+  const g = new SettleGuard({
+    ...policy,
+    nudge_text: "请仅使用 send 或 pause。",
+    rejections_file: "/x/rejections",
+  }, () => false, () => lines);
+  g.begin(() => {});
+  lines++;
+  const reject = await g.beforeSettle();
+  assert.equal(reject?.continue, true);
+  assert.doesNotMatch(reject?.entries?.[0].content, /编排者|deliver|派遣/);
+  assert.equal((await g.beforeSettle())?.entries?.[0].content, "请仅使用 send 或 pause。");
+  g.clear();
+});

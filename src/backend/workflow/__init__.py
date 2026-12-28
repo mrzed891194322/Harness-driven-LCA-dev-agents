@@ -1,4 +1,4 @@
-"""harness workflow engine: outer node queue + inner LangGraph agent graph (see docs/architecture/WORKFLOW_DESIGN.md)."""
+"""Disable external tracing before loading LangGraph."""
 from __future__ import annotations
 
 import os

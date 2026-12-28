@@ -80,8 +80,8 @@ def check(
     if not isinstance(version, dict) or version.get("version") != PROTOCOL_VERSION:
         return False, "pi-runtime 协议版本不匹配"
     info = info if isinstance(info, dict) else {}
-    sessions = info.get("sessions") if isinstance(info.get("sessions"), list) else []
-    connections = info.get("connections") if isinstance(info.get("connections"), list) else []
+    sessions = info["sessions"] if isinstance(info.get("sessions"), list) else []
+    connections = info["connections"] if isinstance(info.get("connections"), list) else []
     return True, (
         f"可用（pid {info.get('pid')}，mode={info.get('mode')}，"
         f"连接 {max(len(connections) - 1, 0)}，会话 {len(sessions)}）"

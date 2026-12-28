@@ -5,7 +5,7 @@ import re
 import runpy
 import shutil
 
-from tests.t_workflow.conftest import REPO
+from tests.conftest import PROJECT_ROOT as REPO
 
 CAT = "202606-harness-agent-LCA"
 USERS = [

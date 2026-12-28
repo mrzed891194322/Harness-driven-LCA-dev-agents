@@ -1,0 +1,186 @@
+"""Read selected evidence by its contents, independently of the workflow choice.
+
+Source files stay byte-for-byte intact. The text projection is for inspection,
+not conversion into LCA records. Unsupported formats can still be read by Pi.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from io import BytesIO
+from pathlib import Path
+from zipfile import ZipFile, is_zipfile
+
+from defusedxml.ElementTree import fromstring
+from openpyxl import load_workbook
+from pypdf import PdfReader
+
+# This is an expansion budget for the optional Office text preview, not a file
+# type, row count, sheet count or upload restriction.
+_MAX_OFFICE_EXPANSION = 128 * 1024 * 1024
+
+
+def _xlsx(raw: bytes) -> str:
+    """Show both formula and cached value. Never run code or recalculate."""
+    formulas = load_workbook(BytesIO(raw), read_only=True, keep_links=False)
+    try:
+        values = load_workbook(
+            BytesIO(raw), read_only=True, keep_links=False, data_only=True
+        )
+        try:
+            lines = []
+            for sheet in formulas.worksheets:
+                cache = values[sheet.title]
+                # Exporters sometimes report A1:A1 even for populated sheets.
+                for view in (sheet, cache):
+                    view.reset_dimensions()
+                actual = sheet.iter_rows(max_row=1048576)
+                cached = cache.iter_rows(max_row=1048576, values_only=True)
+                lines.append(f"[工作表 {sheet.title}]")
+                for row, row_values in zip(actual, cached, strict=True):
+                    for cell, value in zip(row, row_values, strict=True):
+                        if cell.value is None:
+                            continue
+                        source = getattr(cell.value, "text", cell.value)
+                        item = json.dumps(source, default=str, ensure_ascii=False)
+                        if cell.data_type == "f":
+                            item += " cached=" + json.dumps(
+                                value, default=str, ensure_ascii=False
+                            )
+                        lines.append(f"[{sheet.title}!{cell.coordinate}] {item}")
+            return "\n".join(lines)
+        finally:
+            values.close()
+    finally:
+        formulas.close()
+
+
+def _docx(archive: ZipFile) -> str:
+    """Include tables in paragraph order. Paragraph numbers are per XML part."""
+    body = "word/document.xml"
+    sections = [body] + sorted(
+        name
+        for name in archive.namelist()
+        if name.startswith(
+            ("word/header", "word/footer", "word/footnotes", "word/endnotes")
+        )
+        and name.endswith(".xml")
+    )
+    lines: list[str] = []
+    for section in sections:
+        root = fromstring(archive.read(section), forbid_dtd=True)
+        for i, paragraph in enumerate(root.iterfind(".//{*}p"), 1):
+            text = []
+            for child in paragraph.iter():
+                tag = child.tag.rsplit("}", 1)[-1]
+                if tag == "t":
+                    text.append(child.text or "")
+                elif tag in {"br", "cr", "tab"}:
+                    text.append("\t" if tag == "tab" else "\n")
+            if text:
+                lines.append(f"[{section}#P{i}] " + "".join(text))
+    return "\n".join(lines)
+
+
+def _pdf(raw: bytes) -> tuple[str, bool]:
+    pdf = PdfReader(BytesIO(raw))
+    if pdf.is_encrypted and not pdf.decrypt(""):
+        return "PDF 受密码保护，请提供已解锁的副本。", False
+    pages, found = [], False
+    for i, page in enumerate(pdf.pages, 1):
+        text = page.extract_text() or ""
+        if text.strip():
+            found = True
+        else:
+            text = "本页未提取到文字，需核对原页或补充 OCR。"
+        pages.append(f"[p.{i}]\n{text}")
+    return "\n".join(pages), found
+
+
+def _text(raw: bytes) -> str | None:
+    if raw.startswith((b"\xff\xfe\0\0", b"\0\0\xfe\xff")):
+        encodings = ("utf-32",)
+    elif raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        encodings = ("utf-16",)
+    elif b"\0" in raw:
+        return None
+    else:
+        encodings = ("utf-8-sig", "gb18030")
+    for encoding in encodings:
+        try:
+            decoded = raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if all(ch >= " " or ch in "\t\n\r\f" for ch in decoded):
+            return decoded
+    return None
+
+
+def _preview(raw: bytes) -> tuple[str, str, bool]:
+    fmt = "binary"
+    try:
+        if raw.lstrip().startswith(b"%PDF-"):
+            fmt = "pdf"
+            text, supported = _pdf(raw)
+            return fmt, text, supported
+        if is_zipfile(BytesIO(raw)):
+            with ZipFile(BytesIO(raw)) as archive:
+                names = set(archive.namelist())
+                if (
+                    sum(item.file_size for item in archive.infolist())
+                    > _MAX_OFFICE_EXPANSION
+                ):
+                    return (
+                        "archive",
+                        "解压内容超出预览预算，请分批提供资料或查看原件。",
+                        False,
+                    )
+                if "xl/workbook.xml" in names:
+                    fmt = "xlsx"
+                    return fmt, _xlsx(raw), True
+                if "word/document.xml" in names:
+                    fmt = "docx"
+                    return fmt, _docx(archive), True
+        elif (text := _text(raw)) is not None:
+            return "text", text, True
+    except Exception as exc:
+        # Third-party parsers raise many format-specific errors. A failed
+        # preview is not evidence that the original contains no observations.
+        return (
+            fmt,
+            f"无法解析资料（{type(exc).__name__}），请核对原件或提供可读副本。",
+            False,
+        )
+    return (
+        fmt,
+        "未提供该二进制格式的文字预览，请读取已授权的原件或提供可读副本。",
+        False,
+    )
+
+
+def read_source(source: dict, offset: int = 0, limit: int = 16000) -> dict:
+    """Return a page of Unicode text with evidence locators and a resumable offset."""
+    if type(offset) is not int or offset < 0 or type(limit) is not int or limit <= 0:
+        raise ValueError("offset must be nonnegative and limit positive")
+    path = Path(source["path"])
+    if path.is_symlink() or path.resolve() != path.absolute():
+        raise ValueError("unsafe source path")
+    raw = path.read_bytes()
+    if source.get("sha256") and source["sha256"] != hashlib.sha256(raw).hexdigest():
+        raise ValueError("资料在绑定后发生变化，请重新确认输入。")
+    fmt, text, supported = _preview(raw)
+    if not text.strip():
+        supported, text = False, "没有可预览的文字，请核对原件。"
+    stop = offset + limit
+    return {
+        "id": source["id"],
+        "name": source["name"],
+        "note": source.get("note", ""),
+        "format": fmt,
+        "supported": supported,
+        "text": text[offset:stop],
+        "offset": offset,
+        "next_offset": stop if stop < len(text) else None,
+        "total": len(text),
+    }

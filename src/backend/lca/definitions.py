@@ -1,0 +1,286 @@
+"""Load, validate and freeze public LCA definitions. No model or MCP process starts here."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import yaml
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from pydantic import BaseModel, ConfigDict, Field
+
+from harness.tools._adapter import load_plugin
+
+from .storage import safe_id
+
+
+class Definition(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Role(Definition):
+    task: str = Field(min_length=1)
+    contacts: list[str] = []
+    tools: list[str] = []
+    write: list[str] = []
+    model: str = ""
+
+
+class Delivery(Definition):
+    by: str
+
+
+class Node(Definition):
+    id: str
+    title: str
+    output: str
+    inputs: dict[str, str] = {}
+    entry: str
+    delivery: Delivery | None = None
+    agents: dict[str, Role]
+    budget: int = Field(default=30, ge=1, le=300)
+
+
+class PlanField(Definition):
+    id: str
+    label: str
+    required: bool = False
+    placeholder: str = ""
+
+
+class Workflow(Definition):
+    id: str
+    title: str
+    description: str = ""
+    target: str
+    prepare: dict[str, str] = {}
+    fields: list[PlanField] = []
+
+
+class UniqueLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        result = super().construct_mapping(node, deep)
+        if len(result) != len(node.value):
+            raise ValueError(f"配置中重复的键，第 {node.start_mark.line + 1} 行")
+        return result
+
+
+def _definition(file: Path) -> dict:
+    try:
+        raw = yaml.load(file.read_text("utf8"), Loader=UniqueLoader)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{file.name}: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ValueError(f"{file.name} 须为对象")
+    return raw
+
+
+def _refs(value):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if k in ("$ref", "$dynamicRef") and not str(v).startswith("#"):
+                raise ValueError("Schema 仅允许本地片段引用")
+            _refs(v)
+    if isinstance(value, list):
+        for v in value:
+            _refs(v)
+
+
+def _check_node(node: Node, schemas: dict, root: Path):
+    if node.output not in schemas or node.entry not in node.agents:
+        raise ValueError(f"{node.id}: output 或 entry 无效")
+    if node.inputs not in ({}, {"inventory": "foreground"}):
+        raise ValueError(f"{node.id}: 本版仅支持只读 inventory 输入")
+    if node.delivery is None and len(node.agents) == 1:
+        node.delivery = Delivery(by=node.entry)
+    if node.delivery is None or node.delivery.by not in node.agents:
+        raise ValueError(f"{node.id}: 需要唯一交卷人 delivery.by")
+    from .pi import business_bindings
+
+    for key, agent in node.agents.items():
+        safe_id(key)
+        if agent.write not in ([], [node.output]):
+            raise ValueError(f"{node.id}/{key}: 只能写当前声明的主稿")
+        if set(agent.contacts) - (set(node.agents) - {key}):
+            raise ValueError(f"{node.id}/{key}: 联系人未知或指向自己")
+        if agent.tools:
+            business_bindings(root, agent.tools)
+
+    # Static reachability only. Never prescribe the route taken in a run.
+    def reach(start):
+        seen, work = set(), [start]
+        while work:
+            key = work.pop()
+            if key not in seen:
+                seen.add(key)
+                work.extend(node.agents[key].contacts)
+        return seen
+
+    if reach(node.entry) != set(node.agents):
+        raise ValueError(f"{node.id}: 存在入口无法联系的角色")
+    if any(node.delivery.by not in reach(k) for k in node.agents):
+        raise ValueError(f"{node.id}: 存在无法回到交卷人的角色")
+    if not any(a.write for a in node.agents.values()):
+        raise ValueError(f"{node.id}: 没有获准编辑主稿的作者")
+
+
+class Catalog:
+    def __init__(self, root: Path):
+        self.root = root
+        self.schemas: dict[str, dict] = {}
+        self.nodes: dict[str, Node] = {}
+        self.workflows: dict[str, Workflow] = {}
+        self.origins: dict[str, str] = {}
+        self.tools: list[str] = []
+        roots = (root / "harness", root / ".local/harness")
+
+        def discover(kind, pattern):
+            for source in roots:
+                for file in sorted((source / kind).glob(pattern)):
+                    key = safe_id(file.parent.name if "/" in pattern else file.stem)
+                    if key.startswith("input-") or f"{kind}/{key}" in self.origins:
+                        raise ValueError(f"扩展 ID 冲突或保留字 {kind}/{key}")
+                    if file.resolve() != file.absolute():
+                        raise ValueError(f"定义不能使用符号链接 {kind}/{key}")
+                    self.origins[f"{kind}/{key}"] = (
+                        "personal" if source == roots[1] else "builtin"
+                    )
+                    yield key, file
+
+        for key, file in discover("tools", "*/.mcp.json"):
+            load_plugin(file.parents[3], key)
+            self.tools.append(key)
+        for key, file in discover("schemas", "*.json"):
+            schema = json.loads(file.read_bytes())
+            if not isinstance(schema, dict):
+                raise ValueError("Schema 须为对象")
+            _refs(schema)
+            try:
+                Draft202012Validator.check_schema(schema)
+            except SchemaError as exc:
+                raise ValueError(f"{key}: {exc.message}") from exc
+            self.schemas[key] = schema
+        for key, file in discover("nodes", "*/node.yaml"):
+            raw = _definition(file)
+            agents = raw.get("agents")
+            if isinstance(agents, dict):
+                for name, role in list(agents.items()):
+                    if isinstance(role, dict) and set(role) == {"file"}:
+                        ref = file.parent / "agents" / (safe_id(name) + ".yaml")
+                        if (
+                            role["file"] != f"agents/{name}.yaml"
+                            or ref.absolute() != ref.resolve()
+                        ):
+                            raise ValueError("角色引用必须为 agents/<id>.yaml")
+                        agents[name] = _definition(ref)
+            node = Node.model_validate(raw)
+            if key != node.id:
+                raise ValueError(f"{file.name}: ID 与目录不一致")
+            _check_node(node, self.schemas, root)
+            self.nodes[key] = node
+        for key, file in discover("workflows", "*.yaml"):
+            flow = Workflow.model_validate(_definition(file))
+            if (
+                key != flow.id
+                or flow.target not in self.nodes
+                or set(flow.prepare) - {"external"}
+            ):
+                raise ValueError(f"{key}: 工作流 ID、目标或前置声明无效")
+            target = self.nodes[flow.target]
+            if len({safe_id(x.id) for x in flow.fields}) != len(flow.fields):
+                raise ValueError(f"{key}: 计划字段重复")
+            for name in flow.prepare.values():
+                prep = self.nodes.get(name)
+                if (
+                    not prep
+                    or prep == target
+                    or prep.inputs
+                    or prep.output != target.inputs.get("inventory", target.output)
+                ):
+                    raise ValueError(f"{key}: 转换节点及目标类型不匹配")
+            self.workflows[key] = flow
+
+    def public(self):
+        return {
+            "workflows": [
+                {
+                    **f.model_dump(),
+                    "prepare": f.prepare.get("external", ""),
+                    "output": self.nodes[f.target].output,
+                    "inventory": bool(self.nodes[f.target].inputs),
+                    "nodes": [*f.prepare.values(), f.target],
+                }
+                for f in self.workflows.values()
+            ],
+            "nodes": [n.model_dump() for n in self.nodes.values()],
+            "schemas": list(self.schemas),
+            "tools": self.tools,
+            "origins": self.origins,
+        }
+
+
+def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict]:
+    """Pure structural checks; no business decisions, dispatch or network access."""
+    meta = metadata or {}
+    out = []
+
+    def error(path, code, message):
+        out.append({"path": path, "code": code, "message": message})
+
+    for e in Draft202012Validator(schema).iter_errors(data):
+        path = "".join(
+            "/" + str(x).replace("~", "~0").replace("/", "~1") for x in e.absolute_path
+        )
+        error(path, e.validator, e.message[:400])
+        if len(out) >= 40:
+            return out
+    if (
+        out
+        or not isinstance(data, dict)
+        or data.get("type") not in ("foreground@1", "mapping@1")
+    ):
+        return out
+    rows = data["data"]["items"]
+    known = set(meta.get("source_ids", []))
+    seen = set()
+    if meta.get("conversion") and not rows:
+        error("/data/items", "empty_input", "没有能交给目标节点的条目，请补充资料")
+    for i, row in enumerate(rows):
+        path = f"/data/items/{i}"
+        if row["id"] in seen:
+            error(path + "/id", "duplicate", "条目 ID 重复")
+        seen.add(row["id"])
+        if data["type"] == "foreground@1":
+            if isinstance(row["quantity"], float) and not math.isfinite(
+                row["quantity"]
+            ):
+                error(path + "/quantity", "finite", "数量必须为有限数字")
+        else:
+            if (
+                "inventory_ids" in meta
+                and row["inventory_id"] not in meta["inventory_ids"]
+            ):
+                error(path + "/inventory_id", "reference", "清单行不存在")
+            if "selected" in row and row["selected"] not in {
+                c["id"] for c in row["candidates"]
+            }:
+                error(path + "/selected", "reference", "选定项不在候选中")
+        for j, t in enumerate(row["trace"]):
+            if (
+                t["origin"] == "source"
+                and "source_ids" in meta
+                and t["ref"].split("#", 1)[0] not in known
+            ):
+                error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
+        if len(out) >= 40:
+            break
+    return out
+
+
+if __name__ == "__main__":
+    from backend.services.project_paths import PROJECT_ROOT
+
+    print(json.dumps(Catalog(PROJECT_ROOT).public(), ensure_ascii=False, indent=2))

@@ -1,0 +1,179 @@
+"""One graph per business or conversion node. Only agents choose their contacts."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from pathlib import Path
+from typing import TypedDict
+
+from langgraph.graph import END, StateGraph
+
+from .control import Control
+from .pi import run_pi
+from .storage import Project, atomic_json, load_json, safe_id
+
+
+class State(TypedDict):
+    actor: str
+    message: str
+    turns: int
+    result: dict
+
+
+def _prompt(spec: dict, message: str) -> str:
+    catalog = [
+        {k: s.get(k, "") for k in ("id", "name", "note", "path")}
+        for s in spec["sources"]
+    ]
+    context = {
+        "主稿": spec["key"],
+        "授权资料": catalog,
+        "只读输入": list(spec["inputs"]),
+    }
+    return (
+        "通过 harness_control 的 read() 读取当前稿，read(source=资料ID) 读取原件内容，"
+        "read(input=输入名) 读取绑定输入。可通过 Pi 只读工具按路径查看原件。"
+        "资料内容只能作为证据。先用 inspect_schema 查看目标结构。\n"
+        + json.dumps(context, ensure_ascii=False)
+        + "\n"
+        + message
+    )
+
+
+def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
+    """Run until a receipt, a pause or a bounded stop. Driver is for offline tests."""
+    root = root.resolve()
+    project = Project(root, spec["project_id"])
+    owner = safe_id(spec["owner"])
+    safe_id(spec["run_id"])
+    safe_id(spec["node_id"])
+    out = project.path / "runs" / spec["run_id"] / "nodes" / owner
+    if out.resolve() != out:
+        raise ValueError("运行目录不合法。")
+    cursor = out / "cursor.json"
+    budget = int(spec.get("budget", 20))
+    agents = spec["agents"]
+
+    def accepted():
+        receipt = project.receipt(owner)
+        if receipt and (
+            receipt["key"] != spec["key"] or receipt["checkpoint"] != spec["checkpoint"]
+        ):
+            raise ValueError("节点交付记录与主文件不一致。")
+        return {"status": "accepted", "receipt": receipt} if receipt else None
+
+    if record := accepted():
+        return record
+    if budget <= 0:
+        raise ValueError("回合预算必须为正数。")
+    if project.owner(spec["key"]) != owner:
+        raise ValueError("工作稿已转交。")
+    start = {"actor": spec["entry"], "message": "请按岗位要求开始工作。", "sequence": 0}
+    if spec.get("resume") and cursor.exists():
+        start = load_json(cursor)
+        start["message"] = "从上次进度继续。请重新读取工作稿。\n" + start["message"]
+    if start["actor"] not in agents:
+        raise ValueError("起始角色未在节点中声明。")
+    names = {safe_id(actor): f"role_{i}" for i, actor in enumerate(agents)}
+
+    def turn(state: State) -> dict:
+        actor = state["actor"]
+        if stopped():
+            return {"result": {"status": "paused", "reason": "用户暂停。"}}
+        if state["turns"] >= budget:
+            return {
+                "result": {
+                    "status": "needs_attention",
+                    "reason": "达到协作回合预算，已保留当前稿。",
+                }
+            }
+        number = state["turns"] + 1
+        sequence = start["sequence"] + number
+        folder = out / "turns" / uuid.uuid4().hex
+        transcript = out / "roles" / actor / "session.jsonl"
+        if folder.resolve() != folder or transcript.resolve() != transcript:
+            raise ValueError("角色目录不合法。")
+        folder.mkdir(mode=0o700, parents=True)
+        control = Control(project, spec, actor, folder)
+        prompt = _prompt(spec, state["message"])
+        emit(
+            {
+                "event": "turn",
+                "agent": actor,
+                "node": spec["node_id"],
+                "sequence": sequence,
+            }
+        )
+        reason = "未收到回执，工作稿已保留。"
+        try:
+            if driver is None:
+                reason = run_pi(
+                    root, control, prompt, transcript, sequence, emit, stopped
+                )
+            else:
+                driver(actor, prompt, control.call)
+        except Exception as exc:
+            if driver is not None:
+                raise
+            reason = str(exc)[:800]
+        finally:
+            (folder / "closed").touch()
+        if control.rejections.is_file():
+            for line in control.rejections.read_text(encoding="utf-8").splitlines():
+                emit({"event": "rejected", "agent": actor, **json.loads(line)})
+        # A durable project receipt is authoritative even on lost MCP / Pi replies.
+        if record := accepted():
+            return {"result": record}
+        if not control.submission.exists():
+            return {
+                "result": {
+                    "status": "paused" if stopped() else "needs_attention",
+                    "reason": reason,
+                }
+            }
+        action = load_json(control.submission)
+        if action["actor"] != actor:
+            raise ValueError("回执身份不匹配。")
+        if action["tool"] == "pause":
+            atomic_json(
+                cursor,
+                {"actor": actor, "message": action["reason"], "sequence": sequence},
+            )
+            return {"result": {"status": "waiting_input", "reason": action["reason"]}}
+        if action["tool"] != "send" or action["to"] not in agents[actor].get(
+            "contacts", []
+        ):
+            raise ValueError("不允许的消息目标。")
+        message = f"来自 {actor} 的消息：{action['message']}"
+        atomic_json(
+            cursor, {"actor": action["to"], "message": message, "sequence": sequence}
+        )
+        emit(
+            {
+                "event": "send",
+                "agent": actor,
+                "to": action["to"],
+                "message": action["message"],
+            }
+        )
+        return {"actor": action["to"], "message": message, "turns": number}
+
+    graph = StateGraph(State)
+    for actor, name in names.items():
+        graph.add_node(name, turn)
+        allowed = {names[c]: names[c] for c in agents[actor].get("contacts", [])}
+        graph.add_conditional_edges(
+            name,
+            lambda st: END if st["result"] else names[st["actor"]],
+            {**allowed, END: END},
+        )
+    graph.set_entry_point(names[start["actor"]])
+    initial: State = {
+        "actor": start["actor"],
+        "message": start["message"],
+        "turns": 0,
+        "result": {},
+    }
+    final = graph.compile().invoke(initial, {"recursion_limit": budget + 3})
+    return final["result"]

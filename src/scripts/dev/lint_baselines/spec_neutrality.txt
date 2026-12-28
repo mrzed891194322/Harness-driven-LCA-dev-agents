@@ -1,1 +1,0 @@
-# rel:literal:count (harness-arch-v6 extension literals still in host code)

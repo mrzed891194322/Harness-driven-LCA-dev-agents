@@ -1,0 +1,393 @@
+"""Offline LangGraph with deterministic roles and the real protected tool controller."""
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+from backend.lca.control import Control
+from backend.lca.pi import business_bindings, launch_spec
+from backend.lca.runtime import run_node
+from backend.lca.storage import Project, atomic_json
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def task(tmp_path):
+    def role(contacts, write=True):
+        return {
+            "contacts": contacts,
+            "prompt": "测试岗位",
+            "write": ["inventory"] if write else [],
+            "model": "provider/model",
+            "tools": [],
+        }
+
+    spec = {
+        "run_id": "run-1",
+        "owner": "run-1--0",
+        "node_id": "target",
+        "project_id": "test",
+        "schema": {
+            "type": "object",
+            "required": ["quantity"],
+            "properties": {"quantity": {"type": "number"}},
+        },
+        "sources": [],
+        "inputs": {"other": {"source": "immutable"}},
+        "metadata": {},
+        "key": "inventory",
+        "delivery": {"by": "C"},
+        "entry": "C",
+        "checkpoint": False,
+        "agents": {
+            "C": role(["A", "D"]),
+            "A": role(["B"]),
+            "B": role(["C"]),
+            "D": role(["C"], False),
+        },
+    }
+    project = Project(tmp_path, spec["project_id"])
+    project.start(spec["key"], spec["owner"], {"quantity": "20 kg"})
+    return project, spec
+
+
+def fix(call):
+    assert call("edit", changes=[{"op": "replace", "path": "/quantity", "value": 20}])[
+        "ok"
+    ]
+
+
+def test_self_repair_no_auto_dispatch(tmp_path, task):
+    project, spec = task
+    visits = []
+    events = []
+
+    def actor(name, prompt, call):
+        visits.append(name)
+        assert call("inspect_schema")["schema"] == spec["schema"]
+        assert not call("deliver", candidate="bogus")["ok"]
+        assert not call("deliver")["ok"]
+        assert call("read")["data"]["quantity"] == "20 kg"
+        assert call("validate")["valid"] is False
+        rejected = call("deliver")
+        assert not rejected["accepted"]
+        assert rejected["errors"][0]["path"] == "/quantity"
+        assert not project.receipt(spec["owner"])
+        fix(call)
+        assert call("deliver")["accepted"]
+        assert not call("edit", changes=[{"op": "remove", "path": "/quantity"}])["ok"]
+
+    out = run_node(tmp_path, spec, events.append, lambda: False, driver=actor)
+    assert out["status"] == "accepted"
+    assert visits == ["C"] and len(project.history("inventory")) == 1
+    assert run_node(tmp_path, spec, events.append, lambda: False, driver=actor) == out
+    assert visits == ["C"]
+
+
+def test_agent_selected_contacts_and_resume(tmp_path, task):
+    project, spec = task
+    visits = []
+
+    def actor(name, prompt, call):
+        visits.append(name)
+        call("read")
+        if visits == ["C"]:
+            assert not call("deliver")["ok"]
+            assert not call("send", to="B", message="非联系人")["ok"]
+            assert call("send", to="A", message="请核查")["ok"]
+        elif name == "A":
+            assert "请核查" in prompt
+            assert not call("deliver")["ok"]
+            assert call("send", to="B", message="请修改")["ok"]
+        elif name == "B" and len(visits) == 3:
+            assert call("pause", reason="单位待补充")["ok"]
+        elif name == "B":
+            assert "单位待补充" in prompt
+            fix(call)
+            assert call("send", to="C", message="已修改")["ok"]
+        else:
+            assert call("deliver")["accepted"]
+
+    result = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=actor)
+    assert result["status"] == "waiting_input"
+    assert not project.receipt(spec["owner"])
+    spec["resume"] = True
+    result = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=actor)
+    assert visits == ["C", "A", "B", "B", "C"]
+    assert result["status"] == "accepted"
+
+
+def test_stops_without_receipt_and_limited_budget(tmp_path, task):
+    project, spec = task
+    output = run_node(
+        tmp_path, spec, lambda e: None, lambda: False, driver=lambda *_: None
+    )
+    assert output["status"] == "needs_attention"
+
+    def actor(name, prompt, call):
+        assert call("send", to="D" if name == "C" else "C", message="please verify")[
+            "ok"
+        ]
+
+    spec["budget"] = 2
+    output = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=actor)
+    assert output["status"] == "needs_attention"
+    assert not project.receipt(spec["owner"])
+
+
+def test_read_only_role_and_stale_delivery(tmp_path, task):
+    project, spec = task
+    reader = Control(project, spec, "D", tmp_path)
+    assert not reader.call("edit", changes=[])["ok"]
+    assert not reader.call("deliver")["ok"]
+    assert not reader.call("read", source="../other-project")["ok"]
+    assert reader.call("read", input="other")["data"] == spec["inputs"]["other"]
+    author = Control(project, spec, "C", tmp_path)
+    author.call("read")
+    fix(writer_for_test(project, spec, tmp_path))
+    assert not author.call("deliver")["ok"]
+    author.call("read")
+    assert author.call("deliver")["accepted"]
+
+
+def writer_for_test(project, spec, path):
+    writer = Control(project, spec, "A", path)
+    writer.call("read")
+    return writer.call
+
+
+def test_launch_scope_and_business_tools(tmp_path, task):
+    project, spec = task
+    c = Control(project, spec, "D", tmp_path)
+    launch = launch_spec(tmp_path, c, tmp_path / "agent", tmp_path / "session", 1)
+    assert set(launch.mcp_bindings) == {"harness_control"}
+    assert launch.permission_policy.allowed_write_globs == []
+    assert set(launch.permission_policy.allowed_tools) == {
+        "mcp__harness_control__" + action
+        for action in ["inspect_schema", "read", "validate", "pause", "send"]
+    }
+    assert "deliver" not in launch.turn_context["settle"]["nudge_text"]
+    assert business_bindings(tmp_path, []) == {}
+    plug = tmp_path / ".local/harness/tools/extra"
+    plug.mkdir(parents=True)
+    atomic_json(plug / ".mcp.json", {"mcpServers": {"extra": {"command": "example"}}})
+    (plug / "harness.yaml").write_text(
+        "servers:\n  extra:\n    readonly_tools: [find]\n"
+    )
+    assert set(business_bindings(tmp_path, ["extra.find"])) == {"extra"}
+    for invalid in [
+        "extra.write",
+        "extra.*",
+        "extra.find.extra",
+        "harness_control.deliver",
+    ]:
+        with pytest.raises(ValueError):
+            business_bindings(tmp_path, [invalid])
+
+
+def test_database_queries_cannot_access_local_import_files():
+    binding = business_bindings(ROOT, ["control_openlca.query_descriptors"])
+    env = binding["control_openlca"]["env"]
+    assert env["WORKFLOW_READ_GLOBS"] == env["WORKFLOW_WRITE_GLOBS"] == "[]"
+    for operation in ("preflight_import_lci", "get_import_operation", "import_lci"):
+        with pytest.raises(ValueError):
+            business_bindings(ROOT, [f"control_openlca.{operation}"])
+
+
+def test_real_stdio_control_reject_then_correct(tmp_path, task):
+    """No model or external service. This starts the same local MCP process Pi uses."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    project, spec = task
+    ctx = tmp_path / "context.json"
+    atomic_json(ctx, {"root": str(tmp_path), "actor": "C", "spec": spec})
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "backend.lca.control"],
+        env={
+            "LCA_TURN_CONTEXT": str(ctx),
+            "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)]),
+        },
+    )
+
+    async def check():
+        async with stdio_client(params) as (rd, wr), ClientSession(rd, wr) as client:
+            await client.initialize()
+            names = {t.name for t in (await client.list_tools()).tools}
+            assert "deliver" in names and "edit" in names
+            assert not (await client.call_tool("read", {})).is_error
+            assert (await client.call_tool("deliver", {})).is_error
+            assert not (tmp_path / "accepted.json").exists()
+            assert not (
+                await client.call_tool(
+                    "edit",
+                    {"changes": [{"op": "replace", "path": "/quantity", "value": 20}]},
+                )
+            ).is_error
+            out = await client.call_tool("deliver", {})
+            assert not out.is_error
+            assert json.loads(out.content[0].text)["accepted"] is True
+
+    asyncio.run(check())
+    assert project.receipt(spec["owner"])["version"] == "v1"
+
+
+@pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
+def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
+    """Use a local SSE fixture as the model. Pi, MCP, file I/O and the graph are real."""
+    import shutil
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import backend.lca.pi as adapter
+    from backend.lca.definitions import Catalog
+    from backend.pi_client.process import PiRuntimeClient
+
+    project, spec = task
+    raw = project.path / "sources/F1/raw"
+    raw.parent.mkdir(parents=True)
+    raw.write_text("permitted evidence")
+    hidden = project.path / "sources/F2/raw"
+    hidden.parent.mkdir(parents=True)
+    hidden.write_text("unselected evidence")
+    spec["sources"] = [{"id": "F1", "name": "notes.txt", "path": str(raw)}]
+    # Start the actual search MCP for discovery only. Never call a live database.
+    shutil.copytree(ROOT / "harness", tmp_path / "harness")
+    (tmp_path / "pyproject.toml").touch()
+    (tmp_path / "config.toml").touch()
+    search = Catalog(tmp_path).nodes["mapping"].agents["search"].tools
+    addon = tmp_path / ".local/harness/tools/extra"
+    addon.mkdir(parents=True)
+    (addon / "server.py").write_text(
+        "from mcp.server import MCPServer\n"
+        'app = MCPServer("extra")\n'
+        '@app.tool()\ndef lookup() -> str:\n    return "local result"\n'
+        '@app.tool()\ndef reset() -> str:\n    return "write tool"\n'
+        "app.run()\n"
+    )
+    atomic_json(
+        addon / ".mcp.json",
+        {
+            "mcpServers": {
+                "extra": {"command": sys.executable, "args": [str(addon / "server.py")]}
+            }
+        },
+    )
+    (addon / "harness.yaml").write_text(
+        "servers:\n  extra:\n    readonly_tools: [lookup]\n    write_tools: [reset]\n"
+    )
+    spec["agents"]["A"].update(
+        model="fixture", contacts=["C"], tools=[*search, "extra.lookup"]
+    )
+    turns = []
+    ctl = "mcp__harness_control__"
+    calls = [
+        ("read", {"path": str(raw)}),
+        ("read", {"path": str(hidden)}),
+        (ctl + "send", {"to": "A", "message": "核对原始资料"}),
+        ("mcp__extra__lookup", {}),
+        (ctl + "send", {"to": "C", "message": "请处理计量单位"}),
+        (ctl + "read", {}),
+        (ctl + "deliver", {}),
+        (
+            ctl + "edit",
+            {"changes": [{"op": "replace", "path": "/quantity", "value": 20}]},
+        ),
+        (ctl + "deliver", {}),
+    ]
+
+    class Endpoint(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+            sequence = len(turns)
+            turns.append(body)
+            name, args = calls[min(sequence, len(calls) - 1)]
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            delta = {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "index": 0,
+                        "id": f"call_{sequence}",
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": json.dumps(args),
+                        },
+                    }
+                ],
+            }
+            for content, finish in ((delta, None), ({}, "tool_calls")):
+                packet = {
+                    "id": f"fixture-{sequence}",
+                    "object": "chat.completion.chunk",
+                    "created": 1,
+                    "model": "fixture",
+                    "choices": [
+                        {"index": 0, "delta": content, "finish_reason": finish}
+                    ],
+                }
+                self.wfile.write(("data: " + json.dumps(packet) + "\n\n").encode())
+            self.wfile.write(b"data: [DONE]\n\n")
+
+    # Isolated model catalog, API endpoint and auth directory, never the shared runtime.
+    monkeypatch.setenv("PI_RUNTIME_MOCK", "0")
+    monkeypatch.setenv("PI_MCP_CREATE_ATTEMPTS", "1")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    (tmp_path / "src").symlink_to(ROOT / "src", target_is_directory=True)
+    runtime = PiRuntimeClient(ROOT, private=True)
+    monkeypatch.setattr(adapter, "shared_runtime", lambda root: runtime)
+    with ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            atomic_json(
+                tmp_path / ".local/model_profiles.json",
+                {
+                    "fixture": {
+                        "provider": "loopback",
+                        "api_type": "openai-completions",
+                        "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                        "model_id": "fixture",
+                    }
+                },
+            )
+            spec["agents"]["C"]["model"] = "fixture"
+            result = run_node(tmp_path, spec, lambda e: None, lambda: False)
+        finally:
+            runtime.close()
+            server.shutdown()
+    assert result["status"] == "accepted", result
+    assert len(turns) == len(calls)
+    assert "permitted evidence" in str(turns[1])
+    assert "unselected evidence" not in str(turns)
+    assert "permitted evidence" not in str(turns[3])
+    assert "local result" in str(turns[4])
+    assert "permitted evidence" in str(turns[5])  # C's own transcript was restored.
+    assert "/quantity" in turns[7]["messages"][-1]["content"]
+    assert project.version("inventory", "v1")["quantity"] == 20
+    common = {
+        "read",
+        *(
+            ctl + t
+            for t in ("read", "edit", "send", "inspect_schema", "validate", "pause")
+        ),
+    }
+    for i, body in enumerate(turns):
+        if i in (3, 4):
+            wanted = (
+                common
+                | {"mcp__extra__lookup"}
+                | {"mcp__" + t.replace(".", "__") for t in search}
+            )
+        else:
+            wanted = common | {ctl + "deliver"}
+        assert {t["function"]["name"] for t in body["tools"]} == wanted
