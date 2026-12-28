@@ -9,4 +9,4 @@
 | 维护者 | [三层职责](architecture/DESIGN.md) · [节点间交接](architecture/WORKFLOW_DESIGN.md) · [共享主稿与版本](architecture/ARTIFACTS.md) |
 | 工具开发者 | [MCP 权限](architecture/MCP_TOOLS.md) · [Pi 上下文](architecture/PI_SESSION_INJECTION.md) |
 
-本版内置前景清单和背景映射，每次选择一个业务目标。用户明确选择外部数据时才在目标前加转换节点。更早的实现记录和工作流模板可在提交 `2eb0421` 中查阅。已有用户成果应先备份再按输入用途导入。
+本版内置前景清单和背景映射，每次选择一个业务目标。默认将资料直接交给目标节点，也可显式绑定标准清单。更早的实现记录和工作流模板可在提交 `2eb0421` 中查阅。已有用户成果应先备份再按输入用途导入。

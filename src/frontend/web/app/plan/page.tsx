@@ -11,14 +11,12 @@ import { DatabaseField, useOpenLcaDatabase } from "../../components/plan/databas
 import { PlanTemplateActions } from "../../components/plan/plan-template-actions";
 import { basePath, message, Notice, NodePath, request, Roles, send, useText, Workspace } from "../../components/workspace";
 import {
-  activePlan, allSourceIds, canResume, draftKey, initialPlan, planNodes,
+  activePlan, canResume, draftKey, hasStandardInput, inputChoices, localTime, planNodes,
+  restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
 
 type Context = { project: Project; catalog: Catalog };
-
-// Set to false to restore revision mode. Existing revision drafts remain stored.
-const REVISION_LOCKED = true;
 
 function Setup({ project, catalog }: Context) {
   const t = useText();
@@ -33,9 +31,14 @@ function Setup({ project, catalog }: Context) {
   const [files, setFiles] = useState(project.sources);
   const [busy, setBusy] = useState(false);
   const workflow = catalog.workflows.find(item => item.id === workflowId) || catalog.workflows[0];
+  // Bookmarks from older builds can still point to a specific revision.
+  if (REVISION_LOCKED && query.has("base")) return <div className="lca-stack">
+    <p role="status">{revisionLockMessage(t)}</p>
+    <Link href="/results">{t("查看历史版本", "View saved versions")} →</Link>
+    <Link href="/plan">{t("新建任务", "Create a task")} →</Link>
+  </div>;
   if (!workflow) return <Notice error={t("当前没有可用的工作流。", "No workflows available.")} />;
   const versions = project.history[workflow.output] || [];
-  const externalBase = !workflow.inventory && workflow.prepare;
   const id = draftKey(project.project_id, workflow.id, mode, base);
 
   const settings = <aside className="lca-stack plan-settings" aria-label={t("工作流设置", "Workflow settings")}>
@@ -52,16 +55,16 @@ function Setup({ project, catalog }: Context) {
             {t("新建", "Create")}
           </button>
           <button type="button" role="radio" aria-checked={mode === "revise"} disabled={REVISION_LOCKED}
-            title={REVISION_LOCKED ? t("修订功能暂时锁定", "Revision mode is temporarily locked") : undefined}
+            title={REVISION_LOCKED ? revisionLockMessage(t) : undefined}
             onClick={() => {
               if (REVISION_LOCKED) return;
               setMode("revise"); setBase(versions[0]?.version ?? "");
             }}>{t("修订", "Revise")}</button>
         </div>
+        {REVISION_LOCKED && <small>{revisionLockMessage(t)}</small>}
         {mode === "revise" && <label className="lca-field">{t("修订起点", "Baseline")}
           <select value={base} onChange={e => setBase(e.target.value)}>
-            {!base && !externalBase && <option value="">{t("尚无正式版本", "No versions saved")}</option>}
-            {externalBase && <option value="">{t("外部资料", "External data")}</option>}
+            {!base && <option value="">{t("尚无正式版本", "No versions saved")}</option>}
             {versions.map(v => <option key={v.version} value={v.version}>{v.version}</option>)}
           </select>
         </label>}
@@ -70,7 +73,7 @@ function Setup({ project, catalog }: Context) {
     </aside>;
 
   return <div className="plan-layout">
-    {mode === "revise" && !base && !externalBase ?
+    {mode === "revise" && !base ?
       <div className="lca-split plan-editor plan-split">
         {settings}
         <p>{t("请先保存一个正式版本，或使用新建模式。", "Save a version before revising, or create a new document.")}</p>
@@ -89,22 +92,17 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const t = useText();
   const router = useRouter();
   const [plan, setPlan] = useState(() => {
-    let saved: Partial<Plan> = {};
-    try { saved = JSON.parse(localStorage.getItem(storageId) || "{}") ?? {}; } catch { /* start with an empty plan */ }
-    const draft = initialPlan(workflow, mode, base, saved);
-    if (REVISION_LOCKED) {
-      draft.mode = "new";
-      delete draft.base;
-      draft.input_kind = initialPlan(workflow, "new", "", { input_kind: draft.input_kind }).input_kind;
-    }
-    draft.source_ids = allSourceIds(project.sources, draft.source_ids, draft.input_kind === "standard");
+    let raw: string | null = null;
+    try { raw = localStorage.getItem(storageId); } catch { /* local storage unavailable */ }
+    const draft = restorePlan(workflow, mode, base, raw);
+    draft.source_ids = selectedSourceIds(project.sources, draft);
     return draft;
   });
   const [step, setStep] = useState(0);
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState("");
   const [draftError, setDraftError] = useState("");
-  const nodes = planNodes(catalog, workflow, plan);
+  const nodes = planNodes(catalog, workflow);
   const path = basePath(project);
   const usesDatabase = workflow.inventory && workflow.fields.some(field => field.id === "database");
   const connection = useOpenLcaDatabase(usesDatabase);
@@ -130,22 +128,22 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     return () => controller.abort();
   }, [base, path, workflow]);
 
-  const labels = [t("计划", "Plan"), t("输入资料", "Inputs"), "智能体设置", t("确认并运行", "Review")];
+  const labels = [t("计划", "Plan"), t("输入资料", "Inputs"), t("智能体设置", "Agents"), t("确认并运行", "Review")];
   const icons = [BookOpen, Database, Users, Eye];
   const mapping = workflow.inventory;
   const kindLabels = {
-    sources: t("原始资料，作为研究证据", "Source material as evidence"),
-    external: t("外部数据，先转换为标准清单", "External data to normalize"),
-    standard: mapping ? t("标准前景清单或已交付版本", "Standard JSON or a saved inventory")
-      : base ? t("修订选定版本，可附加证据", "Revise the baseline with optional evidence")
-      : t("上传标准清单 JSON", "Upload standard inventory JSON"),
+    sources: t("直接使用资料", "Use sources directly"),
+    standard: t("复用标准清单", "Reuse standard inventory"),
   };
+  const versions = mapping ? project.history.foreground ?? [] : [];
+  const selected = plan.inventory ? "version/" + plan.inventory : plan.primaryId ? "file/" + plan.primaryId : "";
+  const choices = inputChoices(workflow);
 
-  function update(patch: Partial<Plan>, files = project.sources) {
+  function update(patch: Partial<PlanDraft>, files = project.sources) {
     const next = { ...plan, ...patch };
-    next.source_ids = allSourceIds(files, next.source_ids, next.input_kind === "standard");
+    next.source_ids = selectedSourceIds(files, next);
     setPreview(undefined); setError(""); setPlan(next);
-    try { localStorage.setItem(storageId, JSON.stringify(next)); setDraftError(""); }
+    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 2 })); setDraftError(""); }
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }
 
@@ -158,7 +156,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     latestPlan.current = next;
     setPlan(next);
     setPreview(undefined);
-    try { localStorage.setItem(storageId, JSON.stringify(next)); setDraftError(""); }
+    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 2 })); setDraftError(""); }
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }, [usesDatabase, baselineReady, busy, connectedDatabase, storageId, plan]);
 
@@ -166,16 +164,22 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     if (busy || (start && !preview)) return;
     setError(""); setBusy(true);
     try {
-      // Send the existing source_ids field so older backends also receive every file.
+      // Send only the sources in this preview, even when every file was selected.
       const currentProject = await request<Project>(path);
-      const sourceIds = allSourceIds(currentProject.sources, plan.source_ids, plan.input_kind === "standard");
+      const sourceIds = selectedSourceIds(currentProject.sources, plan);
       setFiles(currentProject.sources);
       if (start && JSON.stringify(sourceIds) !== JSON.stringify(plan.source_ids)) {
         setPlan(prev => ({ ...prev, source_ids: sourceIds }));
         throw new Error(t("输入资料已变化，请重新预览。", "Input files changed. Preview the task again."));
       }
-      const body = activePlan({ ...plan, source_ids: sourceIds }, workflow, nodes);
-      delete body.all_sources;
+      const current = { ...plan, source_ids: sourceIds };
+      if (!hasStandardInput(current, currentProject.history.foreground ?? [])) {
+        setStep(1);
+        throw new Error(mapping
+          ? t("请选择一份标准 JSON 或本项目已交付的前景清单。", "Choose a standard JSON file or a saved foreground inventory in this project.")
+          : t("请选择一份标准 JSON 作为主清单。", "Choose a standard JSON file as the primary inventory."));
+      }
+      const body = activePlan(current, workflow, nodes);
       if (REVISION_LOCKED) {
         body.mode = "new";
         delete body.base;
@@ -244,19 +248,38 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
         </label>
       </>}
       <div className="plan-input-panel" hidden={step !== 1}>
-        <Sources path={path} files={project.sources} primaryId={plan.source_ids[0]} onBusy={setBusy}
-          primary={plan.input_kind === "standard" && (mapping ? !plan.inventory : !base)}
+        <div className="lca-actions plan-input-options">
+          {choices.map(kind => <button key={kind} type="button" aria-pressed={plan.input_kind === kind}
+            onClick={() => {
+              if (kind !== plan.input_kind) update({ input_kind: kind, inventory: undefined, primaryId: undefined });
+            }}>{kindLabels[kind]}</button>)}
+          {plan.input_kind === "standard" ? <label className="plan-inventory-picker">
+            {t("前景清单来源", "Foreground inventory")}
+            <select value={selected} onChange={event => {
+              const value = event.target.value;
+              update({
+                inventory: value.startsWith("version/") ? value.slice(8) : undefined,
+                primaryId: value.startsWith("file/") ? value.slice(5) : undefined,
+              });
+            }}>
+              <option value="">{t("请选择主清单", "Select a primary inventory")}</option>
+              {versions.length > 0 && <optgroup label={t("项目内已交付的前景清单", "Saved foreground inventories")}>
+                {versions.map(v => <option key={v.version} value={"version/" + v.version}>{v.version} · {localTime(v.created_at)}</option>)}
+              </optgroup>}
+              {project.sources.length > 0 && <optgroup label={t("已上传文件（请选择标准 JSON）", "Uploaded files (choose standard JSON)")}>
+                {project.sources.map(file => <option key={file.id} value={"file/" + file.id}>{file.name} · {file.id}</option>)}
+              </optgroup>}
+            </select>
+          </label> : <small>{t("本次仅由目标节点读取所选资料，可混合使用个人表格、文献和文本。", "The target node reads your selected files directly. You can combine spreadsheets, papers and text.")}</small>}
+        </div>
+        <Sources path={path} files={project.sources} primaryId={plan.primaryId} onBusy={setBusy}
+          standard={plan.input_kind === "standard"} selectedIds={plan.source_ids}
+          onSelect={ids => update({ source_ids: ids, all_sources: ids.length === project.sources.length })}
           onUpload={added => {
             const all = [...new Map([...project.sources, ...added].map(file => [file.id, file])).values()];
             setFiles(all);
-            const previous = plan.source_ids;
-            const currentPrimary = project.sources.find(file => file.id === previous[0]);
-            // If earlier uploads contained no JSON, use the first uploaded JSON as the primary inventory.
-            const chooseJson = plan.input_kind === "standard" && currentPrimary && !/\.json$/i.test(currentPrimary.name)
-              && added.some(file => /\.json$/i.test(file.name));
-            update({ source_ids: chooseJson ? [] : previous }, all);
+            update({ source_ids: [...plan.source_ids, ...added.map(file => file.id)] }, all);
           }}
-          onPrimary={id => update({ source_ids: [id, ...plan.source_ids.filter(source => source !== id)] })}
           onAnnotate={saved => {
             setFiles(project.sources.map(file => file.id === saved.id ? saved : file));
             setPreview(undefined);
@@ -267,9 +290,16 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
         <NodePath nodes={preview.nodes.map(node => node.title || node.id)} />
         <dl className="lca-data">
           <dt>{t("主文件", "Output")}</dt><dd>{preview.output}</dd>
-          <dt>{t("起点", "Input")}</dt><dd>{kindLabels[plan.input_kind]} {plan.base} {mapping && plan.input_kind === "standard" && plan.inventory}</dd>
-          <dt>{t("资料", "Sources")}</dt>
-          <dd>{plan.source_ids.map(id => project.sources.find(file => file.id === id)?.name).join(" · ") || "—"}</dd>
+          <dt>{t("起点", "Input")}</dt><dd>{kindLabels[plan.input_kind]} {plan.base}</dd>
+          {plan.input_kind === "standard" && <>
+            <dt>{t("主清单", "Primary inventory")}</dt>
+            <dd>{plan.inventory ?? project.sources.find(file => file.id === plan.primaryId)?.name} {plan.primaryId}</dd>
+          </>}
+          <dt>{t("本次资料", "Selected files")}</dt>
+          <dd>{plan.source_ids.length ? plan.source_ids.map(id => {
+            const file = project.sources.find(source => source.id === id);
+            return <div key={id}>{file?.name} <small>{id}</small>{file?.note && <p>{file.note}</p>}</div>;
+          }) : "—"}</dd>
           {workflow.fields.map(({ id, label }) => <div className="lca-pair" key={id}><dt>{label}</dt><dd>{plan.fields[id] || "—"}</dd></div>)}
           {plan.notes && <><dt>{t("要求", "Instructions")}</dt><dd>{plan.notes}</dd></>}
         </dl>

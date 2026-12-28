@@ -40,3 +40,28 @@ export function parseJsonPreview(text: string): { ok: true; value: unknown } | {
     return { ok: false };
   }
 }
+
+function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
+}
+
+/** Working drafts can be incomplete. Only show an adopted provider, never the first candidate. */
+export function resultRow(value: unknown) {
+  const item = record(value);
+  const candidates = Array.isArray(item.candidates) ? item.candidates : [];
+  const provider = item.selected == null ? {} : record(candidates.find(c => c?.id === item.selected));
+  const traces = Array.isArray(item.trace) ? item.trace : [];
+  const refs = traces.filter(t => t?.origin === "source" || t?.origin === "inventory")
+    .map(t => t.ref).filter((ref): ref is string => typeof ref === "string" && !!ref);
+  const amount = item.quantity == null && item.unit == null ? "—"
+    : [item.quantity ?? "—", item.unit ?? "—"].join(" ");
+  return {
+    flow: String(item.flow ?? item.inventory_id ?? "—"),
+    amount,
+    selected: item.selected == null ? "" : String(item.selected),
+    provider: String(provider.name ?? ""),
+    state: String(item.state ?? "—"),
+    reason: String(item.reason ?? ""),
+    refs: [...new Set(refs)],
+  };
+}

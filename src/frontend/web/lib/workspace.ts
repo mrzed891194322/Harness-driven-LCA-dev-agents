@@ -8,10 +8,12 @@ export type Workflow = {
 };
 export type Catalog = { origins: Record<string, string>; projects: string[]; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
 export type Plan = {
-  workflow: string; mode: "new" | "revise"; input_kind: "sources" | "external" | "standard";
+  workflow: string; mode: "new" | "revise"; input_kind: "sources" | "standard";
   base?: string; inventory?: string; source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
 };
+// Explicit primary selection is local to the editor. The API uses source_ids[0].
+export type PlanDraft = Plan & { primaryId?: string };
 export type Preview = { token: string; nodes: NodeSpec[]; output: string };
 export type Run = {
   id: string; key?: string; status: string; reason?: string; workflow: string; output: string; index: number;
@@ -24,55 +26,79 @@ export type Project = {
   history: Record<string, Version[]>; run: Run | null;
 };
 
+// Revision drafts and historical downloads stay available when the editor is locked.
+export const REVISION_LOCKED = true;
+export const revisionLockMessage = (t: (zh: string, en: string) => string) =>
+  t("修订功能暂时锁定，已交付版本仍可查看和下载。", "Revision is temporarily locked. Saved versions remain available to view and download.");
+
 export const canResume = (status: string) => ["paused", "waiting_input", "needs_attention"].includes(status);
 
 export function draftKey(project: string, workflow: string, mode: Plan["mode"], base = "") {
   return "lca.plan.v1." + JSON.stringify([project, workflow, mode, base]);
 }
 
-export function inputChoices(workflow: Workflow, mode: Plan["mode"], base = ""): Plan["input_kind"][] {
-  if (workflow.inventory) return workflow.prepare ? ["standard", "external"] : ["standard"];
-  if (mode === "revise") return base ? ["standard"] : workflow.prepare ? ["external"] : [];
-  return workflow.prepare ? ["sources", "external", "standard"] : ["sources", "standard"];
+export function inputChoices(workflow: Workflow): Plan["input_kind"][] {
+  return workflow.inventory || workflow.output === "foreground" ? ["sources", "standard"] : ["sources"];
 }
 
-export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string, saved?: Partial<Plan>): Plan {
-  const choices = inputChoices(workflow, mode, base);
+// The old mapping UI forced "standard" and never offered a choice. Restore study
+// details, but only restore an input route explicitly selected in the new editor.
+export function restorePlan(workflow: Workflow, mode: Plan["mode"], base: string, raw: string | null): PlanDraft {
+  let saved: Partial<PlanDraft> & { inputVersion?: number } = {};
+  try { saved = JSON.parse(raw || "{}") ?? {}; } catch { /* ignore corrupt browser storage */ }
+  if (saved.inputVersion !== 2) {
+    saved = { ...saved, input_kind: "sources", all_sources: true };
+  }
+  return initialPlan(workflow, mode, base, saved);
+}
+
+export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string, saved?: Partial<PlanDraft>): PlanDraft {
+  const kind = inputChoices(workflow).find(value => value === saved?.input_kind) ?? "sources";
+  const inventory = kind === "standard" && workflow.inventory ? saved?.inventory : undefined;
   return {
     workflow: workflow.id, mode, ...(mode === "revise" && base ? { base } : {}),
-    input_kind: choices.find(kind => kind === saved?.input_kind) ?? choices[0] ?? "standard",
+    input_kind: kind, inventory,
+    primaryId: kind === "standard" && !inventory ? saved?.primaryId : undefined,
+    all_sources: saved?.all_sources !== false,
     source_ids: Array.isArray(saved?.source_ids) ? saved.source_ids : [],
-    inventory: saved?.inventory, notes: saved?.notes ?? "", fields: saved?.fields ?? {},
+    notes: saved?.notes ?? "", fields: saved?.fields ?? {},
     prompts: saved?.prompts ?? {}, models: saved?.models ?? {},
   };
 }
 
-export function planNodes(catalog: Catalog, workflow: Workflow, plan: Plan): NodeSpec[] {
-  const ids = plan.input_kind === "external" ? [workflow.prepare, workflow.target] : [workflow.target];
-  return ids.flatMap(id => catalog.nodes.filter(node => node.id === id));
+export function planNodes(catalog: Catalog, workflow: Workflow): NodeSpec[] {
+  return catalog.nodes.filter(node => node.id === workflow.target);
+}
+
+// A saved inventory can have zero attachments. Never substitute a different file
+// if the requested primary source has disappeared between preview and launch.
+export function selectedSourceIds(files: Source[], plan: PlanDraft): string[] {
+  const chosen = new Set(plan.source_ids);
+  const primary = plan.input_kind === "standard" && !plan.inventory ? plan.primaryId : undefined;
+  const ids = files.map(file => file.id);
+  const selected = ids.filter(id => id !== primary && (plan.all_sources !== false || chosen.has(id)));
+  return primary && ids.includes(primary) ? [primary, ...selected] : selected;
+}
+
+export function hasStandardInput(plan: PlanDraft, history: Version[]) {
+  if (plan.input_kind !== "standard") return true;
+  if (plan.inventory) return history.some(row => row.version === plan.inventory);
+  return !!plan.primaryId && plan.source_ids[0] === plan.primaryId;
 }
 
 // Do not send hidden settings from a different input route or stale role configuration.
-export function activePlan(plan: Plan, workflow: Workflow, nodes: NodeSpec[]): Plan {
+export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[]): Plan {
   const roles = new Set(nodes.flatMap(node => Object.keys(node.agents).map(id => node.id + "." + id)));
   const visible = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).filter(([name, text]) => roles.has(name) && text.trim()));
-  const { inventory, ...rest } = plan;
   return {
-    ...rest,
-    ...(plan.input_kind === "standard" && workflow.inventory && inventory ? { inventory } : {}),
+    workflow: workflow.id, mode: plan.mode, input_kind: plan.input_kind, notes: plan.notes,
+    source_ids: plan.source_ids,
+    ...(plan.mode === "revise" && plan.base ? { base: plan.base } : {}),
+    ...(plan.input_kind === "standard" && workflow.inventory && plan.inventory ? { inventory: plan.inventory } : {}),
     fields: Object.fromEntries(workflow.fields.map(({ id }) => [id, plan.fields[id] ?? ""])),
     prompts: visible(plan.prompts), models: visible(plan.models),
   };
-}
-
-// Every uploaded file is an input. The first ID identifies the primary inventory.
-export function allSourceIds(files: Source[], previous: string[] = [], standard = false): string[] {
-  const ids = files.map(file => file.id);
-  const available = new Set(ids);
-  const prior = previous.find(id => available.has(id));
-  const primary = prior ?? (standard ? files.find(file => /\.json$/i.test(file.name))?.id : undefined);
-  return primary ? [primary, ...ids.filter(id => id !== primary)] : ids;
 }
 
 export function localTime(value?: string) {

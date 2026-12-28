@@ -1,4 +1,4 @@
-"""A user-selected input purpose determines the (at most one) preparatory node."""
+"""Bind selected evidence or a read-only inventory to one output-producing node."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workflow: str
     mode: Literal["new", "revise"] = "new"
-    input_kind: Literal["external", "sources", "standard"]
+    input_kind: Literal["external", "sources", "standard"] = "sources"
     source_ids: list[str] = []
     all_sources: bool = False
     base: str | None = None
@@ -63,6 +63,9 @@ _OLD_FOREGROUND = {
 
 def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
     result = node.model_dump()
+    if plan.input_kind != "standard":
+        # The declaration describes a supported input, not a prerequisite.
+        result["inputs"] = {}
     for name, role in result["agents"].items():
         actions = list(descriptors(result, name))
         prompt = [
@@ -96,11 +99,28 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
                 prompt.append(
                     f"本稿由旧版 {legacy} 载入。回查原件，拆分旧 raw 与修正，补齐新字段。旧版引文不可视为已确认的原值。"
                 )
-        elif node.inputs and legacy:
+        elif result["inputs"] and legacy:
             prompt.append(
                 f"只读清单为旧版 {legacy}。先核对计量基准、速率和边界，无法确认时保留待核项。"
             )
-        if node.inputs.get("inventory") == "foreground":
+        if node.output == "mapping":
+            prompt.append(
+                "只交 mapping@2。每行保留 id、flow、原始采用量 quantity 和 unit，未知字段写 null。"
+                "缺少地区等依据时保留已知数量与原文定位，state=pending、coverage=partial，说明 reason 和 gaps，不强选、不填零。"
+                "matched/proxy 须有 selected、候选及 fields 含 selected 的 tool 查询依据。"
+                "查过仍无适用过程才记 unmatched。服务异常或库不符时记录 context.database_status 为 unavailable 或 mismatch，保留待核。"
+                "一笔用量只处置一次，不重复计入汇总和分项。需要换算时另存 conversion，保留公式与依据。"
+            )
+            if result["inputs"]:
+                prompt.append(
+                    "用 read(input=inventory) 核对已绑定的清单，每行引用 inventory_id，保留原采用量和单位，清单只读。补充资料只作佐证。"
+                )
+            else:
+                prompt.append(
+                    "直接阅读本轮原件并建立映射，不生成前景清单，不填写 inventory_id。"
+                    "每行至少一条 source 记录，ref=完整资料ID#工作表!单元格、页码或段落，raw={value,unit?} 照录原值。已知数量在 source 或 derived 的 fields 中列 quantity。无可交付行时，evidence 按 完整资料ID#查证范围及结果 填写。"
+                )
+        if result["inputs"].get("inventory") == "foreground":
             prompt.append(
                 "参数和未选中的汇总或分项不能匹配或用代理。按 total 行 map_as 选汇总或全组分项，不重复计入。"
             )
@@ -133,7 +153,15 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
             prompt.append(
                 "你是本节点唯一交卷人。读取当前稿，自行决定何时调用无参 deliver()。拒收时检查错误，自行决定如何继续。收到成功回执才算完成。"
             )
-        prompt.append("资料确实不足且无法继续时，用 pause(reason) 说明需要补充什么。")
+        if node.output in ("foreground", "mapping"):
+            prompt.append(
+                "已核查但证据不足也可交卷。部分可用时填 partial 和 gaps。没有可支持的条目时用 no_data、空 data.items、evidence 查证记录及 gaps。"
+                "不要虚构条目。读取出错应先纠正，确实需要研究者介入才能继续时才用 pause(reason)。"
+            )
+        else:
+            prompt.append(
+                "按本节点 Schema 记录证据和缺口，需要研究者介入时用 pause(reason)。"
+            )
         prompt.append(
             "本轮计划："
             + json.dumps(
@@ -170,12 +198,11 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             raise ValueError("请填写" + field.label)
     if plan.base and plan.mode != "revise":
         raise ValueError("新建任务不能覆盖指定的历史版本")
-    if (
-        plan.mode == "revise"
-        and not plan.base
-        and not (plan.input_kind == "external" and not target.inputs)
-    ):
+    if plan.mode == "revise" and not plan.base:
         raise ValueError("请明确指定要修订的版本")
+    if plan.input_kind == "external":
+        # The old API spelling now means direct evidence, including multi-file input.
+        plan = plan.model_copy(update={"input_kind": "sources"})
     if plan.inventory and not (target.inputs and plan.input_kind == "standard"):
         raise ValueError("请使用与清单来源相符的版本")
     source_ids = list(dict.fromkeys(plan.source_ids))
@@ -187,7 +214,6 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     sources = [source_for(p, s) for s in source_ids]
     if any(annotations.is_generated(s) for s in sources):
         raise ValueError("用户注释文档由系统自动提供，不能作为输入资料或主清单")
-    chain = [target]
     baseline = p.version(output, plan.base) if plan.base else None
     legacy = ""
     if output == "foreground" and baseline and baseline.get("type") in _OLD_FOREGROUND:
@@ -199,15 +225,7 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         ].get("source_ids", [])
     inventory = None
     standard = None
-    if plan.input_kind == "external":
-        if "external" not in flow.prepare:
-            raise ValueError("工作流未配置外部资料转换节点")
-        if not sources:
-            raise ValueError("请选择需要标准化的资料或粘贴内容")
-        if plan.base and not target.inputs:
-            raise ValueError("请选择以外部数据为起点，或保留原版并将新资料用作证据")
-        chain.insert(0, cat.nodes[flow.prepare["external"]])
-    elif plan.input_kind == "standard":
+    if plan.input_kind == "standard":
         if target.inputs and plan.inventory:
             inventory = p.version("foreground", plan.inventory)
         elif target.inputs or not plan.base:
@@ -217,8 +235,10 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
                 standard = load_json(Path(sources[0]["path"]))
             except (ValueError, UnicodeError) as exc:
                 raise ValueError(
-                    "所选标准清单不是有效 JSON，请选择外部资料转换"
+                    "所选主文件不是有效的标准 JSON，可改选“直接使用资料”"
                 ) from exc
+            if not isinstance(standard, dict):
+                raise ValueError("标准清单须是 JSON 对象，可改选“直接使用资料”")
             if target.inputs:
                 inventory = standard
             else:
@@ -241,7 +261,7 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             errors = validate(data, input_schema)
             if errors:
                 raise ValueError(
-                    f"标准输入不符合 {kind}，请改选外部资料转换。{errors[0]}"
+                    f"标准输入不符合 {kind}，请核对主文件或改选“直接使用资料”。{errors[0]}"
                 )
             # Preserve foreign provenance. The file actually supplied is the
             # only locally verifiable source of each imported assertion.
@@ -256,8 +276,6 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
                             trace["review"] = "pending"
                         elif trace.get("review") == "verified":
                             trace["review"] = "pending"
-    elif target.inputs:
-        raise ValueError("映射需要标准清单或外部资料转换")
     elif not (sources or baseline or plan.notes.strip()):
         raise ValueError("请提供资料或研究说明")
     if baseline and output in ("foreground", "mapping"):
@@ -265,15 +283,19 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         # infer reference quantities or sign a new revision on an agent's behalf.
         if legacy and output == "foreground":
             baseline["type"] = cat.schemas["foreground"]["properties"]["type"]["const"]
+        if output == "mapping" and baseline.get("type") == "mapping@1":
+            # Keep the original historical version immutable. Missing information
+            # in a new draft must be checked against its source, never guessed.
+            baseline["type"] = cat.schemas["mapping"]["properties"]["type"]["const"]
         for item in baseline["data"]["items"]:
             for trace in item["trace"]:
                 if trace.get("review") == "verified":
                     trace["review"] = "pending"
-    nodes = [_assignment(root, n, plan, legacy) for n in chain]
+    nodes = [_assignment(root, target, plan, legacy)]
     annotation_doc = annotations.build(sources)
     if annotation_doc:
         annotations.apply_prompts(nodes, annotation_doc)
-    schemas = {n.output: cat.schemas[n.output] for n in chain}
+    schemas = {output: cat.schemas[output]}
     result = {
         "project_id": p.path.name,
         "workflow": flow.id,

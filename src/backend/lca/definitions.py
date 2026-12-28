@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from harness.tools._adapter import load_plugin
 
+from .mapping import validate_mapping
 from .storage import safe_id
 
 
@@ -58,7 +59,6 @@ class Workflow(Definition):
     title: str
     description: str = ""
     target: str
-    prepare: dict[str, str] = {}
     fields: list[PlanField] = []
 
 
@@ -190,25 +190,16 @@ class Catalog:
             _check_node(node, self.schemas, root)
             self.nodes[key] = node
         for key, file in discover("workflows", "*.yaml"):
-            flow = Workflow.model_validate(_definition(file))
-            if (
-                key != flow.id
-                or flow.target not in self.nodes
-                or set(flow.prepare) - {"external"}
-            ):
-                raise ValueError(f"{key}: 工作流 ID、目标或前置声明无效")
-            target = self.nodes[flow.target]
+            raw = _definition(file)
+            # Projects created from the old bundled template may still reference
+            # the retired normalizer. Never schedule it for a new request.
+            if raw.get("prepare") in ({}, {"external": "normalize-foreground"}):
+                del raw["prepare"]
+            flow = Workflow.model_validate(raw)
+            if key != flow.id or flow.target not in self.nodes:
+                raise ValueError(f"{key}: 工作流 ID 或目标无效")
             if len({safe_id(x.id) for x in flow.fields}) != len(flow.fields):
                 raise ValueError(f"{key}: 计划字段重复")
-            for name in flow.prepare.values():
-                prep = self.nodes.get(name)
-                if (
-                    not prep
-                    or prep == target
-                    or prep.inputs
-                    or prep.output != target.inputs.get("inventory", target.output)
-                ):
-                    raise ValueError(f"{key}: 转换节点及目标类型不匹配")
             self.workflows[key] = flow
 
     def public(self):
@@ -216,10 +207,10 @@ class Catalog:
             "workflows": [
                 {
                     **f.model_dump(),
-                    "prepare": f.prepare.get("external", ""),
+                    "prepare": "",  # Kept for older panel clients.
                     "output": self.nodes[f.target].output,
                     "inventory": bool(self.nodes[f.target].inputs),
-                    "nodes": [*f.prepare.values(), f.target],
+                    "nodes": [f.target],
                 }
                 for f in self.workflows.values()
             ],
@@ -287,7 +278,8 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
     if (
         out
         or not isinstance(data, dict)
-        or contract not in ("foreground@1", *_AMOUNT_CONTRACTS, "mapping@1")
+        or contract
+        not in ("foreground@1", *_AMOUNT_CONTRACTS, "mapping@1", "mapping@2")
     ):
         return out
     rows = data["data"]["items"]
@@ -309,7 +301,7 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         seen.add(row["id"])
         if contract != "mapping@1":
             finite(row["quantity"], path + "/quantity")
-        else:
+        else:  # Historical mapping@1 only.
             if (
                 "inventory_ids" in meta
                 and row["inventory_id"] not in meta["inventory_ids"]
@@ -345,6 +337,8 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
         if len(out) >= 40:
             break
+    if contract == "mapping@2":
+        validate_mapping(data, meta, error)
     if contract == "foreground@4" and not out:
         _check_relations(rows, error)
     return out

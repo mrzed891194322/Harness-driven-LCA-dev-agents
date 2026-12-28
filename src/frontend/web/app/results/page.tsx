@@ -5,13 +5,19 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { canResume, localTime, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
+import { resultRow } from "../../lib/result-preview";
+import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 function InventoryTable({ data }: { data: DocumentState["data"] }) {
   const t = useText();
   const [limit, setLimit] = useState(50);
   const items = (data.data as { items?: unknown } | null)?.items;
   if (!Array.isArray(items) || !items.length) return null;
+  const states: Record<string, string> = {
+    known: t("已知", "Known"), unknown: t("未知", "Unknown"), not_applicable: t("不适用", "Not applicable"),
+    matched: t("已匹配", "Matched"), proxy: t("代理过程", "Proxy"), pending: t("待核对", "Pending"),
+    unmatched: t("未匹配", "Unmatched"), excluded: t("已排除", "Excluded"),
+  };
   return <div className="lca-table">
     <table>
       <thead><tr>
@@ -19,16 +25,26 @@ function InventoryTable({ data }: { data: DocumentState["data"] }) {
         <th>{t("数量或映射", "Quantity / mapping")}</th>
         <th>{t("状态与依据", "State and evidence")}</th>
       </tr></thead>
-      <tbody>{items.slice(0, limit).map((item, index) => <tr key={index}>
-        <td>{String(item?.id ?? index + 1)}</td>
-        <td>{String(item?.flow ?? item?.inventory_id ?? "—")}</td>
-        <td>{item?.selected != null ? JSON.stringify(item.selected) :
-          [item?.quantity ?? "—", item?.unit].join(" ")}</td>
-        <td><details>
-          <summary>{String(item?.state || "—")} · {t("查看依据", "Details")}</summary>
-          <pre>{JSON.stringify(item, null, 2)}</pre>
-        </details></td>
-      </tr>)}</tbody>
+      <tbody>{items.slice(0, limit).map((item, index) => {
+        const row = resultRow(item);
+        return <tr key={index}>
+          <td>{String(item?.id ?? index + 1)}</td>
+          <td>{row.flow}{row.refs.map(ref => <div key={ref}><small>{ref}</small></div>)}</td>
+          <td>
+            {row.amount !== "—" || !row.selected ? <div>{row.amount}</div> : null}
+            {row.provider && <div>{row.provider}</div>}
+            {row.selected && <small>{row.selected}</small>}
+          </td>
+          <td>
+            <strong>{Object.hasOwn(states, row.state) ? states[row.state] : row.state}</strong>
+            {row.reason && <p>{row.reason}</p>}
+            <details>
+              <summary>{t("查看依据", "Details")}</summary>
+              <pre>{JSON.stringify(item, null, 2)}</pre>
+            </details>
+          </td>
+        </tr>;
+      })}</tbody>
     </table>
     {items.length > limit && <button onClick={() => setLimit(n => n + 50)}>{t("显示更多", "More rows")}</button>}
   </div>;
@@ -110,6 +126,10 @@ function DataView({ project, output, version, onDirty, onSave }: {
         <strong>{t("缺口", "Gaps")}</strong>
         {doc.data.gaps.map((gap, index) => <p key={index}>{String(gap)}</p>)}
       </div>}
+      {Array.isArray(doc.data.evidence) && doc.data.evidence.length > 0 && <div className="lca-box">
+        <strong>{t("查证依据", "Evidence checked")}</strong>
+        {doc.data.evidence.map((evidence, index) => <p key={index}>{String(evidence)}</p>)}
+      </div>}
       <InventoryTable data={doc.data}/>
       {version && <details className="lca-detail">
         <summary>{t("版本记录与变更", "Version and changes")}</summary>
@@ -158,7 +178,10 @@ function Documents({ catalog, project }: { catalog: Catalog; project: Project })
       <strong>{t("正式版本", "Saved versions")} · {versions.length}</strong>
       {versions.map(v => <button className="lca-version" key={v.version} disabled={dirty} aria-pressed={v.version === version?.version}
         onClick={() => setVersion(v.version)}>{v.version}<small>{localTime(v.created_at)}</small></button>)}
-      {version && flow && <Link href={"/plan?" + new URLSearchParams({ workflow: flow.id, base: version.version })}>{t("从此版修订", "Revise this version")} →</Link>}
+      {version && flow && (REVISION_LOCKED ? <>
+        <button type="button" disabled title={revisionLockMessage(t)}>{t("从此版修订", "Revise this version")}</button>
+        <small>{revisionLockMessage(t)}</small>
+      </> : <Link href={"/plan?" + new URLSearchParams({ workflow: flow.id, base: version.version })}>{t("从此版修订", "Revise this version")} →</Link>)}
       {!dirty && <Link href="/runs">{t("返回运行详情", "Back to run")} →</Link>}
     </aside>
     <DataView key={JSON.stringify([output, version?.version])} project={{ ...project, current }} output={output} version={version} onDirty={setDirty}

@@ -26,6 +26,7 @@ def test_activity_pairs_calls_and_updates_without_changing_journal(tmp_path):
     log.append("run_start", plan={"prompt": "private prompt"})
     log.append("node", node="foreground", message="前景清单")
     log.append("turn", **meta, sequence=1)
+    log.append("model_start", model="missing-turn")
     log.append("model_start", **meta, model="test-model")
     log.append(
         "tool_call", **meta, call_id="a", tool="mcp__harness_control__read", args={}

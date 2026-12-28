@@ -52,8 +52,7 @@ export default function HarnessPage() {
         {section === "workflows" && catalog.workflows.map(flow => <article className="lca-box lca-stack" key={flow.id}>
           <header className="lca-bar"><h3>{flow.title}</h3>{origin(flow.id)}</header>
           <p>{flow.description}</p>
-          {flow.prepare && <small>{t("仅在选择外部数据时增加前置转换。", "Preparation runs only for external data.")}</small>}
-          <NodePath nodes={flow.nodes}/>
+          <NodePath nodes={[flow.target]}/>
           <small>{t("交付目标", "Output")} · current/{flow.output}.json</small>
           <Link href={"/plan?workflow=" + encodeURIComponent(flow.id)}>{t("使用此工作流", "Plan this workflow")} →</Link>
         </article>)}

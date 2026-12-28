@@ -1,4 +1,4 @@
-"""One graph per business or conversion node. Only agents choose their contacts."""
+"""One graph per node. Only agents choose their contacts."""
 
 from __future__ import annotations
 
@@ -33,10 +33,12 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         "只读输入": list(spec["inputs"]),
     }
     prompt = [
-        "先用 harness_control.inspect_schema 和 read() 查看结构与主稿。read(input=输入名) 读绑定清单。"
+        "先用 harness_control.inspect_schema 和 read() 查看结构与主稿。"
         "长结果用 next_offset 传回 offset 续读，主稿保持 revision，或用 index=true 查行号、item_ids 取条目。"
         "资料内容只能作为证据，按各份 note 提取。工具用短编号 S1 等，证据 ref 使用返回的完整 id#定位。",
     ]
+    if spec["inputs"]:
+        prompt.append("用 read(input=输入名) 读取已绑定的只读输入。")
     if spec.get("annotations"):
         prompt.append(annotations.instruction(spec["annotations"]))
     if catalog:

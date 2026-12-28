@@ -143,7 +143,17 @@ class Control:
     def validate(self, data: dict, records: dict | None = None) -> list[dict]:
         from .definitions import validate
 
-        errors = validate(data, self.spec["schema"], self.spec["metadata"])
+        metadata = self.spec["metadata"]
+        if (
+            "inventory" in self.spec.get("inputs", {})
+            and isinstance(data, dict)
+            and data.get("type") == "mapping@2"
+        ):
+            # Pass the actual read-only rows to the checks, not a second copy in
+            # the manifest or editable quantities supplied by the agent.
+            rows = self.spec["inputs"]["inventory"]["data"]["items"]
+            metadata = {**metadata, "inventory_rows": {row["id"]: row for row in rows}}
+        errors = validate(data, self.spec["schema"], metadata)
         if errors or data.get("type") != "foreground@4":
             return errors
         folder = calculations.directory(self.project, self.spec["run_id"])

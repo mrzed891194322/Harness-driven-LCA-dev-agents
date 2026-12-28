@@ -20,6 +20,13 @@ def _now():
     return datetime.now(UTC).isoformat()
 
 
+def _output_type(schema: dict, output: str) -> str:
+    field = schema.get("properties", {}).get("type")
+    if isinstance(field, dict) and isinstance(field.get("const"), str):
+        return field["const"]
+    return f"{output}@1"
+
+
 def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
     i, run = state["index"], state["id"]
     node = task["nodes"][i]
@@ -30,6 +37,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
     inputs = {}
     metadata = {
         "workflow": task["workflow"],
+        "input_kind": plan["input_kind"],
         "node": node["id"],
         "run": run,
         "definition": task["token"],
@@ -42,6 +50,8 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
             {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
         ],
     }
+    # Only explicit standard reuse binds an inventory in new plans. The
+    # checkpoint path remains readable for runs frozen before this release.
     if node["inputs"]:
         inventory = (
             p.checkpoint(f"{run}--0")
@@ -83,9 +93,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
     if initial is None:
         initial = {
             "id": out,
-            "type": spec["schema"]["properties"]["type"]["const"]
-            if out == "foreground"
-            else f"{out}@1",
+            "type": _output_type(spec["schema"], out),
             "context": dict(plan["fields"]),
             "coverage": "partial",
             "gaps": [],

@@ -2,7 +2,7 @@
 
 | 相对目录 | 用途 |
 |---|---|
-| `workflows/<id>.yaml` | 目标节点、计划字段、按用户声明前置的转换 |
+| `workflows/<id>.yaml` | 目标节点及计划字段，允许直接使用资料 |
 | `nodes/<id>/node.yaml` | 输出、入口、岗位、允许的联系人、唯一交卷人 |
 | `schemas/<id>.json` | 数据类型和结构约束 |
 | `tools/<id>/` | MCP 服务与允许的业务操作 |

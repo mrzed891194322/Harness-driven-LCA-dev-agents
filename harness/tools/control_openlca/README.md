@@ -11,11 +11,11 @@
 节点在 `agents.<角色>.tools` 中逐项声明 `control_openlca.<操作名>`，例如
 `control_openlca.query_descriptors`。`harness.yaml` 的 `readonly_tools`
 限定可选操作，Pi 只向角色开放已声明且获准的操作。查询角色没有本地导入目录或日志的读写权限。
-映射节点默认给 `search` 分配下表前五项。
+映射节点默认给 `search` 分配下表前六项。
 
 | 操作 | 用途 |
 |---|---|
-| `health_check` | 检查 IPC 和活动数据库 |
+| `health_check` | 检查 IPC 响应，另核实活动库名称、版本和系统模型 |
 | `query_descriptors` | 用名称片段检索实体 |
 | `query_descriptors_batch` | 批量检索实体，最多 50 个关键词 |
 | `get_process_details` | 查询过程的地域、定量参考和项目归属 |

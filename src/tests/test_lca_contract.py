@@ -203,8 +203,8 @@ def test_roles_and_exclusive_mapping_scope(inventory):
     assert mapping_eligible(inventory) == ["I1", "T"]
 
 
-def test_mapping_only_matches_eligible_ids():
-    schema = load_json(HARNESS / "schemas/mapping.json")
+def test_legacy_mapping_only_matches_eligible_ids():
+    schema = load_json(HARNESS / "schemas/legacy/mapping-v1.json")
     row = dict(
         id="M",
         inventory_id="T",

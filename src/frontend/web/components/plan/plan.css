@@ -358,3 +358,24 @@
 .lca-app .plan-note-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .lca-app .plan-note-actions .plan-note-clear { margin-right: auto; }
 .lca-app .plan-mode button:disabled { opacity: .5; cursor: not-allowed; }
+
+.lca-app .plan-input-options { gap: 8px; margin-bottom: 12px; }
+.lca-app .plan-input-options > small { flex: 1 1 280px; }
+.lca-app .plan-inventory-picker {
+  display: flex;
+  flex: 1 1 340px;
+  align-items: center;
+  gap: 8px;
+  font-size: .87rem;
+}
+.lca-app .plan-inventory-picker select { flex: 1; min-width: 0; }
+.lca-app .plan-source-card > .plan-source-check { flex: none; gap: 6px; }
+.lca-app .plan-source-check small { font-size: .78rem; }
+.lca-app .plan-source-head button { min-height: 28px; padding: 2px 8px; font-size: .8rem; }
+@media (max-width: 780px), (max-height: 560px) {
+  .lca-app .plan-input-panel { overflow-y: auto; }
+  .lca-app .plan-input-panel .plan-sources { flex: 1 0 275px; }
+}
+@media (max-width: 780px) {
+  .lca-app .plan-input-panel .plan-sources { flex-basis: auto; }
+}

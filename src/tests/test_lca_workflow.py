@@ -65,7 +65,7 @@ def record(ref):
             dict(
                 fields=["quantity"],
                 origin="source",
-                actor="normalize",
+                actor="editor",
                 raw={"value": 20, "unit": "kg"},
                 ref=ref + "#C17",
             )
@@ -89,7 +89,7 @@ def revise(call, data):
     assert call("edit", changes=[{"op": "replace", "path": "", "value": data}])["ok"]
 
 
-def plan(*ids, kind="external", **overrides):
+def plan(*ids, kind="sources", **overrides):
     return dict(
         workflow="foreground",
         input_kind=kind,
@@ -113,31 +113,21 @@ def execute(api, request):
     raise AssertionError("worker did not stop")
 
 
-def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
+def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
     visits = []
     path = root / "workspace/projects/case/current/foreground.json"
     stored = root / ".local/projects/case/current/foreground.json"
-    observed = []
 
     def driver(name, prompt, call):
         visits.append(name)
         draft = call("read")["data"]
-        if name == "normalize":
-            assert "C17" in call("read", source=ids[0])["text"]
-            assert "20 kg" in call("read", source=ids[1])["text"]
-            assert "二" in call("read", source=ids[2])["text"]
-            revise(call, doc(ids[0]))
-            if not observed:
-                observed.append(path.stat().st_ino)
-            else:
-                assert not path.exists()
-                assert list(
-                    (root / "workspace/projects/case/inputs").glob("*/foreground.json")
-                )
-        elif draft["type"] == "foreground@4":
-            if len(visits) == 2:
-                assert observed[0] == path.stat().st_ino
-                assert draft == doc(ids[0])
+        assert name == "editor"
+        if draft["type"] == "foreground@4":
+            if len(visits) == 1:
+                assert "C17" in call("read", source=ids[0])["text"]
+                assert "20 kg" in call("read", source=ids[1])["text"]
+                assert "二" in call("read", source=ids[2])["text"]
+                draft = doc(ids[0])
                 draft["data"]["items"][0]["quantity"] = "20 kg"
                 revise(call, draft)
                 refused = call("deliver")
@@ -148,23 +138,22 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
                 draft["context"]["note"] = "revised"
             revise(call, draft)
         else:
-            assert call("read", input="inventory")["data"] == doc(ids[0])
+            assert draft["type"] == "mapping@2"
+            assert not call("read", input="inventory")["ok"]
+            assert "C17" in call("read", source=ids[0])["text"]
+            assert "二" in call("read", source=ids[2])["text"]
+            assert not (path.parents[1] / "inputs").exists()
             draft["gaps"] = ["待确认候选"]
             draft["data"]["items"] = [
                 dict(
                     id="M17",
-                    inventory_id="I17",
+                    flow="污泥",
+                    quantity=20,
+                    unit="kg",
                     state="pending",
                     reason="待核对地域",
                     candidates=[],
-                    trace=[
-                        dict(
-                            fields=["state"],
-                            actor="editor",
-                            origin="tool",
-                            ref="query:1",
-                        )
-                    ],
+                    trace=record(ids[0])["trace"],
                 )
             ]
             revise(call, draft)
@@ -183,7 +172,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
     ]
     req = plan(*ids)
     pre = api.post(URL + "/preview", json=req).json()
-    assert [n["id"] for n in pre["nodes"]] == ["normalize-foreground", "foreground"]
+    assert [n["id"] for n in pre["nodes"]] == ["foreground"]
     assert (
         api.post(
             URL + "/start", json={**req, "token": pre["token"], "notes": "changed"}
@@ -191,11 +180,11 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
         == 400
     )
     assert execute(api, req)["status"] == "committed"
-    assert visits == ["normalize", "editor"]
+    assert visits == ["editor"]
     assert api.get(URL + "/history/foreground/v1").json() == doc(ids[0])
     new = execute(api, plan(kind="standard", mode="revise", base="v1"))
     assert new["version"] == "v2"
-    assert visits == ["normalize", "editor", "editor"]
+    assert visits == ["editor", "editor"]
     saved = stored.read_bytes()
     assert (
         execute(
@@ -209,15 +198,16 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
         )["status"]
         == "committed"
     )
-    assert visits[-2:] == ["normalize", "editor"]
+    assert visits == ["editor"] * 3
     assert saved == stored.read_bytes()
     assert not path.exists()
     project = api.get(URL).json()
     assert project["history"]["foreground"][0]["parent"] == "v1"
     assert len(project["history"]["foreground"]) == 2
-    assert project["history"]["mapping"][0]["metadata"]["inventory_version"].startswith(
-        "cp-"
-    )
+    metadata = project["history"]["mapping"][0]["metadata"]
+    assert metadata["input_kind"] == "sources"  # legacy external spelling
+    assert "inventory_version" not in metadata and not metadata["conversion"]
+    assert metadata["source_ids"] == ids
     zipdata = api.get(URL + "/history/foreground/v1/archive")
     with ZipFile(BytesIO(zipdata.content)) as z:
         assert set(z.namelist()) == {"foreground.json", "manifest.json"}
@@ -230,9 +220,8 @@ def test_continue_clears_work_and_reloads_archived_draft(root):
     def driver(name, prompt, call):
         actors.append(name)
         draft = call("read")["data"]
-        if name == "normalize":
+        if len(actors) == 1:
             revise(call, doc(sid))
-        elif len(actors) == 2:
             assert call("pause", reason="缺少基准")["ok"]
             return
         else:
@@ -259,7 +248,7 @@ def test_continue_clears_work_and_reloads_archived_draft(root):
     assert resumed["id"] != state["id"]
     log = r.path / resumed["id"] / "logs.jsonl"
     assert json.loads(log.read_text().splitlines()[0])["restart_of"] == state["id"]
-    assert actors == ["normalize", "editor", "editor"]
+    assert actors == ["editor", "editor"]
 
 
 def test_choices_are_explicit_and_personal_definitions_resolve(root):
@@ -271,7 +260,10 @@ def test_choices_are_explicit_and_personal_definitions_resolve(root):
         len(api.post(URL + "/preview", json=plan(s, kind="sources")).json()["nodes"])
         == 1
     )
-    assert len(api.post(URL + "/preview", json=plan(s)).json()["nodes"]) == 2
+    assert (
+        len(api.post(URL + "/preview", json=plan(s, kind="external")).json()["nodes"])
+        == 1
+    )
     standard = upload(api, json.dumps(doc("origin")).encode(), "file.dat")
     compiled = resolve(
         root, Project(root, "case"), Plan(**plan(standard, kind="standard"))
@@ -515,9 +507,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
     assert (archive.path / "records" / receipt["owner"] / "reviews.json").is_file()
 
 
-def test_exact_receipts_survive_conversion_restart_revision_and_export(
-    root, monkeypatch
-):
+def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
     from harness.tools.calculation.main import call as calculate
 
     work = root / "workspace/projects/case"
@@ -534,7 +524,7 @@ def test_exact_receipts_survive_conversion_restart_revision_and_export(
         return dict(
             origin="derived",
             fields=["quantity"],
-            actor="normalize",
+            actor="editor",
             ref=sid + "#C17",
             formula=result["formula"],
             inputs=result["inputs"],
@@ -547,7 +537,7 @@ def test_exact_receipts_survive_conversion_restart_revision_and_export(
         folder = work / "runs" / run / "calculations"
         folder.mkdir(parents=True, exist_ok=True)
         monkeypatch.setenv("LCA_CALC_DIR", str(folder))
-        if name == "normalize":
+        if not receipts:
             evaluate(expression="0", unit="kg")  # discarded trial
             evaluate(expression="2", unit="kg")
             rate = evaluate(
@@ -592,7 +582,7 @@ def test_exact_receipts_survive_conversion_restart_revision_and_export(
             assert call("deliver")["errors"][0]["path"] == "/data/items/0/quantity"
             row["quantity"] = 2
             revise(call, draft)
-        elif not paused:
+        if not paused:
             paused.append(True)
             assert call("pause", reason="确认基准")["ok"]
             return
@@ -630,6 +620,9 @@ def test_mapping_uses_declared_roles_in_inventory(root):
         row = dict(
             id="M",
             inventory_id="param",
+            flow="污泥",
+            quantity=20,
+            unit="kg",
             state="matched",
             reason="合成记录",
             candidates=[dict(id="X", name="合成候选")],
@@ -661,3 +654,229 @@ def test_mapping_uses_declared_roles_in_inventory(root):
     meta = api.get(URL).json()["history"]["mapping"][0]["metadata"]
     assert meta["inventory_ids"] == ["I17", "param"]
     assert meta["mapping_ids"] == ["I17"]
+
+
+def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
+    """A single working mapping, with no intermediate inventory on disk or in the plan."""
+    base = root / "workspace/projects/case"
+
+    def driver(name, prompt, call):
+        assert name == "editor"
+        assert not (base / "inputs").exists()
+        assert not (base / "schemas/foreground.json").exists()
+        assert not (base / "current/foreground.json").exists()
+        assert not call("read", input="inventory")["ok"]
+        assert not call("read", source=irrelevant)["ok"]
+        source = call("read", source="S1")
+        assert source["id"] == sid and "[Energy!D6] 120" in source["text"]
+        assert source["note"] == "只取实测量"
+        assert (
+            call("inspect_schema")["schema"]["properties"]["type"]["const"]
+            == "mapping@2"
+        )
+        draft = call("read")["data"]
+        draft["gaps"] = ["缺少实际用电地区，无法确定供应过程"]
+        trace = dict(
+            fields=["quantity"],
+            actor=name,
+            origin="source",
+            raw={"value": 120, "unit": "kWh"},
+        )
+        row = dict(
+            id="power",
+            flow="电力",
+            quantity=120,
+            unit="kWh",
+            state="pending",
+            reason="用电地区证据不足",
+            candidates=[],
+            trace=[trace],
+        )
+        draft["data"]["items"] = [row]
+        for wrong in ("S1#Energy!D6", irrelevant + "#Energy!D6", sid):
+            trace["ref"] = wrong
+            revise(call, draft)
+            assert not call("validate")["valid"]
+            assert not call("deliver")["accepted"]
+        trace["ref"] = sid + "#Energy!D6"
+        row["inventory_id"] = "ghost"
+        revise(call, draft)
+        assert not call("deliver")["accepted"]
+        del row["inventory_id"]
+        revise(call, draft)
+        assert call("validate")["valid"]
+        assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    xlsx = BytesIO()
+    book = Workbook()
+    book.active.title = "Energy"
+    book.active["C6"] = "Electricity (kWh)"
+    book.active["D6"] = 120
+    book.save(xlsx)
+    sid = api.post(
+        URL + "/sources",
+        params={"name": "meter.xlsx", "note": "只取实测量"},
+        content=xlsx.getvalue(),
+    ).json()["id"]
+    irrelevant = upload(api, b"unselected", "meter.xlsx")
+    request = dict(workflow="mapping", fields={"database": "test"}, source_ids=[sid])
+    result = api.post(URL + "/preview", json=request).json()
+    assert [node["id"] for node in result["nodes"]] == ["mapping"]
+    node = result["nodes"][0]
+    assert node["inputs"] == {}
+    assert "inventory_id" in node["agents"]["editor"]["prompt"]
+    assert (
+        "control_openlca.validate_providers_batch" in node["agents"]["search"]["tools"]
+    )
+    assert not any("control_openlca" in t for t in node["agents"]["editor"]["tools"])
+    state = execute(api, request)
+    assert state["status"] == "committed", state
+    assert state["nodes"] == ["mapping"]
+    project = api.get(URL).json()
+    assert (
+        project["history"]["foreground"] == []
+        and "foreground" not in project["current"]
+    )
+    with ZipFile(BytesIO(api.get(URL + "/history/mapping/v1/archive").content)) as z:
+        assert set(z.namelist()) == {"mapping.json", "manifest.json"}
+        value = json.loads(z.read("mapping.json"))
+        manifest = json.loads(z.read("manifest.json"))
+        assert value["coverage"] == "partial" and value["gaps"]
+        row = value["data"]["items"][0]
+        assert row["quantity"] == 120 and row["unit"] == "kWh"
+        assert row["trace"][0]["ref"] == sid + "#Energy!D6" and "selected" not in row
+        assert manifest["metadata"]["source_ids"] == [sid]
+        assert "inventory_digest" not in manifest["metadata"]
+
+
+@pytest.mark.parametrize("workflow", ["foreground", "mapping"])
+def test_direct_no_data_is_a_delivery_with_an_evidence_gap(root, workflow):
+    def driver(name, prompt, call):
+        assert call("read", source=sid)["text"] == "invoice cover"
+        draft = call("read")["data"]
+        draft.update(coverage="no_data", gaps=["资料只有封面，无法识别任何用量"])
+        revise(call, draft)
+        assert not call("deliver")["accepted"]
+        draft["evidence"] = [sid + "#L1 仅封面"]
+        revise(call, draft)
+        assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    sid = upload(api, b"invoice cover", "fragment.txt")
+    request = plan(sid)
+    if workflow == "mapping":
+        request.update(workflow="mapping", fields={"database": "test"})
+    state = execute(api, request)
+    assert state["status"] == "committed", state
+    data = api.get(URL + f"/history/{workflow}/v1").json()
+    assert (
+        data["coverage"] == "no_data"
+        and not data["data"]["items"]
+        and data["gaps"]
+        and data["evidence"]
+    )
+
+
+def test_standard_mode_never_guesses_an_inventory(root):
+    api = client(root)
+    for content in (b"null", b"[]", b"{}", "用电 120 kWh".encode()):
+        sid = upload(api, content, "list.json")
+        request = dict(
+            workflow="mapping",
+            input_kind="standard",
+            source_ids=[sid],
+            fields={"database": "test"},
+        )
+        assert api.post(URL + "/preview", json=request).status_code == 400
+        request.update(input_kind="sources")
+        assert (
+            api.post(URL + "/preview", json=request).json()["nodes"][0]["inputs"] == {}
+        )
+    assert (
+        api.post(
+            URL + "/preview", json=plan(sid, kind="external", mode="revise")
+        ).status_code
+        == 400
+    )
+
+
+def test_standard_mapping_binds_amount_and_reference_without_copying_inventory(root):
+    def driver(name, prompt, call):
+        assert call("read", input="inventory", index=True)["item_ids"] == ["I17"]
+        data = call("read")["data"]
+        row = dict(
+            id="M1",
+            inventory_id="I17",
+            flow="污泥",
+            quantity=19,
+            unit="kg",
+            state="pending",
+            reason="待查",
+            candidates=[],
+            trace=[
+                dict(fields=["quantity"], origin="inventory", actor=name, ref="I17")
+            ],
+        )
+        data.update(gaps=["查库暂不可用"], data={"items": [row]})
+        revise(call, data)
+        assert call("deliver")["errors"][0]["code"] == "adoption"
+        row["quantity"] = 20
+        revise(call, data)
+        assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    sid = upload(api, json.dumps(doc("other")).encode(), "ledger.json")
+    req = dict(
+        workflow="mapping",
+        input_kind="standard",
+        source_ids=[sid],
+        fields={"database": "test"},
+    )
+    state = execute(api, req)
+    assert state["status"] == "committed", state
+    metadata = api.get(URL).json()["history"]["mapping"][0]["metadata"]
+    assert (
+        metadata["inventory_version"] == sid and len(metadata["inventory_digest"]) == 64
+    )
+    assert "inventory_rows" not in metadata
+
+
+def test_custom_output_reads_raw_input_and_uses_its_own_type(root):
+    # Older copies of the project template can still be opened without scheduling a converter.
+    loc = root / ".local/harness"
+    for directory in ("nodes/analysis", "schemas", "workflows"):
+        (loc / directory).mkdir(parents=True)
+    (loc / "workflows/analysis.yaml").write_text(
+        "id: analysis\ntitle: Example\ntarget: analysis\nprepare: {external: normalize-foreground}\n"
+    )
+    (loc / "nodes/analysis/node.yaml").write_text(
+        "id: analysis\ntitle: Example\noutput: analysis\nentry: writer\nagents:\n  writer: {task: example, write: [analysis]}\n"
+    )
+    (loc / "schemas/analysis.json").write_text(
+        json.dumps(
+            {
+                "type": "object",
+                "required": ["type", "result"],
+                "properties": {
+                    "type": {"const": "analysis@3"},
+                    "result": {"type": "string"},
+                },
+            }
+        )
+    )
+
+    def driver(name, prompt, call):
+        assert call("read", source="S1")["text"] == "custom"
+        data = call("read")["data"]
+        assert data["type"] == "analysis@3"
+        assert not call("deliver")["accepted"]
+        data.update(result="ok")
+        revise(call, data)
+        assert call("deliver")["accepted"]
+
+    api = client(root, driver)
+    sid = upload(api, b"custom")
+    result = execute(api, dict(workflow="analysis", source_ids=[sid]))
+    assert result["status"] == "committed", result
+    assert result["nodes"] == ["analysis"]

@@ -85,7 +85,7 @@ def _project(path: Path) -> dict:
             if kind in ("run_start", "workspace_ready", "artifact"):
                 continue
             if kind == "model_start":
-                turn = turns.get(turn_id)
+                turn = turns.get(turn_id) if isinstance(turn_id, str) else None
                 if turn is not None and entry.get("model"):
                     turn["model"] = entry["model"]
                 continue

@@ -21,7 +21,7 @@ def check(root: Path) -> bool:
         if not catalog.workflows:
             raise ValueError("没有注册的工作流")
         for name, flow in catalog.workflows.items():
-            print(f"✓ {name} → {flow.target}  prepare={flow.prepare}")
+            print(f"✓ {name} → {flow.target}")
         for node in catalog.nodes.values():
             if not node.delivery:
                 raise ValueError("缺少交卷人")

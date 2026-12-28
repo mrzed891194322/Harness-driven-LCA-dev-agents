@@ -8,11 +8,11 @@
 - 统一入口 `backend.lca.definitions.validate` 检查结构。内置类型另核对行 ID 与来源、清单和候选引用。自定义类型不会自动获得这些额外检查。需要新增代码级校验时注明范围。
 - 新增合法、缺关键字段、错类型、缺依据和空结果样例。核对首版交付和载回修订。数量和单位分开保存，缺失不填零，保留原值、出处、推算输入和假设依据。
 
-目前的前置转换只生成前景清单。若自定义目标既不使用清单输入也不输出前景清单，不能直接引用该转换节点。
+新稿类型优先取输出 Schema 的 properties.type.const。每个节点直接读取所选资料。参考 [mapping@2](../../../../docs/architecture/ARTIFACTS.md#背景映射交付) 分别设计原件定位与已有版本引用，明确部分结果和无数据的交付条件。
 
 ## 前景清单
 
-非空交付需给出 `reference_flow` 的名称、数量和单位。每行声明 `role`。独立流 `flow`、汇总 `total` 和分项 `component` 写 `direction`、`exchange` 和交付基准下的量。参数 `parameter` 可用速率，不填方向与交换类别。转换交接至少有一条非参数行。
+非空交付需给出 `reference_flow` 的名称、数量和单位。每行声明 `role`。独立流 `flow`、汇总 `total` 和分项 `component` 写 `direction`、`exchange` 和交付基准下的量。参数 `parameter` 可用速率，不填方向与交换类别。
 
 - 汇总行必填 `map_as=total` 或 `components`，后者至少要有一条 `parent_id` 指向它的分项。映射只能将独立流和选中口径的行标为 `matched` 或 `proxy`。分组不代表计算依赖。
 - 每个原件读数单列一条 `origin=source`，用单项 `fields`、完整 `ref` 和 `raw={value,unit}`。另用 `correction={value,actor,reason,decision}` 记录同单位修正，仅 `adopted` 才取修正值。参见[读数示例](../../../../docs/architecture/ARTIFACTS.md#原件读数和修正)。
