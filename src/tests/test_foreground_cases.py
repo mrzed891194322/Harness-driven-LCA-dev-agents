@@ -246,3 +246,26 @@ def test_collect_refuses_unbound_or_active_runs(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="不属于"):
         case.collect("demo", "trial")
     assert not list(tmp_path.rglob("*.zip"))
+
+
+def test_collect_includes_pdf_location_but_no_image_or_operands():
+    region = [0.25, 0.4, 0.5, 0.6]
+    ref = "synthetic#p.3@0.25,0.4,0.5,0.6"
+    call = case._filtered(dict(type="tool_call", args=dict(region=region, page=3)))
+    result = case._filtered(
+        dict(
+            type="tool_result",
+            result=[dict(ok=True, region=region, region_ref=ref), dict(data="private")],
+        )
+    )
+    assert call["args"]["region"] == result["result"]["region"] == region
+    assert result["result"]["region_ref"] == ref
+    assert "private" not in str(result)
+    calc = case._filtered(
+        dict(
+            type="tool_call",
+            tool="mcp__calculation__evaluate",
+            args=dict(expression="secret", inputs=[dict(name="secret", quantity=5)]),
+        )
+    )
+    assert "secret" not in str(calc)

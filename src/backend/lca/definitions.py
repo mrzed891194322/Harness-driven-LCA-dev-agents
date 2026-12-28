@@ -248,9 +248,9 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             "/" + str(x).replace("~", "~0").replace("/", "~1") for x in e.absolute_path
         )
         message = e.message[:400]
-        if contract == "foreground@2":
+        if contract in ("foreground@2", "foreground@3"):
             if e.validator == "contains" and path.endswith("/trace"):
-                message = "known 行须说明 quantity 的依据。原文或推算须附 inputs 数组（name、quantity、unit）。"
+                message = "known 行须说明 quantity 的依据。推算须附 inputs 数组（name、quantity、unit）。"
             if e.validator == "not" and path.endswith("/unit"):
                 message = "此处需交付基准总量的单位。请将原始速率写入 trace.inputs，再按基准换算。"
         error(path, e.validator, message)
@@ -259,13 +259,13 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
     if (
         out
         or not isinstance(data, dict)
-        or contract not in ("foreground@1", "foreground@2", "mapping@1")
+        or contract not in ("foreground@1", "foreground@2", "foreground@3", "mapping@1")
     ):
         return out
     rows = data["data"]["items"]
     known = set(meta.get("source_ids", []))
     seen = set()
-    if data["type"] == "foreground@2" and "reference_flow" in data:
+    if contract in ("foreground@2", "foreground@3") and "reference_flow" in data:
         finite(data["reference_flow"]["quantity"], "/reference_flow/quantity")
     if meta.get("conversion") and not rows:
         error("/data/items", "empty_input", "没有能交给目标节点的条目，请补充资料")
@@ -274,7 +274,7 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         if row["id"] in seen:
             error(path + "/id", "duplicate", "条目 ID 重复")
         seen.add(row["id"])
-        if data["type"] in ("foreground@1", "foreground@2"):
+        if contract != "mapping@1":
             finite(row["quantity"], path + "/quantity")
         else:
             if (
@@ -286,8 +286,10 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 c["id"] for c in row["candidates"]
             }:
                 error(path + "/selected", "reference", "选定项不在候选中")
+        if contract == "foreground@3":
+            _check_observations(row, path, error, finite)
         for j, t in enumerate(row["trace"]):
-            if data["type"] == "foreground@2":
+            if contract in ("foreground@2", "foreground@3"):
                 for k, original in enumerate(t.get("inputs", [])):
                     finite(
                         original["quantity"], f"{path}/trace/{j}/inputs/{k}/quantity"
@@ -301,6 +303,59 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         if len(out) >= 40:
             break
     return out
+
+
+def _check_observations(row, path, error, finite):
+    """Compare explicit values only. No OCR, inference, formula evaluation or routing."""
+    readings = {}
+    for i, trace in enumerate(row["trace"]):
+        if trace["origin"] != "source":
+            continue
+        pointer = f"{path}/trace/{i}"
+        field = trace["fields"][0]
+        raw = trace["raw"]
+        value = raw["value"]
+        unit = raw.get("unit")
+        finite(value, pointer + "/raw/value")
+        if field in readings:
+            error(pointer + "/fields/0", "duplicate", "同一行的原始读数须分别命名。")
+        if change := trace.get("correction"):
+            candidate = change["value"]
+            finite(candidate, pointer + "/correction/value")
+            if isinstance(candidate, str) != isinstance(value, str):
+                error(
+                    pointer + "/correction/value",
+                    "type",
+                    "修正与原值须同为数值或同为文本。",
+                )
+            if change["decision"] == "adopted":
+                value = candidate
+        readings[field] = (value, unit)
+        if field == "quantity" and isinstance(value, str):
+            error(pointer + "/raw/value", "type", "原文数量必须是数值并附原单位。")
+        if field == "quantity" and row["state"] != "known":
+            continue
+        if isinstance(row.get(field), (int, float, str)) and (
+            row[field] != value or (field == "quantity" and row["unit"] != unit)
+        ):
+            error(
+                path + "/" + field,
+                "adoption",
+                "直接摘录的字段与采用值不一致。保留 raw，另记 correction。换算时给原读数独立名称，另列 derived。",
+            )
+
+    for i, trace in enumerate(row["trace"]):
+        for j, item in enumerate(trace.get("inputs", [])):
+            field = item.get("observation")
+            if not field:
+                continue
+            location = f"{path}/trace/{i}/inputs/{j}"
+            if field not in readings:
+                error(location + "/observation", "reference", "本行没有同名原始读数。")
+            elif (item["quantity"], item["unit"]) != readings[field]:
+                error(
+                    location, "adoption", "计算输入须与引用读数的采用值及原单位一致。"
+                )
 
 
 if __name__ == "__main__":

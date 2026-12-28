@@ -6,7 +6,7 @@ entry: editor
 delivery: {by: editor}
 agents:
   editor:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render]
+    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
     task: >-
       按 index、item_ids 分批核查 inventory、reference_flow 和 exchange，厂内循环不重复映射为外购。检查目标数据库要求，按原清单 ID 维护映射。
       需要检索时联系 search。不要编造数据库 ID。服务不可用时请求补充，不得据此宣称查无记录。
@@ -26,7 +26,7 @@ agents:
       - control_openlca.get_process_details
       - control_openlca.get_flow_providers
   reviewer:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render]
+    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
     review: true
     task: 核对映射表与原清单行、数据库及换算依据，说明争议与未覆盖项。
     contacts: [editor, search]

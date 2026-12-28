@@ -128,7 +128,7 @@ def _filtered(event: dict) -> dict:
     if isinstance(args, dict):
         params = _keep(
             args,
-            "source input index item_ids revision offset limit page layout to verdict",
+            "source input index item_ids revision offset limit page layout region to verdict",
         )
         if isinstance(args.get("changes"), list):
             params["changes"] = [
@@ -146,7 +146,7 @@ def _filtered(event: dict) -> dict:
             info = _keep(
                 result,
                 "ok valid accepted id alias source format supported page pages ref "
-                "layout offset total next_page next_offset has_images width height "
+                "layout region region_ref offset total next_page next_offset has_images width height "
                 "revision has_more to item_count item_ids error_count",
             )
             if isinstance(result.get("review"), dict):
@@ -176,6 +176,10 @@ def _filtered(event: dict) -> dict:
                     ("未绑定", "unknown_id"),
                     ("修订", "revision"),
                     ("stale revision", "revision"),
+                    ("原值已记录", "observation_locked"),
+                    ("region", "pdf_region"),
+                    ("分母为零", "division_by_zero"),
+                    ("跨量纲", "dimension"),
                     ("页码", "page"),
                     ("PDF", "pdf_read"),
                     ("读取当前", "read_first"),

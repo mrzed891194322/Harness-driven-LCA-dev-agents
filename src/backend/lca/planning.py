@@ -52,7 +52,13 @@ def source_for(p: Project, sid: str) -> dict:
     return {**info, "path": str(raw)}
 
 
-def _assignment(root: Path, node: Node, plan: Plan, legacy: bool = False) -> dict:
+_OLD_FOREGROUND = {
+    "foreground@1": "foreground.json",
+    "foreground@2": "foreground-v2.json",
+}
+
+
+def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
     result = node.model_dump()
     for name, role in result["agents"].items():
         actions = list(descriptors(result, name))
@@ -67,19 +73,33 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: bool = False) -> dic
         ]
         if node.output == "foreground":
             prompt.append(
-                "按 foreground@2 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
+                "按 foreground@3 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
                 "各行 quantity、unit 对应该基准的总量。exchange 选 external、internal、emission、waste 或 unknown。内部流避免重复计入。"
-                "known 仅代表有数值。对应 trace.fields 含 quantity，原文与推算在 trace.inputs 数组附原始量 {name,quantity,unit}，"
-                "速率或功率留在输入，推算另附 formula、ref。缺依据应保留缺口。"
+                "原件每个读数单列 origin=source，fields 只填一个名称，ref 精确定位，raw={value,unit} 照录，不要把修正写回原值。"
+                "如有分歧，在同一条 trace 另写 correction={value,actor,reason,decision}，沿用原单位。"
+                "decision 为 proposed、adopted 或 rejected，只有 adopted 使用修正值。无法判断时留缺口。"
+                '直接采用的总量用 fields=["quantity"]。日耗、功率、组分等分别命名。'
+                "换算另列 fields 含 quantity 的 derived，给出 ref、formula、inputs=[{name,quantity,unit}]。"
+                "引用本行读数时在 input 加 observation 指向其名称。不同表或工况有冲突要分开记录。"
+                "写明有争议的 exchange 依据。known 只表示有值。"
                 "读取受阻时先纠正参数或请求补料。查证后确无可交付行才填 no_data，并列出 evidence 和 gaps。"
             )
             if legacy:
                 prompt.append(
-                    "本稿由旧版清单载入。请核对并补齐新字段，切勿直接沿用速率或旧核签。"
+                    f"本稿由旧版 {legacy} 载入。回查原件，拆分旧 raw 与修正，补齐新字段。旧版引文不可视为已确认的原值。"
                 )
         elif node.inputs and legacy:
             prompt.append(
-                "只读清单为旧版 foreground@1。先核对计量基准、速率和边界，无法确认时保留待核项。"
+                f"只读清单为旧版 {legacy}。先核对计量基准、速率和边界，无法确认时保留待核项。"
+            )
+        if "calculation.evaluate" in role["tools"]:
+            prompt.append(
+                "换算、缩放和差额优先用 calculation.evaluate(expression,inputs,unit)，变量用英文名。"
+                "用返回的 quantity 填结果，保留 formula、inputs 及出处，确认单位和基准。"
+            )
+        if "calculation.convert" in role["tools"]:
+            prompt.append(
+                "同量纲换单位可用 calculation.convert(quantity,from_unit,to_unit)。"
             )
         if role["review"]:
             prompt.append(
@@ -148,9 +168,9 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     sources = [source_for(p, s) for s in dict.fromkeys(plan.source_ids)]
     chain = [target]
     baseline = p.version(output, plan.base) if plan.base else None
-    legacy = bool(
-        output == "foreground" and baseline and baseline.get("type") == "foreground@1"
-    )
+    legacy = ""
+    if output == "foreground" and baseline and baseline.get("type") in _OLD_FOREGROUND:
+        legacy = baseline["type"]
     inherited = []
     if plan.base:
         inherited = next(h for h in p.history(output) if h["version"] == plan.base)[
@@ -189,12 +209,13 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             if (
                 kind == "foreground"
                 and isinstance(data, dict)
-                and data.get("type") == "foreground@1"
+                and isinstance(data.get("type"), str)
+                and data["type"] in _OLD_FOREGROUND
             ):
                 # The retired contract is input-only, never advertised for new deliveries.
-                legacy = True
+                legacy = data["type"]
                 input_schema = load_schema(
-                    root / "harness/schemas/legacy/foreground.json"
+                    root / "harness/schemas/legacy" / _OLD_FOREGROUND[legacy]
                 )
             errors = validate(data, input_schema)
             if errors:
@@ -222,7 +243,7 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         # Only the new draft changes. Preserve identifiers and evidence, never
         # infer reference quantities or sign a new revision on an agent's behalf.
         if legacy and output == "foreground":
-            baseline["type"] = "foreground@2"
+            baseline["type"] = cat.schemas["foreground"]["properties"]["type"]["const"]
         for item in baseline["data"]["items"]:
             for trace in item["trace"]:
                 if trace.get("review") == "verified":

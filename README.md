@@ -23,8 +23,9 @@ npm run doctor
 
 ## 读资料与交付
 
-- [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面和原页图像。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
-- 新交付使用 [foreground@2](harness/schemas/foreground.json)。每项数量按本次交付基准计，日耗、流率及计算依据留在原始输入中。旧版可作为只读映射输入，修订时需补齐新版字段。
+- [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面、原页图像和局部放大。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
+- [计算工具](harness/tools/calculation/README.md)可按公式求总量、缩放与差额，也可换算同量纲单位。按岗位显式授权，工具不会写稿或交卷。
+- 新交付使用 [foreground@3](harness/schemas/foreground.json)。原件读数与 Agent 修正分开保存，只有明确采用的修正进入计算。数量按本次交付基准计。旧版 @1 与 @2 可作为只读映射输入，修订另存新版本。参见[读数与修正示例](docs/architecture/ARTIFACTS.md#原件读数和修正)。
 - [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。复核意见另存于回执，按修订核对。模型无法读到资料时应纠正参数或说明缺口。
 
 ## 每次运行与调试

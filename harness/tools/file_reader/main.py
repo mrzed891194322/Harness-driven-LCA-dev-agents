@@ -22,6 +22,7 @@ from pypdf import PdfReader
 _MAX_FILE = 64 * 1024 * 1024
 _MAX_TEXT = 16 * 1024  # leave room under the Pi MCP limit for UTF-8 JSON
 _MAX_SIDE = 1800
+_MAX_ZOOM = 8
 _SEARCH_PAGES = 24
 _MAX_HITS = 10
 
@@ -134,7 +135,7 @@ def _search(pdf: PdfReader, result: dict, offset: int, query: str) -> None:
         result.update(next_page=end + 1, next_offset=0)
 
 
-def _render(raw: bytes, result: dict) -> types.ImageContent:
+def _render(raw: bytes, result: dict, region: list[float] | None) -> types.ImageContent:
     # Keep the native renderer out of text-only calls. No temporary output
     # file or base64 text in the model-facing transcript.
     import pypdfium2 as pdfium
@@ -146,15 +147,30 @@ def _render(raw: bytes, result: dict) -> types.ImageContent:
         size = page.get_size()
         if not all(math.isfinite(x) and x > 0 for x in size):
             raise ReaderError("PDF 页面尺寸无效。")
-        # PDFium accepts a floating scale despite its integer default.
         scale = min(4.0, (_MAX_SIDE - 1) / max(size))
-        bitmap = page.render(scale=scale)  # pyright: ignore[reportArgumentType]
+        crop = (0.0, 0.0, 0.0, 0.0)
+        if region is not None:
+            left, top, right, bottom = region
+            if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+                raise ReaderError("region 须满足 0 ≤ 左 < 右 ≤ 1，0 ≤ 上 < 下 ≤ 1。")
+            # PDFium measures margins after page rotation. Its bitmap is
+            # allocated at the cropped size, never the full zoomed size.
+            w, h = size
+            span = (w * (right - left), h * (bottom - top))
+            scale = min(scale * _MAX_ZOOM, (_MAX_SIDE - 1) / max(span))
+            if min(span) * scale < 2:
+                raise ReaderError("region 过窄，请扩大范围。")
+            crop = (w * left, h * (1 - bottom), w * (1 - right), h * top)
+            coords = ",".join(str(int(x)) if x in (0, 1) else str(x) for x in region)
+            result.update(region=region, region_ref=f"{result['ref']}@{coords}")
+        # PDFium accepts floating scale and crop margins despite its defaults.
+        bitmap = page.render(scale=scale, crop=crop, limit_image_cache=True)  # pyright: ignore[reportArgumentType]
         result.update(width=bitmap.width, height=bitmap.height)
         with bitmap.to_pil() as image:
             output = BytesIO()
             image.convert("RGB").save(output, "JPEG", quality=92)
             if output.tell() > 3 * 1024 * 1024:
-                raise ReaderError("该页图像超出读取预算，请补充局部截图。")
+                raise ReaderError("图像超出读取预算，请用 region 缩小范围。")
             return types.ImageContent(
                 type="image",
                 mime_type="image/jpeg",
@@ -205,7 +221,14 @@ TOOLS = {
         ),
         _tool(
             "pdf_render",
-            "返回指定 PDF 原页的图片和引用位置，page 从 1 起。仅在模型支持图片时使用，图像不可见时标记缺口并请求补证。",
+            "查看 PDF 指定页（从 1 起）。小数、上下标或多幅子图易混时，用 region 放大并引用 region_ref。仅支持图片的模型可用，无法辨认时标记缺口并请求补证。",
+            region={
+                "type": "array",
+                "items": {"type": "number", "minimum": 0, "maximum": 1},
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "可选 [左,上,右,下]，相对可见整页，左上为 [0,0]，右下为 [1,1]。如右上四分之一 [0.5,0,1,0.5]。省略看整页。",
+            },
         ),
     ]
 }
@@ -216,6 +239,10 @@ def call(name: str, args: dict) -> types.CallToolResult:
         if name not in TOOLS or not Draft202012Validator(
             TOOLS[name].input_schema
         ).is_valid(args):
+            if name == "pdf_render" and isinstance(args, dict) and "region" in args:
+                raise ReaderError(
+                    "请检查资料编号、整数页码和 region [左,上,右,下]，坐标范围 0 至 1。"
+                )
             raise ReaderError(
                 "请检查工具名、资料编号和参数。页码从 1 开始，offset 从 0 开始。"
             )
@@ -246,7 +273,7 @@ def call(name: str, args: dict) -> types.CallToolResult:
         elif name == "pdf_search":
             _search(pdf, result, args.get("offset", 0), args["query"])
         else:
-            image = _render(raw, result)
+            image = _render(raw, result, args.get("region"))
         text = _encode(result)
         if len(text.encode()) > _MAX_TEXT:
             raise ReaderError("返回内容过长，请缩小范围。")

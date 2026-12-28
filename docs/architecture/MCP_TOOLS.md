@@ -22,8 +22,9 @@
 
 ## 业务服务
 
-[file_reader](../../harness/tools/file_reader/README.md) 只有在角色的 `tools` 明确列出操作时才启用。用本轮短编号或完整 ID 请求 PDF。授权由宿主传入，文件路径不进入工具参数。手工核查表格重复和图内数字，引用使用完整 ID 与页码。
+[file_reader](../../harness/tools/file_reader/README.md) 只有在角色的 `tools` 明确列出操作时才启用。用本轮短编号或完整 ID 请求 PDF。授权由宿主传入，文件路径不进入工具参数。调用 `pdf_render` 时可以用 `region=[左,上,右,下]` 放大子图，坐标相对可见整页从 0 到 1。按返回的 `region_ref` 引用原页位置，仍需核查表格重复和图内数字。
 
+[calculation](../../harness/tools/calculation/README.md) 是独立的只读服务。默认授权前景清单的三个岗位、转换者、映射编辑者与复核员，数据库检索员权限不变。按需要使用 `evaluate` 算表达式，使用 `convert` 进行同量纲换算。计算没有编辑、调度或交卷权限。
 
 `pi.business_bindings` 只接入按名称获准的只读操作。内置映射的检索角色可以检查 openLCA 连接、查询候选及供应关系，前景清单默认不需要数据库。
 

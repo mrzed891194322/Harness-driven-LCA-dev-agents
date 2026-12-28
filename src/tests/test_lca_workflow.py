@@ -62,11 +62,10 @@ def record(ref):
         state="known",
         trace=[
             dict(
-                fields=["quantity", "unit"],
+                fields=["quantity"],
                 origin="source",
                 actor="normalize",
-                raw="20 kg",
-                inputs=[dict(name="原始污泥量", quantity=20, unit="kg")],
+                raw={"value": 20, "unit": "kg"},
                 ref=ref + "#C17",
             )
         ],
@@ -76,7 +75,7 @@ def record(ref):
 def doc(ref):
     return dict(
         id="foreground",
-        type="foreground@2",
+        type="foreground@3",
         reference_flow={"name": "污水处理", "quantity": 1, "unit": "m³"},
         context={"basis": "per m³"},
         coverage="complete",
@@ -134,7 +133,7 @@ def test_mixed_upload_handoff_repair_archive_revision_and_mapping(root):
                 assert list(
                     (root / "workspace/projects/case/inputs").glob("*/foreground.json")
                 )
-        elif draft["type"] == "foreground@2":
+        elif draft["type"] == "foreground@3":
             if len(visits) == 2:
                 assert observed[0] == path.stat().st_ino
                 assert draft == doc(ids[0])
@@ -316,7 +315,11 @@ def test_structural_only_and_coverage(root):
     fg = Catalog(root).schemas["foreground"]
     data = doc("source")
     item = data["data"]["items"][0]
-    item["quantity"] = 30  # inconsistent with raw text; a reviewer's concern
+    item["quantity"] = 30
+    assert validate(data, fg, {"source_ids": ["source"]})[0]["code"] == "adoption"
+    item["trace"][0]["correction"] = dict(
+        value=30, reason="核对更正单", actor="editor", decision="adopted"
+    )
     assert not validate(data, fg, {"source_ids": ["source"]})
     assert validate(data, fg, {"source_ids": ["other"]})
     item.update(quantity=None, state="unknown")
@@ -485,7 +488,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
         visits.append(name)
         draft = call("read")["data"]
         if len(visits) == 1:
-            assert draft["type"] == "foreground@2"
+            assert draft["type"] == "foreground@3"
             revise(call, doc(sid))
             assert not call("review", verdict="checked", note="编辑自签")["ok"]
             assert call("send", to="reviewer", message="核对计量依据")["ok"]

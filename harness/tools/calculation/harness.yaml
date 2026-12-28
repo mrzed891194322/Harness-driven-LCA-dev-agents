@@ -1,0 +1,5 @@
+servers:
+  calculation:
+    readonly_tools: [evaluate, convert]
+    tool_timeout_sec: 15
+    contract_version: 1

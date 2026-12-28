@@ -4,7 +4,7 @@ output: foreground
 entry: normalize
 agents:
   normalize:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render]
+    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
     task: >-
       逐份读取用户选定的所有资料。输入可以是一个数值、一段文字、多表工作簿、文献或多种资料的组合。
       从数据本身识别结构，合并到当前前景清单，保留原值、原单位、来源 ID 和定位。

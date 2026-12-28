@@ -14,3 +14,9 @@
 ## 资料阅读
 
 需要处理 PDF 的岗位显式加入 `tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render]`，也可只选其中几项。没有原生路径读取权限。文字和办公文档沿用 `read(source=短编号)`。资料只选本轮项目，引用使用返回的完整 ID。按页读取与按偏移量续读的参数见[工具说明](../../../../harness/tools/file_reader/README.md)。
+
+小字和易混的子图可调用 `pdf_render(source,page,region)`，保留 `region_ref`。纯文字模型无法核对图内读数时要记录缺口。
+
+## 计算工具
+
+按岗位添加 `calculation.evaluate` 和 `calculation.convert`，可分别授权。前者按具名变量求值，后者只支持同量纲单位。参见[公式与输入示例](../../../../harness/tools/calculation/README.md)。工具不会自动派工、改稿或审定数值。

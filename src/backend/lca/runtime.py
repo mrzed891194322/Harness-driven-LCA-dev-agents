@@ -49,7 +49,8 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
             prompt.append("pdf_search(source,query) 定位关键词。")
         if "file_reader.pdf_render" in tools:
             prompt.append(
-                "图表数据优先用 pdf_render(source,page) 核实。模型不能读图时注明页码与缺口，必要时请求人工补充。"
+                "图表先用 pdf_render(source,page) 确认子图和工况，小字用 region=[左,上,右,下] 局部放大，"
+                "坐标按可见整页左上角起算，范围 0 到 1。保留 region_ref。模型不能读图时注明页码与缺口，必要时请求人工补充。"
             )
     prompt.extend((json.dumps(context, ensure_ascii=False), message))
     return "\n".join(prompt)

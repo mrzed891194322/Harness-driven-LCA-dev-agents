@@ -317,7 +317,12 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
             "sha256": hashlib.sha256(pdf_path.read_bytes()).hexdigest(),
         }
     )
-    spec["agents"]["C"]["tools"] = ["file_reader.pdf_read", "file_reader.pdf_render"]
+    spec["agents"]["C"]["tools"] = [
+        "file_reader.pdf_read",
+        "file_reader.pdf_render",
+        "calculation.evaluate",
+        "calculation.convert",
+    ]
     # Start the actual search MCP for discovery only. Never call a live database.
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
     (tmp_path / "pyproject.toml").touch()
@@ -344,21 +349,40 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         "servers:\n  extra:\n    readonly_tools: [lookup]\n    write_tools: [reset]\n"
     )
     spec["agents"]["A"].update(
-        model="fixture", contacts=["C"], tools=[*search, "extra.lookup"]
+        model="vision",
+        contacts=["C"],
+        tools=[*search, "extra.lookup", "file_reader.pdf_render"],
     )
     turns = []
     ctl = "mcp__harness_control__"
+    crop = {"source": "S2", "page": 1, "region": [0.1, 0.1, 0.5, 0.5]}
     calls = [
         (ctl + "read", {"source": "S1"}),
         (ctl + "read", {"source": "F2"}),
         ("mcp__file_reader__pdf_read", {"source": "S2", "page": 1}),
-        ("mcp__file_reader__pdf_render", {"source": "S2", "page": 1}),
+        ("mcp__file_reader__pdf_render", crop),
         (ctl + "send", {"to": "A", "message": "["}),
         (ctl + "send", {"to": "A", "message": "核对原始资料"}),
         ("mcp__extra__lookup", {}),
+        ("mcp__file_reader__pdf_render", crop),
         (ctl + "send", {"to": "C", "message": "请处理计量单位"}),
         (ctl + "read", {}),
         (ctl + "deliver", {}),
+        (
+            "mcp__calculation__evaluate",
+            {
+                "expression": "rate*hours",
+                "inputs": [
+                    {"name": "rate", "quantity": 2500, "unit": "g/h"},
+                    {"name": "hours", "quantity": 8, "unit": "h"},
+                ],
+                "unit": "g",
+            },
+        ),
+        (
+            "mcp__calculation__convert",
+            {"quantity": 20000, "from_unit": "g", "to_unit": "kg"},
+        ),
         (
             ctl + "edit",
             {"changes": [{"op": "replace", "path": "/quantity", "value": 20}]},
@@ -413,15 +437,31 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), Endpoint) as server:
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
+            # Only A's local model declares image support. C is text-only.
+            endpoint = f"http://127.0.0.1:{server.server_port}/v1"
+            atomic_json(
+                tmp_path / ".local/credentials/pi-models.json",
+                {
+                    "providers": {
+                        "loopback": {
+                            "baseUrl": endpoint,
+                            "api": "openai-completions",
+                            "apiKey": "local",
+                            "models": [{"id": "vision", "input": ["text", "image"]}],
+                        }
+                    }
+                },
+            )
             atomic_json(
                 tmp_path / ".local/model_profiles.json",
                 {
                     "fixture": {
                         "provider": "loopback",
                         "api_type": "openai-completions",
-                        "base_url": f"http://127.0.0.1:{server.server_port}/v1",
+                        "base_url": endpoint,
                         "model_id": "fixture",
-                    }
+                    },
+                    "vision": {"provider": "loopback", "model_id": "vision"},
                 },
             )
             spec["agents"]["C"]["model"] = "fixture"
@@ -437,8 +477,10 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert "outside evidence" not in str(turns)
     assert "permitted evidence" not in str(turns[6])
     assert "local result" in str(turns[7])
-    assert "permitted evidence" in str(turns[8])  # C's own transcript was restored.
-    assert "/quantity" in turns[10]["messages"][-1]["content"]
+    assert "data:image/jpeg;base64," in str(turns[8]["messages"])
+    assert "permitted evidence" in str(turns[9])  # C's own transcript was restored.
+    assert "data:image/" not in str(turns[9]["messages"])
+    assert "/quantity" in turns[11]["messages"][-1]["content"]
     actions = [e for e in events if e["event"] == "tool_call"]
     results = [e for e in events if e["event"] == "tool_result"]
     assert [e["tool"] for e in actions] == [c[0] for c in calls]
@@ -460,16 +502,27 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     ]
 
     assert results[6]["agent"] == "A" and results[6]["result"] == "local result"
+    assert results[7]["ok"] and actions[7]["args"] == crop
+    metadata, attachment = results[7]["result"]
+    assert metadata["region_ref"] == "F3#p.1@0.1,0.1,0.5,0.5"
+    assert attachment == {"type": "image", "omitted": True}
     assert (
-        not results[9]["ok"]
-        and results[9]["result"]["errors"][0]["path"] == "/quantity"
+        not results[10]["ok"]
+        and results[10]["result"]["errors"][0]["path"] == "/quantity"
     )
-    assert actions[10]["args"]["changes"][0]["value"] == 20
-    assert results[11]["ok"] and results[11]["result"]["receipt"]["version"] == "v1"
+    for i, value, unit in [(11, 20000, "g"), (12, 20, "kg")]:
+        assert results[i]["ok"]
+        answer = results[i]["result"]
+        assert (answer["quantity"], answer["unit"]) == (value, unit)
+        assert answer["formula"] and answer["inputs"]
+        assert json.loads(turns[i + 1]["messages"][-1]["content"]) == answer
+    assert actions[-2]["args"]["changes"][0]["value"] == 20
+    assert results[-1]["ok"] and results[-1]["result"]["receipt"]["version"] == "v1"
     starts = [e for e in events if e["event"] == "model_start"]
     ends = [e for e in events if e["event"] == "model_end"]
     assert [e["agent"] for e in starts] == ["C", "A", "C"]
-    assert all(e["provider"] == "loopback" and e["model"] == "fixture" for e in starts)
+    assert all(e["provider"] == "loopback" for e in starts)
+    assert [e["model"] for e in starts] == ["fixture", "vision", "fixture"]
     assert sum(e["tool_calls"] for e in ends) == len(calls)
     assert all(not e["pending_calls"] and "output_tokens" in e for e in ends)
     assert not (tmp_path / ".local/runs").exists()
@@ -482,10 +535,10 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         ),
     }
     for i, body in enumerate(turns):
-        if i in (6, 7):
+        if i in (6, 7, 8):
             wanted = (
                 common
-                | {"mcp__extra__lookup"}
+                | {"mcp__extra__lookup", "mcp__file_reader__pdf_render"}
                 | {"mcp__" + t.replace(".", "__") for t in search}
             )
         else:
@@ -493,6 +546,8 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
                 ctl + "deliver",
                 "mcp__file_reader__pdf_read",
                 "mcp__file_reader__pdf_render",
+                "mcp__calculation__evaluate",
+                "mcp__calculation__convert",
             }
         assert {t["function"]["name"] for t in body["tools"]} == wanted
 

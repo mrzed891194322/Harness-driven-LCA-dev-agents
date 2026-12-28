@@ -3,7 +3,7 @@
   "type": "object",
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {
-    "type": {"const": "foreground@2"},
+    "type": {"const": "foreground@3"},
     "id": {"$ref": "#/$defs/text"},
     "context": {"type": "object"},
     "reference_flow": {
@@ -55,26 +55,56 @@
       }
     },
     "input": {
-      "description": "原始值或公式的数值输入。保留原始单位，可另附定位或条目引用。",
+      "description": "公式实际使用的数值。同一行已记录的原件读数用 observation 指向其字段名，按采用决定取值。",
       "type": "object",
       "required": ["name", "quantity", "unit"],
       "properties": {
         "name": {"$ref": "#/$defs/text"},
         "quantity": {"type": "number"},
         "unit": {"$ref": "#/$defs/text"},
-        "ref": {"$ref": "#/$defs/text"}
-      }
+        "ref": {"$ref": "#/$defs/text"},
+        "observation": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "value": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/text"}]},
+    "raw": {
+      "description": "一项原件读数。照录数值和原单位，无量纲用 1。文字照录，不得在此写入推算或修正。",
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {"$ref": "#/$defs/value"},
+        "unit": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"value": {"type": "number"}}},
+      "then": {"required": ["unit"]},
+      "additionalProperties": false
+    },
+    "correction": {
+      "description": "Agent 的独立建议，沿用原值单位。只有 adopted 用于计算。proposed 待定，rejected 保留原值。采用不代表复核通过。",
+      "type": "object",
+      "required": ["value", "actor", "reason", "decision"],
+      "properties": {
+        "value": {"$ref": "#/$defs/value"},
+        "actor": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "decision": {"enum": ["proposed", "adopted", "rejected"]}
+      },
+      "additionalProperties": false
     },
     "trace": {
       "type": "object",
       "required": ["fields", "origin", "actor"],
+      "additionalProperties": false,
       "properties": {
         "fields": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
         "origin": {"enum": ["source", "tool", "derived", "inference", "assumption", "unsupported"]},
         "actor": {"$ref": "#/$defs/text"},
         "ref": {"$ref": "#/$defs/text"},
         "reason": {"$ref": "#/$defs/text"},
-        "raw": {"not": {"type": "null"}},
+        "imported_ref": {"$ref": "#/$defs/text"},
+        "raw": {"$ref": "#/$defs/raw"},
+        "correction": {"$ref": "#/$defs/correction"},
         "inputs": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/input"}},
         "formula": {"$ref": "#/$defs/text"},
         "review": {
@@ -87,8 +117,13 @@
           "if": {"properties": {"origin": {"const": "source"}}},
           "then": {
             "required": ["ref", "raw"],
-            "properties": {"ref": {"description": "完整资料ID#原文定位", "pattern": "^[^#\\s]+#\\s*\\S"}}
-          }
+            "properties": {
+              "ref": {"description": "完整资料ID#原文定位", "pattern": "^[^#\\s]+#\\s*\\S"},
+              "fields": {"maxItems": 1, "description": "每条原文记录只对应一个字段。直接采用的行总量写 quantity，待换算的读数用独立名称，如 daily_water。"},
+              "inputs": false, "formula": false
+            }
+          },
+          "else": {"properties": {"raw": false, "correction": false}}
         },
         {
           "if": {"properties": {"origin": {"const": "tool"}}},
@@ -138,7 +173,7 @@
           "quantity": {"type": "number"},
           "unit": {"$ref": "#/$defs/amountUnit"},
           "trace": {
-            "description": "需记录 quantity 的依据。源数值或换算须给 inputs。假设、推断与工具结果保留对应的理由或引用。",
+            "description": "quantity 需单独给出依据。直接摘录用 raw，推算用 inputs 和 formula。",
             "contains": {
               "properties": {
                 "fields": {"contains": {"const": "quantity"}},
@@ -149,7 +184,7 @@
               "if": {
                 "properties": {
                   "fields": {"contains": {"const": "quantity"}},
-                  "origin": {"enum": ["source", "derived"]}
+                  "origin": {"const": "derived"}
                 }
               },
               "then": {"required": ["inputs"]}

@@ -95,6 +95,37 @@ def load_json(path: Path) -> Any:
     return json.loads(path.read_bytes())
 
 
+def _observations(doc: Document) -> dict:
+    """Address existing source values by row, field and locator, not by list position."""
+    readings = {}
+    for row_id, row in _rows(doc).items():
+        traces = row.get("trace")
+        if not isinstance(traces, list):
+            continue
+        for trace in traces:
+            # Drafts may be incomplete until validate(). Only protect recorded
+            # values, leaving the author free to complete a partial observation.
+            match trace:
+                case {
+                    "origin": "source",
+                    "fields": [str(field)],
+                    "ref": str(ref),
+                    "raw": {"value": value} as raw,
+                }:
+                    unit = raw.get("unit")
+                    if (
+                        type(value) in (int, float)
+                        and isinstance(unit, str)
+                        and unit.strip()
+                    ):
+                        readings[row_id, field, ref] = (value, unit)
+                    elif (
+                        field != "quantity" and isinstance(value, str) and value.strip()
+                    ):
+                        readings[row_id, field, ref] = (value, unit)
+    return readings
+
+
 def _rows(doc: Document) -> dict[str, Document]:
     data = doc.get("data")
     rows = data.get("items") if isinstance(data, dict) else None
@@ -306,6 +337,13 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
+            if key == "foreground" and data.get("type") == "foreground@3":
+                before = _observations(data)
+                for key_ref, raw in _observations(updated).items():
+                    if key_ref in before and before[key_ref] != raw:
+                        raise ValueError(
+                            f"{key_ref[0]} 的 {key_ref[1]} 原值已记录。保留 raw，另写 correction。"
+                        )
             state.update(revision=revision + 1, digest=_digest(updated))
             self._commit(
                 {

@@ -19,16 +19,20 @@ from pypdf.generic import (
     DictionaryObject,
     NameObject,
     NumberObject,
+    RectangleObject,
 )
 
 from harness.tools._adapter import load_plugin
 from harness.tools.file_reader import main as reader
 
 
-def document(text="Meter 17 kWh", *, encrypted=False):
+def document(text="Meter 17 kWh", *, encrypted=False, rotation=None):
     """Mixed text and raster, then a page without text."""
     writer = PdfWriter()
     page = writer.add_blank_page(width=120, height=120)
+    if rotation is not None:
+        page.cropbox = RectangleObject((0, 0, 100, 80))
+        page.rotate(rotation)
     font = DictionaryObject(
         {
             NameObject("/Type"): NameObject("/Font"),
@@ -172,8 +176,62 @@ def test_budget_and_unreadable_materials(bind, monkeypatch):
         bind(data)
         assert reader.call("pdf_read", {"source": "S1"}).is_error
     bind(document())
+    monkeypatch.setattr(reader, "_MAX_SIDE", 300)
+    quarter = read("pdf_render", region=[0.5, 0, 1, 0.5])
+    assert 290 < max(quarter["width"], quarter["height"]) <= 300
+    tiny = read("pdf_render", region=[0, 0, 0.01, 0.01])
+    assert 0 < max(tiny["width"], tiny["height"]) <= 24  # 1% × 300 px × 8
     monkeypatch.setattr(reader, "_MAX_FILE", 100)
     assert reader.call("pdf_render", {"source": "S1"}).is_error
+    assert reader.call(
+        "pdf_render", {"source": "S1", "region": [0, 0, 1, 0.5]}
+    ).is_error
+
+
+def test_invalid_render_regions(bind):
+    bind(document())
+    for region in (
+        None,
+        [0, 0, 1],
+        [-1, 0, 1, 1],
+        [0, 0, 2, 1],
+        [0, True, 1, 1],
+        [0, float("nan"), 1, 1],
+        [0.5, 0, 0.5, 1],
+        [0, 1, 1, 0],
+        [0, 0, 0.00001, 1],
+    ):
+        result = reader.call("pdf_render", {"source": "S1", "region": region})
+        assert result.is_error and len(result.content) == 1
+        assert "region" in result.content[0].text
+    assert reader.call("pdf_render", {"source": "S2", "region": [0, 0, 1, 1]}).is_error
+    assert reader.call("pdf_read", {"source": "S1", "region": [0, 0, 1, 1]}).is_error
+
+
+@pytest.mark.parametrize(
+    ("rotation", "region"),
+    [
+        (0, [0, 0.5, 0.4, 1]),
+        (90, [0, 0, 0.5, 0.4]),
+        (180, [0.6, 0, 1, 0.5]),
+        (270, [0.5, 0.6, 1, 1]),
+    ],
+)
+def test_region_follows_visible_rotated_cropbox(bind, rotation, region):
+    bind(document(rotation=rotation))
+    result = reader.call("pdf_render", {"source": "S1", "region": region})
+    assert not result.is_error
+    metadata, picture = result.content
+    info = json.loads(metadata.text)
+    assert info["region"] == region and info["page"] == 1
+    with Image.open(BytesIO(base64.b64decode(picture.data))) as img:
+        assert img.size == (info["width"], info["height"])
+        assert max(img.size) <= 1800
+        assert abs(img.width - img.height) <= 1
+        # The 20 × 20 red square is centered in our 40 × 40 point crop.
+        red, green, _ = img.getpixel((img.width // 2, img.height // 2))
+        assert red > 200 and green < 60
+        assert img.getpixel((5, 5))[1] > 200
 
 
 def test_stdio_reader_delivers_image_as_image(bind):
@@ -201,10 +259,23 @@ def test_stdio_reader_delivers_image_as_image(bind):
             assert not result.is_error
             metadata, picture = result.content
             assert picture.type == "image" and picture.mime_type == "image/jpeg"
-            assert json.loads(metadata.text)["ref"] == "s-long-id#p.1"
+            full = json.loads(metadata.text)
+            assert full["ref"] == "s-long-id#p.1" and "region" not in full
             with Image.open(BytesIO(base64.b64decode(picture.data))) as img:
                 assert max(img.size) <= 1800
                 assert img.getpixel((img.width // 6, img.height * 5 // 6))[0] > 200
                 assert img.getpixel((img.width // 6, img.height * 5 // 6))[1] < 60
+            detail = await client.call_tool(
+                "pdf_render", {"source": "S1", "page": 1, "region": [0, 0.75, 0.25, 1]}
+            )
+            assert not detail.is_error
+            meta, tile = detail.content
+            info = json.loads(meta.text)
+            assert info["ref"] == full["ref"]
+            assert info["region_ref"] == "s-long-id#p.1@0,0.75,0.25,1"
+            assert tile.type == "image" and tile.mime_type == "image/jpeg"
+            with Image.open(BytesIO(base64.b64decode(tile.data))) as img:
+                assert full["width"] / 4 < img.width <= 1800
+                assert img.getpixel((img.width // 2, img.height // 2))[1] < 60
 
     asyncio.run(run())

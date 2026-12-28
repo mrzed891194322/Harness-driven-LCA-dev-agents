@@ -79,7 +79,9 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
     if initial is None:
         initial = {
             "id": out,
-            "type": "foreground@2" if out == "foreground" else f"{out}@1",
+            "type": spec["schema"]["properties"]["type"]["const"]
+            if out == "foreground"
+            else f"{out}@1",
             "context": dict(plan["fields"]),
             "coverage": "partial",
             "gaps": [],
