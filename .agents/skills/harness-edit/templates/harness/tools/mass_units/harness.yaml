@@ -1,0 +1,6 @@
+servers:
+  mass_units:
+    readonly_tools: [grams_to_kg]
+    write_tools: []
+    deny_tools: []
+    tool_timeout_sec: 30

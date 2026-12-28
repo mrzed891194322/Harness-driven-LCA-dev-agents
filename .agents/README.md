@@ -1,1 +1,7 @@
-`.agents/skills/` 只给在本仓库里改代码的 agent 用。LCA 工作会话不加载这里的技能。
+# 仓库协作
+
+按 [AGENTS.md](../AGENTS.md) 选择工作说明。编辑者可创建个人扩展或修改实现。Pi 研究会话无权载入这套编辑说明或改写运行中的声明。
+
+- [配置示例](skills/harness-edit/references/workflow.md) 覆盖个人工作流、可复用节点和唯一交卷人。
+- [开发入口](skills/code-dev/references/locate.md) 从面板追踪到后端、控制工具及存储。
+- [用户教程](../docs/guide/tutorial/README.md) 说明研究者怎样开始和修订项目。

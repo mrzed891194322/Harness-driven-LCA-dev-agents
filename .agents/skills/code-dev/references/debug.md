@@ -1,5 +1,8 @@
-# 追查某一轮
+# 定位某次会话
 
-1. 从 `workspace/runs/_run/work-record.md` 找节点和轮次，在 `events.jsonl` 对齐 `injection`、`session_ready`（含 `agent_kind`）、`message_sent`、`deliver`、`check_failed`、`submit_rejected`、`host_checks`。摘要漂移看 `gate_drift`，派生输出看 `render`，同参熔断看 `phase`。
-2. 打开 `workspace/audit/runs/<run_id>/sessions/<node[@revN]>.<agent>.<attempt>/injection.md` 或同目录 JSON，核对规则、工具与技能、任务上下文三段。仓侧 `.local/runs/<run_id>/sessions/<leaf>/` 下的 injection、transcript.jsonl 及可用的 first_request.json 可与实际调用对照。按 [会话注入说明](../../../../docs/ops/SESSION_INJECTION.md) 区分宿主记录与首次请求。只摘与故障相关的脱敏字段。
-3. 核对 `harness_control` 当轮工具（按 kind 过滤：编排者 `send`/`deliver`/`node_status`，写者 `send` + `spec_*`，审核者 `send`）；用 PathGuard 的实际授权区分读取、浏览和写入。用 `npm run doctor` 免模型检查整套编排加载和系统提示渲染。
+在 `.local/projects/<项目>/` 内，先核对 `runs/current.json` 和 `runs/<运行>/plan.json`。角色与节点位置应来自同一次运行。日志含研究资料，分享前脱敏。
+
+1. 在 `runs/<运行>/nodes/<执行标识>/` 对照 `cursor.json`、`turns/<回合>/context.json` 和角色会话记录。游标仅在产生相应动作后存在。
+2. 查看 `rejected.jsonl` 的错误、`accepted.json` 的动作和 `closed` 标记。`send` 只证明消息已接收。`pause` 记录等待的资料。停答和文件存在都不证明工作完成。
+3. 转换或正式接收以后，在 `records/<执行标识>/receipt.json` 对照主文件、工作修订、摘要及 `checkpoint`。断线后先检查该记录，避免二次提交。
+4. 若工具不见，核对 `control.descriptors`、`pi.business_bindings`、实际权限和 Pi 回合上下文。不要用全局通配符绕过角色限制。

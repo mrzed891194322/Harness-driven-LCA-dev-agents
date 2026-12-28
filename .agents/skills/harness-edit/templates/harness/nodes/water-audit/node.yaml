@@ -1,0 +1,14 @@
+id: water-audit
+title: 工业用水清单
+output: foreground
+entry: editor
+delivery: {by: editor}
+agents:
+  editor:
+    task: 按过程和情景区分外购水、回用水与排水，保留原值和证据。按需请核算员核对。列明缺口后决定是否交卷。
+    contacts: [calculator]
+    write: [foreground]
+  calculator:
+    task: 核对用水量的单位、计量期间和产量分母。在原行补充换算式及来源，向主编说明疑点。
+    contacts: [editor]
+    write: [foreground]

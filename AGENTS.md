@@ -1,16 +1,17 @@
-# AGENTS.md
+# 基于 Harness 的 LCA
 
-本仓库用 Web 控制面板驱动一次完整 LCA。用户不通过 IDE 当主编排。
+用户通常从 Web 控制面板发起工作。研究任务的数据在本机项目目录，仓库维护的是可复用定义与运行实现。先读与本次请求直接相关的入口。
 
-本文件只做路由。接到指令后，按用户要做的事选下面一行，只读那一个技能的 `SKILL.md`，再按技能里的「再读」打开当前需要的文件。不要预读其他技能，也不要一次打开某个技能的全部参考。
+| 任务 | 本仓库的说明 |
+|---|---|
+| 启停面板、设置、服务诊断 | [.agents/skills/proj-ops/SKILL.md](.agents/skills/proj-ops/SKILL.md) |
+| 修改界面、HTTP、共享稿、运行器、Pi 或控制工具 | [.agents/skills/code-dev/SKILL.md](.agents/skills/code-dev/SKILL.md) |
+| 把一句话、提示、论文中的做法等变成工作流、节点、Schema 或 MCP | [.agents/skills/harness-edit/SKILL.md](.agents/skills/harness-edit/SKILL.md) |
 
-| 用户要做的事 | 先读 |
-| --- | --- |
-| 打开或关闭项目，环境配置出错，或使用中要看日志 / openLCA 并给建议 | `.agents/skills/proj-ops/SKILL.md` |
-| 改控制面板、启动、编排、进度或结果展示，或把闭环的某一跳接上 | `.agents/skills/code-dev/SKILL.md` |
-| 改工作流装配、规则、规格、工具、知识或偏好等 harness 元素 | `.agents/skills/harness-edit/SKILL.md` |
-| 跑评测、score-only、汇总分数 | `.agents/skills/bench-test/SKILL.md` |
+## 当前边界
 
-一件事先定一个主技能。打开、关闭与使用中的诊断只走 `proj-ops`（再按该技能里的表读 `process.md` 或 `advise.md`）。改 `src/` 或接通闭环只走 `code-dev`。改 `harness/` 里的装配和注入内容只走 `harness-edit`。跑 `.benchmark` 评测只走 `bench-test`。主技能做完仍缺另一侧时，再读第二个 `SKILL.md`。
-
-`.agents/skills/` 只给在本仓库里改代码的 agent 用。LCA 工作会话不加载这里的技能。
+- 每次选一个目标。只有用户明确选用外部数据转换时，Python 才在目标前加一个转换节点。不限输入份数、文件类型、工作表数或记录数。
+- LangGraph 落实节点配置的联系人范围，由 Agent 决定下一步。多人可以共写主文件，每个节点只有一位授权交卷人。
+- `deliver()` 检查并保存当前稿。拒收保留会话和数据，禁止自动派工、清空工作稿或据此推断研究结论错误。
+- 用户资料、个人扩展、凭据、正式成果均在 `.local/`。不要把这些内容加入 Git，也不要使用真实项目目录作为测试夹具。
+- [文档索引](docs/README.md)包含操作、目录、协议与验证说明。仓库编辑说明由开发者使用，研究会话只接收获准的角色提示、资料和操作。

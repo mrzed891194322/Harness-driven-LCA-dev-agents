@@ -1,5 +1,5 @@
-# 找到配置的写入位置
+# 设置与个人偏好
 
-仓根 `config.toml` 管理 [gui] 面板端口、[openlca] 连接与目标数据库、[harness] 和 [pi] 运行配置。按本次授权修改具体配置，不在技能中粘贴凭据。
-
-系统输出语言由 `harness/rules/global/10-language.yaml` 的 `{{language}}` 注入。每个 agent 的模型（键 `{workflow}/{node}.{agent}`）通过 `/api/workflow/agent-models` 读写，保存在 `.local/workflow-agent-models.json`；到下一次建会话时核对模型与思考档位。
+- 根目录 `config.toml` 包含面板、openLCA 连接与运行设置。敏感凭据只在本地设置中管理。
+- 角色的默认模型写入 `model`。计划页可按岗位覆盖本轮模型与提示。未指定时沿用默认模型。选模型不改变权限。
+- 复用提示保存在 `.local/prompts/`。上传资料绑定项目，使用时再选择。不要把客户资料、凭据或个人提示放进仓库模板。

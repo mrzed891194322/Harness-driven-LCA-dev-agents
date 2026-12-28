@@ -1,6 +1,8 @@
-# 用一次运行核对上下游
+# 沿研究任务追踪
 
-1. `PUT /api/plan` 保存表单。对照计划模板、保存文件和启动请求选择的编排，确认 full-lca / revise-lca 对应的计划名。
-2. 工作流服务在进程内后台运行。runner 检查依赖并推进队列；node_graph 按星形路由（子 agent ↔ 编排者）推进，编排者 `deliver` 结束节点。按节点、revision、attempt 区分返工与新节点。
-3. PiDriver 把本轮启动规格交给 pi-runtime。检查绑定工具、读写范围、交付槽位与 agent 是否一致。子 agent 通过 `mcp__harness_control__send` 回报，编排者 `mcp__harness_control__deliver` 交付（存档 `runs/<wf>/<node>/<agent>/attempt_N/submit.json`），宿主再验产物 checks、摘要与终态。
-4. GUI 以 `GET /api/workflow/progress?after_seq=` 读取事件。按 seq 对照 `workspace/runs/_run/events.jsonl` 和同目录 `work-record.{md,json}`。核对结果页中路径和 revision 与本轮交付一致。
+1. `planning.resolve` 按 `input_kind` 展开节点。只有 `external` 对应 `prepare.external`。`sources` 可以包含表格，`standard` 可以绑定旧版。不能根据扩展名或校验错误切换用途。
+2. HTTP 预览和启动共用解析器。启动时核对预览标识。每个项目用独立的运行锁，已保存的节点顺序决定续跑位置。
+3. `Project.start` 让同一节点重入时保留已有编辑。前置转换成功会登记检查点。前景目标原位接手。映射目标读取独立的清单输入，只改映射。
+4. `runtime.run_node` 处理角色回合。`send` 的收件人由当前 Agent 从允许的联系人中选取。图不会要求所有角色发言。
+5. `control.Control` 绑定写权限和唯一交卷人。`read` 建立当前稿修订，`edit` 通过 JSON Patch 修改。`deliver()` 在写锁下校验、保存、登记回执。拒收返回错误，成功才可结束节点。
+6. 结果页从指定正式版本读数据和清单。不得通过扫描临时目录重建成果。

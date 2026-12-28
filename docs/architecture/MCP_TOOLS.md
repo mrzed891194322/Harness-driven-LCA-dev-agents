@@ -1,29 +1,20 @@
-# 工作流 MCP 工具（v6）
+# 角色如何获得操作
 
-## 系统工具：harness_control
+## 控制服务
 
-`harness/tools/harness_control/` 是宿主固定挂载的系统 server，工具 id 为 `mcp__harness_control__<名>`，按 agent kind 暴露（见 [编排者与子 agent](DELIVERY_PRIMARY_AGENT.md)）：
+`src/backend/lca/control.py` 按角色生成 `harness_control` 的操作和参数约束。项目 ID、节点、身份、主文件和最近读取的修订由服务绑定。模型不能通过工具参数改写这些权限。
 
-- `send`：节点内消息（星形：子 agent → 编排者，编排者 → 任一子 agent），可附 `files` 读授权；按 `harness/specs/message` 校验。
-- `deliver`：编排者结束节点，`submit` / `blocked` / `failed` / `redo_upstream`；`submit` 触发宿主产物 checks。
-- `node_status`：编排者只读查看本节点预算、派工与消息状态。
-- `spec_inspect` / `spec_validate`（写者，只读）、`spec_scaffold` / `spec_render`（写者，按槽位声明）。
+| 操作 | 用途 |
+|---|---|
+| `read()` | 读取主文件。用 `source` 读取所选资料，用 `input` 读取已绑定的只读输入。 |
+| `inspect_schema()`、`validate()` | 查看类型或主动预检。预检没有正式接收效力。 |
+| `edit(changes)` | 授权写者执行 JSON Patch 的 add、replace、remove。空路径允许替换整份 JSON 对象。 |
+| `send(to, message)` | 联系许可范围内的同事。成功后结束本回合。 |
+| `pause(reason)` | 描述缺项，保存游标并等待。 |
+| `deliver()` | 仅本节点交卷人可以发起。拒收后当前角色可以自行修正、联系他人或请求补充。 |
 
-用户工具包不得声明 `send`/`deliver`/`node_status`（`lint_tool_packages.py`，D20）。harness_control 的 PathGuard 拒绝 MCP 工具写 `runs/`。
+## 业务服务
 
-## 用户工具包
+`pi.business_bindings` 只接入按名称获准的只读操作。内置映射的检索角色可以检查 openLCA 连接、查询候选及供应关系，前景清单默认不需要数据库。
 
-工具包放在 `harness/tools/<id>/`（`.claude-plugin/plugin.json`、`.mcp.json`、`harness.yaml`、可选 `skills/`；布局借鉴 Claude Code plugin 规范）。适配层 `harness/tools/_adapter/` 展开为 `mcp_bindings` + skill 路径（stdio-only）。agent 文件用 `tools: [<id>]` + `allow: [<工具名>]` 显式列出，工具 id 为 `mcp__<server>__<工具>`（server 名来自 `.mcp.json`）。包结构 lint：`src/scripts/dev/lint_tool_packages.py`。新建工具包用 `.agents/skills/harness-edit` 技能。
-
-## control_openlca
-
-openLCA IPC 工具（`harness/tools/control_openlca/`）。`harness.yaml` 的 `readonly_tools` 声明查询、导入预检与读回工具，`write_tools` 声明导入和计算工具；`cleanup_output` 仅供宿主使用。
-
-## bom_claims_check
-
-需要核查 BOM 声明时，可为指定角色启用 `check_claims`。检查结果供复核参考。
-
-## openLCA project category (single constant)
-
-`harness/tools/shared/control_openlca/category.py` defines `OPENLCA_PROJECT_CATEGORY = "202606-harness-agent-LCA"` and
-`locked_category()`; all control_openlca modules and the host cleanup use it, so the checkout folder name does not matter.
+工具包可用 MCP 封装已安装的 CLI 并提供方法说明。注册了服务并不代表每个角色都能使用它。准确配置 `server.operation` 并核查实际实现。见[个人 MCP 示例](../../.agents/skills/harness-edit/references/tools.md)。

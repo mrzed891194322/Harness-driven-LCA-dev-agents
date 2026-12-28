@@ -1,0 +1,9 @@
+id: water-audit
+title: 工业用水复核
+description: 核对工艺台账中的取水、回用和排放记录。
+target: water-audit
+prepare: {external: normalize-foreground}
+fields:
+  - {id: product, label: 研究对象, required: true}
+  - {id: basis, label: 计量基准, required: true}
+  - {id: scope, label: 边界与统计口径, placeholder: 请注明内部循环是否计入取水量}

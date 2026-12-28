@@ -1,16 +1,16 @@
 ---
 name: code-dev
-description: 修改 Web 控制面板、启动、编排、会话权限、进度或结果展示时，沿同一次运行定位实现并验证上下游契约。
+description: 修改 LCA 工作区、计划、转换、LangGraph 协作、Pi 权限、提交或下载时，沿同一份项目主文件定位实现并离线验证。
 ---
 
-# 修改项目代码
+# 开发 LCA 工作区
 
-从用户操作开始定位。面板 → FastAPI → 计划服务 / 工作流服务 → 外层队列 → 节点 LangGraph → 规格双端门禁与单实例 Pi 会话 → 结构化事件和产物 → 面板。跨层修改用同一 run、node、revision 和 attempt 核对输入与输出。
+先确认用户操作、项目 ID、工作流、输入用途和目标。处理运行问题时，用同一运行 ID、节点位置、角色和工作修订核对上下游。区分调用被拒、回合结束、转换检查点和正式交付。
 
-| 当前问题 | 读哪份参考 |
-| --- | --- |
-| 页面或后端入口在哪 | [模块地图](references/locate.md) |
-| 改动影响哪条已接通链路 | [运行链路](references/wired.md) |
-| 判断现有能力与缺口 | [界面边界](references/gaps.md) |
-| 某轮工具、注入或交卷异常 | [会话调试](references/debug.md) |
-| 准备改代码或选择回归命令 | [开发约束](references/constraints.md) |
+| 需要 | 参考 |
+|---|---|
+| 定位实现 | [模块地图](references/locate.md) |
+| 改工作流与交卷 | [运行链路](references/wired.md) |
+| 找界面和行为边界 | [界面边界](references/gaps.md) |
+| 排查 Pi 会话与消息 | [会话调试](references/debug.md) |
+| 选回归用例 | [离线验证](references/constraints.md) |

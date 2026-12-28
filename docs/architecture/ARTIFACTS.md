@@ -1,49 +1,26 @@
-# Workspace artifacts and revise-lca revisions (I-45; layout updated for harness-arch-v6)
+# 共享工作稿与正式交付
 
-## Layout
-- `workspace/input/plan/` — plan YAML from the /plan form (`main_plan.yaml`, `revise_plan.yaml`; `template_id` + `items`, no `references` key). Agents read whatever `*.yaml` / `*.md` is present here (injection merges them). `revise-lca` writes its orchestration `plan_file` (`revise_plan.yaml`) at run start. Read-only for agents during a run; full-lca start clears `revise_plan.*`.
-- `workspace/artifacts/bom/references/` and `workspace/artifacts/mapping/references/` — user-uploaded BOM / LCI
-  references copied from `harness/knowledge/uploads/{bom,lci}/` when a fresh workflow run starts (`prepare_fresh`).
-  Knowledge-type uploads are kept in staging `.local/input-staging/knowledge/` and copied to `workspace/input/knowledge/` at fresh start.
-- `workspace/artifacts/<dir>/` — node deliverables (`bom/`, `mapping/`, `report/`); a node may write only the
-  dirs of its `produces`.
-- `workspace/runs/<workflow>/<node>[@rev<N>]/` — per-node run dir (D22 O6; two workflows never share a node dir):
-  - `<agent>/` — one dir per agent; only that agent reads it, and only writers (agents with `writes`) write it.
-    The orchestrator's `deliver` archive is `<orchestrator>/attempt_N/submit.json`.
-  - `messages/` — host-owned `send` log and `files/` grants; `messages/check_failures/round_N.md` holds host
-    `<check_failure>` feedback. Other agents' files are readable only through a message `files` grant.
-  - Reserved names (cannot be agent ids): `messages`, `results`, `_run`, `status`, `attempt_*`, `host`, and the exit names.
-- `workspace/runs/_run/` — manifest, `events.jsonl`, `orchestrator.lock`, notes, `sessions/` (injection mirror),
-  `revisions.json` (revise runs).
-- The former `results` delivery form (`_results/` area, `<result>` blocks) is removed (D8).
-- `workspace/tmp/` — scratch. Workflow sessions live at `tmp/pi-workflow/<run_id>/<session_key>/session.jsonl` (`/` in the key replaced by `__`). Each role retains its session through review, host-check and transport retries; roles and runs have separate histories. Live sessions are released together when the workflow finishes.
+项目根为 `.local/projects/<project_id>/`。`storage.Project` 统一维护当前稿和历史。Schema 描述字段规则，工作稿是可修改的数据实例。
 
-A fresh full-lca clears `artifacts/` (except `README.md`), `runs/` (keeps the lock) and `tmp/`.
+| 位置 | 内容 |
+|---|---|
+| `sources/<id>/raw`、`info.json` | 只读上传原件与原名、备注、摘要等。项目内通过 ID 引用。 |
+| `current/<类型>.json` | 每个成果类型唯一可编辑的位置，例如 `foreground.json`、`mapping.json`。 |
+| `inputs/<运行>/foreground.json` | 外部数据直接映射时单独生成的清单，不覆盖当前前景清单。 |
+| `runs/<运行>/` | 已确认的计划、运行状态、节点游标与会话记录。 |
+| `states/<类型>.json` | 当前稿归属、修订、父版和内容摘要。 |
+| `records/<节点执行标识>/` | 起点、逐次编辑、转换或未完成稿的检查点、成功回执。 |
+| `history/<类型>/vN/` | 只读正式数据和 `manifest.json`。下载包从指定版本生成。 |
 
-The `.benchmark` workflows (e.g. `lci-triage-04`) are not yet ported to v6 packages; their old checklist layout is
-not documented here.
+## 一次修改
 
-## revise-lca: rev files next to the originals
-- No `artifacts/previous/`. A fresh revise keeps every artifact untouched (it clears only `runs/` and `tmp/`).
-- Unit of revision = one entry directly inside a produce dir: a file (`bom/bom.json`, `bom/bom.md`,
-  `report/results.json`) or a dir (`mapping/LCI/`, `report/raw/`). The original is rev 0.
-- Revision N is written next to the original with `.rev<N>` before the extension:
-  `bom.rev1.json`, `bom.rev1.md`, `LCI.rev1/`, `lca_report.rev2.md`, `raw.rev2/`. Paths inside the files use the
-  rev'd names (e.g. `results.rev1.json` → `raw.rev1/...`).
-- N allocation: at the start of a fresh revise run, per produce entry, N = 1 + the highest existing rev of that
-  entry (`backend/workflow/revisions.py: allocate`). Companions in the same dir use the same N. Saved in
-  `runs/_run/revisions.json` and the manifest `revisions` field (event `revisions_allocated`).
-- Resume (`/api/workflow/resume`, 重跑本轮) reloads `revisions.json` and reuses the same N; the interrupted node's rev-N
-  entries are cleared and rewritten, originals and other revs stay.
-- Before a fresh revise, rev-N entries of nodes that did not pass in the last revise run are deleted
-  (event `revision_dropped`), so "latest" never points at a half-written revision. Passed revisions stay.
-- Inputs: each `requires` path resolves at node start to the latest version (highest rev, else original). Inside
-  the node's own produce dir it resolves to the latest *below* its N (bom-revise rev 2 reads `bom.rev1.json`;
-  mapping-revise reads this run's `bom.rev2.json`). Event `node_paths` records the resolved requires/produces.
-- produces/checks/specs: the node's `produces` paths are rewritten to rev N, so host checks, JSON-schema checks,
-  the `deliver(submit)` gate and the product `<spec>` section all use the rev'd path; the section adds the
-  renaming rule for companion files.
-- Write guard: rev N entries are writable; every existing original / other rev in the produce dirs is in
-  `denied_write_globs` (beats write globs in pi PathGuard).
-- `revision` is host-set on the node copy; a `node.yaml` with `revision:` is rejected by the strict key set.
-- /results lists rev files with the originals under 最终交付 (old 599ed0a style, no 上一版 tab).
+1. `read()` 取得当前稿。服务记录最后读到的工作修订。所有授权写者编辑同一份文件。
+2. `edit` 按 JSON Patch 修改。允许草稿未完成。并发写入须重读，过时修订不能覆盖新值。编辑日志保留操作者和补丁。
+3. `deliver()` 由授权人主动调用，无文件参数。系统在写锁下验收当前修订。拒收时只返回字段错误。成功时保存检查点或正式版本，再发布回执。
+4. 同一节点执行标识重试返回已有回执。中断后下一次访问会检查待完成文件事务。已提交节点的迟到写入失效。
+
+## 从旧版继续
+
+修订需选父版，工作稿回到固定位置，历史不变。按 `data.items[].id` 记录新增、删除和变更行。单个项目一次运行一个任务。续跑保持同一执行标识。启动新任务会保留被替换的未完成稿检查点。
+
+不在原始文件上直接编辑，不从临时目录收集交付。备份前先暂停任务，整体备份项目目录。资料与日志可能含敏感内容，不要加入 Git。
