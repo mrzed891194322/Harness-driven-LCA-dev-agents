@@ -19,7 +19,7 @@ def _ws(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_plan_nl_with_ascii_colon_passes_requires(tmp_path: Path):
-    """PCFBench-style query: ASCII ': ' then a fullwidth-colon source line."""
+    """Plain query: ASCII ': ' then a fullwidth-colon source line."""
     ws, art = _ws(tmp_path)
     plan = ws / "input" / "plan"
     (plan / "main_plan.yaml").write_text(

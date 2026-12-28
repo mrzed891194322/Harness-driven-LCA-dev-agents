@@ -313,7 +313,7 @@ def check_claims_payload(
         structural.append("abstained 应为布尔值")
     if abstained is True and claims:
         structural.append("abstained=true 但 claims 非空；二者不一致")
-    # Empty claims without abstained is valid (PCFBench: no abstain protocol).
+    # Empty claims without abstained is valid.
 
     checklist_items: list[str] | None = None
     if checklist is not None:

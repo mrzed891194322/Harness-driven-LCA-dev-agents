@@ -1,4 +1,4 @@
-"""PCFBench Task3 mapping scorer: process_name top-1; item_id is not a gate."""
+"""Mapping scorer: process_name top-1; item_id is not a gate."""
 
 from pathlib import Path
 import importlib.util
@@ -69,7 +69,7 @@ def test_wrong_name_fabricated():
 
 
 def test_valid_library_not_in_gold():
-    """Picklist hit but not expert gold option → legacy fab, not outside-library."""
+    """Library hit but not expert gold option → legacy fab, not outside-library."""
     m = _mod()
     gold_option = "polylactic acid, granulate"
     other_lib = "steel, low-alloyed"

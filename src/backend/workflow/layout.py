@@ -156,11 +156,6 @@ from harness.tools.shared.control_openlca.category import (  # noqa: E402
     OPENLCA_PROJECT_CATEGORY,  # noqa: E402,F401
 )
 
-# Eval-only v6 packages under .benchmark (gitignored). Same package format as harness/;
-# no legacy orchestrations/nodes/agents loaders. Official product packages stay in harness/.
-BENCHMARK_LCI_WORKFLOWS = Path(".benchmark/lci/harness/workflows-v6")
-BENCHMARK_LCI_SPECS = Path(".benchmark/lci/harness/specs-v6")
-
 _EXTRA_SPEC_SCAN_DIRS: list[Path] = []
 
 
@@ -174,7 +169,7 @@ def reset_extra_spec_scan_dirs() -> None:
 
 
 def spec_scan_dirs() -> tuple[Path, ...]:
-    return SPEC_SCAN_DIRS + (BENCHMARK_LCI_SPECS,) + tuple(_EXTRA_SPEC_SCAN_DIRS)
+    return SPEC_SCAN_DIRS + tuple(_EXTRA_SPEC_SCAN_DIRS)
 
 
 _EXTRA_WORKFLOW_DIRS: list[Path] = []
@@ -190,4 +185,4 @@ def reset_extra_workflow_dirs() -> None:
 
 
 def workflow_scan_dirs() -> tuple[Path, ...]:
-    return (WORKFLOWS, BENCHMARK_LCI_WORKFLOWS) + tuple(_EXTRA_WORKFLOW_DIRS)
+    return (WORKFLOWS,) + tuple(_EXTRA_WORKFLOW_DIRS)

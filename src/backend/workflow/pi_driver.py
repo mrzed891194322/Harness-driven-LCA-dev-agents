@@ -247,13 +247,6 @@ class PiDriver:
         }
         for binding in bindings.values():
             binding["env"] = {**binding["env"], **scope_env}
-        if "pcfbench_ecoinvent" in bindings:
-            from backend.workflow.pcfbench_ecoinvent_env import (
-                enrich_pcfbench_ecoinvent_binding,
-            )
-
-            enrich_pcfbench_ecoinvent_binding(bindings["pcfbench_ecoinvent"], project_root=self.root,
-                                              state_file=agent_dir / "pcfbench_ecoinvent_tracker.json")
         check_mcp_env(bindings)
         file_tools = effective_file_tools(node, agent, root=self.root)
         system = req.extra.get("system", "")

@@ -30,7 +30,7 @@ def _copy_in_tmp_repo(tmp_path, monkeypatch, *, workflow: str, rel: Path, payloa
     src.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
     out = m.copy_result_tree(
-        "pcf",
+        "lci",
         "sub",
         "case-1",
         "run-abc",
@@ -120,7 +120,7 @@ def test_copy_result_tree_still_includes_mapping_without_duplicate(tmp_path, mon
     (workspace / rel).write_text('{"mappings": []}\n', encoding="utf-8")
 
     out = m.copy_result_tree(
-        "pcf",
+        "lci",
         "mapping",
         "m-1",
         "run-1",
@@ -145,9 +145,6 @@ def test_copy_result_tree_archives_lci04_p0b_evidence(tmp_path, monkeypatch, wor
     files = {
         "executor/notes.md": "首稿结论: x\n",
         "reviewer/notes.md": "审核结果: approve\n",
-        "executor/pcfbench_ecoinvent_tracker.json": "{}\n",
-        "executor/pcfbench_ecoinvent_calls.jsonl": '{"tool": "search_ecoinvent"}\n',
-        "reviewer/pcfbench_ecoinvent_calls.jsonl": '{"tool": "inspect_ecoinvent"}\n',
         "executor/attempt_1/submit.json": '{"status": "done"}\n',
         "reviewer/attempt_1/submit.json": '{"verdict": "reject"}\n',
         "reviewer/attempt_2/submit.json": '{"verdict": "approve"}\n',

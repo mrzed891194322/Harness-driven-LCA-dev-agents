@@ -58,7 +58,7 @@ def write_snapshots(root: Path, out_dir: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="snapshot-ws-") as tmp:
         ws = _workspace(Path(tmp))
         injector = Injector(root, workspace=ws)
-        # Official harness/workflows only; .benchmark eval packages are out of snapshot scope.
+        # Official harness/workflows only.
         for wid in list_workflows(root):
             if not (root / "harness/workflows" / wid / "workflow.yaml").is_file():
                 continue

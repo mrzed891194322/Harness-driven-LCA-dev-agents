@@ -2,17 +2,15 @@
 name: bench-test
 description: >-
   评测：fixture 离线打分、API 真跑、以及 run_batch/score_batch 串跑。
-  模式：fetch / run / score-only / aggregate / batch。换模时 --model 传 profile_id。
+  模式：run / score-only / aggregate / batch。换模时 --model 传 profile_id。
 ---
 
 # bench-test
 
-给任意 agent 的评测入口。当前四件事：`fetch`（下载到缓存）、`run`（上传资料 → 开跑 → 等完拿产物路径）、`score-only`（读产物或 fixture 打分）、`aggregate`（把分数收成摘要）。
+评测依赖本地的 `.benchmark/` 脚本和案例。运行前需另行准备评测环境，正式运行时不会自动载入其中的包。常用操作包括 `run`（上传资料 → 开跑 → 等完拿产物路径）、`score-only`（读产物或 fixture 打分）、`aggregate`（把分数收成摘要）。
 
 - 默认离线用 `score-only`（不跑模型、不要 API key）。
 - 要真跑模型时用 `run`；跑完交出产物路径，再另调 `score-only` / `claim_f1`。**不要**把打分揉进 `run`。
-
-`case_id` 是本仓库自建的。上游 id 只出现在案例 `meta.yaml` 的 `pcfbench_id`。P0 里这些 id 是虚构指针。
 
 ## 先选模式
 
@@ -20,10 +18,7 @@ description: >-
 | --- | --- | --- |
 | `score-only` | 用案例 `eval/` 假产物（或 `run` 交出的真实产物）对 `truth/` 打分，stdout JSON | 不要 serve |
 | `aggregate` | 同上，stdout 按套件均值；或读已有 `scores.jsonl` | 不要 |
-| `fetch` | 只下载 manifest 到缓存（默认 `.cache/benchmark`） | 要缓存；允许 `.cache/` 或仓外 |
 | `run` | 经 API 上传参考资料、开 `bom-extract-03`、轮询到结束，交付 `workspace/runs/_run/artifacts/bom/claims.json` | 要 serve（当前 tip） |
-
-许可：PCFBench 是 CC BY-NC-SA 4.0（非商业）。数据集正文不能提交。说明见 [`.benchmark/README.md`](../../../.benchmark/README.md)。
 
 ## run
 
@@ -152,21 +147,6 @@ python3 .benchmark/bom/scorers/score_case.py --mode aggregate --self-check
 python3 .benchmark/bom/scorers/score_case.py --mode aggregate --from-scores /tmp/bench-out/scores.jsonl
 ```
 
-## fetch
-
-只下载，不打分。缓存根默认 `.cache/benchmark`；也可用 `BENCHMARK_CACHE` 或 `--cache-root`。允许 `.cache/` 子树或仓外；其它仓内路径会退出。
-
-```bash
-python3 .benchmark/scripts/download_pcfbench.py --dry-run
-python3 .benchmark/bom/scorers/score_case.py --mode fetch --dry-run
-# 或显式：--cache-root "$BENCHMARK_CACHE"
-```
-
-真下载同一条命令去掉 `--dry-run`。`--write-sha` 会把空的 sha256 写回 `.benchmark/manifests/pcfbench_sources.yaml`。没有这一步就不要把下载结果拷回仓库。校验和仍为空时，文件在 `$BENCHMARK_CACHE/pcfbench/unverified/<文件名>`（未设时即 `.cache/benchmark/...`）。
-
-manifest 列了 task1 / task3 / task4 / task5 / task7 和 `ecoinvent_picklist.jsonl`。picklist 不在 Hugging Face 文件列表里，URL 指向配套仓库。HF 数据集没有单独 PDF；gitignore 仍然拒绝把 PDF 或这些 jsonl 加进来。
-
-
 ## 串跑 batch（多案 × 模型 × workflow）
 
 正式入口（仓内，相对仓根；也可用 `uv run python`）：
@@ -225,13 +205,13 @@ mkdir -p .benchmark/result/_archive
 mv .benchmark/result/bom .benchmark/result/lci .benchmark/result/_logs .benchmark/result/_scores \
   .benchmark/result/_archive/gemma4-full-<YYYYMMDD>/ 2>/dev/null || true
 
-# 1) 图1 extract 全量 36（imported task4+task5）；03/04 换 stem 即可
+# 1) 批量 extract（本地案例）；03/04 换 stem 即可
 python3 .benchmark/scripts/run_batch.py \
   --model google/gemma-4-31b-it \
   --workflow bom-extract-03 \
   --cases-root .benchmark/imported/bom/extract \
   --pace-s 90
-# 手写冒烟+imported（2+36）：改用 --include-imported，去掉 --cases-root
+# 手写冒烟+imported：改用 --include-imported，去掉 --cases-root
 
 # 2) mapping
 python3 .benchmark/scripts/run_batch.py \
@@ -265,15 +245,6 @@ python3 .benchmark/scripts/score_batch.py
 ```
 
 落盘 `.benchmark/result/_scores/<ts>/`（`summary.json` / `scores.csv` / `scores.md`）。不改 `score_case.py` 案例树路径。
-
-PCFBench 进案例树（不进 git）：
-
-```bash
-python3 .benchmark/scripts/import_pcfbench_cases.py --task task4 --task task5   # 图1 全量 36
-python3 .benchmark/scripts/import_pcfbench_cases.py --task task4 --limit 5      # 子集
-```
-
-见 [`.benchmark/imported/README.md`](../../../.benchmark/imported/README.md)。
 
 ## 大类怎么测
 

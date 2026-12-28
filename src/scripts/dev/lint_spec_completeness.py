@@ -32,11 +32,7 @@ RETIRED = {"prompt_status", "package_hash", "rules_hash", "submit", "delivery", 
 
 
 def package_dirs(root: Path) -> set[Path]:
-    """Official harness/specs plus product specs bound by official harness/workflows only.
-
-    Eval packages under .benchmark (workflows-v6 / specs-v6) are loadable at runtime but
-    are not part of the product completeness gate.
-    """
+    """Official harness/specs plus product specs bound by official harness/workflows only."""
     packages = {p.parent for p in (root / "harness/specs").glob("*/spec.yaml")}
     for wid in list_workflows(root):
         if not (root / "harness/workflows" / wid / "workflow.yaml").is_file():

@@ -19,9 +19,9 @@
 
 openLCA IPC 工具（`harness/tools/control_openlca/`）。`harness.yaml` 的 `readonly_tools` 声明查询、导入预检与读回工具，`write_tools` 声明导入和计算工具；`cleanup_output` 仅供宿主使用。
 
-## 评测 MCP
+## bom_claims_check
 
-评测 agent 可列 `bom_claims_check` 核查 BOM 声明，`pcfbench_ecoinvent` 查询背景数据集，`pcfbench_picklist_check` 核查候选清单。
+需要核查 BOM 声明时，可为指定角色启用 `check_claims`。检查结果供复核参考。
 
 ## openLCA project category (single constant)
 

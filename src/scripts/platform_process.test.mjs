@@ -10,7 +10,7 @@ test('classifies actual supported service entry points', () => {
     ['python3 /r/src/scripts/workflow.py', 'orchestrator'],
     ['uv run python harness/tools/harness_control/main.py', 'mcp'],
     ['/r/.venv/bin/python /r/harness/tools/control_openlca/main.py', 'mcp'],
-    ['uv run python harness/tools/pcfbench_ecoinvent/main.py', 'mcp'],
+    ['uv run python harness/tools/bom_claims_check/main.py', 'mcp'],
     ['"C:\\Program Files\\Python\\python.exe" "C:\\repo\\harness\\tools\\harness_control\\main.py"', 'mcp'],
     ['node /r/node_modules/.bin/next dev', 'web'],
     ['next-server (v15.5.27)', 'web'],

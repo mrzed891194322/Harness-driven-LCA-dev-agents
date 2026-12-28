@@ -30,6 +30,21 @@ def test_list_plugins_skips_reserved_dirs():
     assert not is_plugin_dir(REPO / "harness/tools/shared")
 
 
+def test_local_benchmark_packages_are_not_discovered(tmp_path: Path):
+    from backend.workflow.layout import spec_scan_dirs, workflow_scan_dirs
+
+    local = Path(".benchmark/lci/harness")
+    plugin = tmp_path / local / "tools-v6" / "local_only"
+    plugin.mkdir(parents=True)
+    (plugin / ".mcp.json").write_text("{}", encoding="utf-8")
+    assert is_plugin_dir(plugin)
+    assert "local_only" not in list_plugins(tmp_path)
+    with pytest.raises(PluginAdapterError, match="plugin not found"):
+        load_plugin(tmp_path, "local_only")
+    assert local / "workflows-v6" not in workflow_scan_dirs()
+    assert local / "specs-v6" not in spec_scan_dirs()
+
+
 def test_load_bom_claims_check_plugin_expands_root_and_skills():
     plugin = load_plugin(REPO, "bom_claims_check")
     assert plugin.name == "bom-claims-check"

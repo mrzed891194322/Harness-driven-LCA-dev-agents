@@ -4,7 +4,7 @@
 Closed sets have exactly one owner (message package / product package runtime / workflow package loader / host);
 no other module may restate or extend them. Host code (backend workflow, spec runtime, harness_control,
 pi-runtime) must not name user content: product spec ids, workflow ids, node ids, non-kind agent ids or slot
-names declared under harness/ (and .benchmark/**/harness/specs). Existing hits are counted in the baseline.
+names declared under harness/. Existing hits are counted in the baseline.
 
 Usage: lint_spec_neutrality.py [--root <dir>] [--write-baseline]
 """
@@ -49,7 +49,7 @@ def user_literals(root: Path) -> set[str]:
     """Ids that belong to user content (workflow / product packages), never to host code."""
     kinds = CLOSED["AGENT_KINDS"][3]
     out: set[str] = set()
-    for manifest in [*(root / "harness/specs").glob("*/spec.yaml"), *(root / ".benchmark").glob("*/harness/specs/*/spec.yaml")]:
+    for manifest in (root / "harness/specs").glob("*/spec.yaml"):
         data = _yaml(manifest)
         if data.get("kind") == "message":
             continue

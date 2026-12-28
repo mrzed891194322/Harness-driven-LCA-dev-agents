@@ -375,19 +375,12 @@ def tools_root(repo_root: Path) -> Path:
     return (repo_root / "harness" / "tools").resolve()
 
 
-# Eval-only skill/tool packages (gitignored). Official plugins under harness/tools win on id clash.
-BENCHMARK_LCI_TOOLS = Path(".benchmark/lci/harness/tools-v6")
-
-
 def tool_scan_dirs(repo_root: Path) -> tuple[Path, ...]:
-    return (
-        tools_root(repo_root),
-        (repo_root / BENCHMARK_LCI_TOOLS).resolve(),
-    )
+    return (tools_root(repo_root),)
 
 
 def plugin_dir(repo_root: Path, plugin_id: str) -> Path:
-    """Resolve plugin id; prefer harness/tools, then .benchmark eval tools-v6."""
+    """Resolve a plugin id under harness/tools."""
     raw_id = (plugin_id or "").strip()
     for base in tool_scan_dirs(repo_root):
         cand = (base / raw_id).resolve()
@@ -416,7 +409,7 @@ def list_plugins(repo_root: Path) -> list[str]:
 
 
 def load_plugin(repo_root: Path, plugin_id: str, *, allow_host_binding: bool = False) -> ResolvedPlugin:
-    """Load one tool plugin from harness/tools/<id>/ or .benchmark eval tools-v6/<id>/."""
+    """Load one tool plugin from harness/tools/<id>/."""
     raw_id = (plugin_id or "").strip()
     if not raw_id or "/" in raw_id or raw_id.startswith(".") or ".." in raw_id:
         raise PluginAdapterError(f"invalid plugin id: {plugin_id!r}")

@@ -9,7 +9,7 @@
 | 打开或关闭项目，环境配置出错，或使用中要看日志 / openLCA 并给建议 | `.agents/skills/proj-ops/SKILL.md` |
 | 改控制面板、启动、编排、进度或结果展示，或把闭环的某一跳接上 | `.agents/skills/code-dev/SKILL.md` |
 | 改工作流装配、规则、规格、工具、知识或偏好等 harness 元素 | `.agents/skills/harness-edit/SKILL.md` |
-| 跑评测、score-only、汇总分数，或把 PCFBench 下载到仓库外缓存 | `.agents/skills/bench-test/SKILL.md` |
+| 跑评测、score-only、汇总分数 | `.agents/skills/bench-test/SKILL.md` |
 
 一件事先定一个主技能。打开、关闭与使用中的诊断只走 `proj-ops`（再按该技能里的表读 `process.md` 或 `advise.md`）。改 `src/` 或接通闭环只走 `code-dev`。改 `harness/` 里的装配和注入内容只走 `harness-edit`。跑 `.benchmark` 评测只走 `bench-test`。主技能做完仍缺另一侧时，再读第二个 `SKILL.md`。
 

@@ -14,7 +14,7 @@ uv run python .benchmark/scripts/score_batch.py --category lci
 
 ## 路径
 
-### mapping（task3）
+### mapping
 
 - 题面：`lci/mapping/<case_id>/input/query.md`
 - 真值：`lci/mapping/<case_id>/truth/mapping.json`
@@ -23,11 +23,10 @@ uv run python .benchmark/scripts/score_batch.py --category lci
 - 打分：`.benchmark/lci/scorers/fabrication_rate.py`
 - orch：`lci-mapping-03`（薄注入+reviewer）/ `lci-mapping-04`（最好）；01/02 未建
 
-### triage（task2）
+### triage
 
 - 题面：`lci/triage/<case_id>/input/query.md`
 - 真值：`lci/triage/<case_id>/truth/triage.json`
 - 交付：`.benchmark/schemas/triage_deliverable.schema.json`
 - 打分：`.benchmark/lci/scorers/triage_accuracy.py`（主指标 accuracy）
 - orch：`lci-triage-03`（薄注入+reviewer）/ `lci-triage-04`（最好）；01/02 未建
-- 导入：`python3 .benchmark/scripts/import_pcfbench_cases.py --task task2 --limit 10`
