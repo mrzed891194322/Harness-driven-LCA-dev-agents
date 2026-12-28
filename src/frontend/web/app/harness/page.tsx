@@ -1,168 +1,76 @@
 "use client";
 
-// Q8: read-only v5 YAML viewer laid out like the original Harness page (master 599ed0a harness-shell):
-// left settings/tutorial nav with section and group labels, crumb + title header with close button, doc body.
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { X } from "lucide-react";
-import { apiFetch } from "../../lib/api";
-import { fieldRows, rawLines, type HarnessFile, type HarnessSection } from "../../lib/harness-view";
+import { useEffect, useState } from "react";
+import { RefreshCw } from "lucide-react";
+import Link from "next/link";
+import { message, NodePath, Notice, request, Roles, useText } from "../../components/workspace";
+import type { Catalog } from "../../lib/workspace";
 
 export default function HarnessPage() {
-  const router = useRouter();
-  const [sections, setSections] = useState<HarnessSection[]>([]);
-  const [errors, setErrors] = useState(0);
-  const [section, setSection] = useState("rules");
-  const [selected, setSelected] = useState("");
-  const [loadError, setLoadError] = useState("");
-  const [busy, setBusy] = useState(false);
+  const t = useText();
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
+  const sections = {
+    workflows: t("工作流", "Workflows"), nodes: t("节点与角色", "Nodes and agents"),
+    schemas: t("数据结构", "Schemas"), tools: t("MCP 工具", "MCP tools"),
+  };
+  const [section, setSection] = useState<keyof typeof sections>("workflows");
 
-  async function load() {
-    setBusy(true);
-    try {
-      const response = await apiFetch("/api/workflow/harness", { cache: "no-store" });
-      const body = (await response.json()) as { sections: HarnessSection[]; errors: number; detail?: string };
-      if (!response.ok) throw new Error(body.detail || `HTTP ${response.status}`);
-      setSections(body.sections);
-      setErrors(body.errors);
-      setLoadError("");
-    } catch (e: unknown) {
-      setLoadError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
-    }
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    setError(""); setCatalog(undefined);
+    request<Catalog>("catalog", { signal })
+      .then(result => { if (!signal.aborted) setCatalog(result); })
+      .catch(err => { if (!signal.aborted) setError(message(err)); });
+    return () => controller.abort();
+  }, [reload]);
+
+  function origin(id: string) {
+    const personal = catalog?.origins?.[section + "/" + id] === "personal";
+    return <span className={"badge " + (personal ? "badge-ok" : "badge-off")}>
+      {personal ? t("个人", "Personal") : t("内置", "Built in")}
+    </span>;
   }
 
-  useEffect(() => {
-    void load();
-    document.documentElement.classList.add("status-fit");
-    return () => document.documentElement.classList.remove("status-fit");
-  }, []);
-
-  useEffect(() => {
-    document.querySelector(".tutorial-body")?.scrollTo(0, 0);
-  }, [selected, section]);
-
-  const current = sections.find((s) => s.id === section);
-  const files = useMemo(() => current?.files || [], [current]);
-  const file: HarnessFile | undefined = files.find((f) => f.path === selected) || files[0];
-  const crumb = ["Harness", current?.title, file?.group].filter(Boolean).join(" / ");
-
-  return (
-    <section className="tutorial-panel settings-card" data-testid="harness-viewer">
-      <div className="tutorial-frame">
-        <nav className="settings-nav harness-nav tutorial-nav" aria-label="Harness">
-          <p className="settings-nav-label">Harness（只读）</p>
-          {sections.map((s) => {
-            const groups = [...new Set(s.files.map((f) => f.group))];
-            return (
-              <div key={s.id}>
-                <button
-                  type="button"
-                  className="harness-nav-section"
-                  data-testid={`harness-tab-${s.id}`}
-                  aria-selected={section === s.id}
-                  onClick={() => {
-                    setSection(s.id);
-                    setSelected("");
-                  }}
-                  style={{ background: "none", border: 0, padding: 0, cursor: "pointer", textAlign: "left" }}
-                >
-                  {s.title}
-                  {s.files.some((f) => f.error) ? " ⚠" : ""}
-                </button>
-                {groups.map((g) => (
-                  <div key={g}>
-                    {groups.length > 1 ? <p className="harness-nav-group">{g}</p> : null}
-                    {s.files
-                      .filter((f) => f.group === g)
-                      .map((f) => {
-                        const active = section === s.id && file?.path === f.path;
-                        return (
-                          <a
-                            key={f.path}
-                            href="#"
-                            data-testid={`harness-file-${f.path}`}
-                            aria-current={active ? "page" : undefined}
-                            data-active={active ? "true" : undefined}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              setSection(s.id);
-                              setSelected(f.path);
-                            }}
-                          >
-                            {f.name}
-                            {f.error ? " ⚠" : ""}
-                          </a>
-                        );
-                      })}
-                  </div>
-                ))}
-              </div>
-            );
-          })}
-          {!sections.length && !loadError ? <p className="harness-status">加载目录…</p> : null}
-        </nav>
-        <div className="settings-main tutorial-main">
-          <header className="settings-main-head tutorial-main-head">
-            <div>
-              <p className="settings-crumb">
-                {crumb}
-              </p>
-              <h2>{file?.name || "Harness"}</h2>
-              {file ? <p className="harness-path mono">{file.path}</p> : null}
-            </div>
-              <button
-                type="button"
-                className="tutorial-close"
-                aria-label="关闭 Harness"
-                title="返回上一页"
-                onClick={() => (window.history.length > 1 ? router.back() : router.push("/"))}
-              >
-                <X size={18} aria-hidden="true" />
-              </button>
-          </header>
-          <div className="settings-body tutorial-body">
-            {loadError ? <p className="status-banner error">{loadError}</p> : null}
-            {file ? (
-              <article className="harness-doc">
-                {file.error ? (
-                  <p className="status-banner error" data-testid="harness-file-error">
-                    {file.error.line ? `${file.path}:${file.error.line} — ` : ""}
-                    {file.error.message}
-                  </p>
-                ) : null}
-                {file.fields ? (
-                  <div className="harness-table-wrap">
-                    <table data-testid="harness-fields">
-                      <tbody>
-                        {fieldRows(file.fields).map(([key, text, multi]) => (
-                          <tr key={key}>
-                            <th>{key}</th>
-                            <td>{multi ? <pre className="harness-source"><code>{text}</code></pre> : text}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : null}
-                <h3>原始 YAML</h3>
-                <pre className="harness-source" data-testid="harness-raw">
-                  <code>
-                    {rawLines(file.raw, file.error?.line).map((l) => (
-                      <span key={l.n} className={l.bad ? "status-banner error" : undefined} style={{ display: "block" }}>
-                        {String(l.n).padStart(3, " ")}  {l.text}
-                      </span>
-                    ))}
-                  </code>
-                </pre>
-              </article>
-            ) : sections.length ? (
-              <p className="settings-help">这一类还没有文件。</p>
-            ) : null}
-          </div>
-        </div>
+  return <main className="settings-card lca-app">
+    <header className="lca-bar">
+      <h2>Harness</h2>
+      <button onClick={() => setReload(n => n + 1)}><RefreshCw size={16}/>{t("重新加载", "Refresh")}</button>
+    </header>
+    <Notice error={error}/>
+    {catalog && <div className="lca-split">
+      <aside className="lca-stack">
+        {(Object.keys(sections) as (keyof typeof sections)[]).map(key =>
+          <button aria-pressed={section === key} key={key} onClick={() => setSection(key)}>
+            {sections[key]} · {catalog[key].length}
+          </button>)}
+        <p>{t("个人配置存放在 .local/harness/。运行中的配置保持不变。", "Personal definitions live in .local/harness/. Active runs keep their original settings.")}</p>
+      </aside>
+      <div className="lca-stack">
+        {section === "workflows" && catalog.workflows.map(flow => <article className="lca-box lca-stack" key={flow.id}>
+          <header className="lca-bar"><h3>{flow.title}</h3>{origin(flow.id)}</header>
+          <p>{flow.description}</p>
+          {flow.prepare && <small>{t("仅在选择外部数据时增加前置转换。", "Preparation runs only for external data.")}</small>}
+          <NodePath nodes={flow.nodes}/>
+          <small>{t("交付目标", "Output")} · current/{flow.output}.json</small>
+          <Link href={"/plan?workflow=" + encodeURIComponent(flow.id)}>{t("使用此工作流", "Plan this workflow")} →</Link>
+        </article>)}
+        {section === "nodes" && catalog.nodes.map(node =>
+          <article className="lca-box lca-stack" key={node.id}>
+            <div className="lca-bar"><code>{node.id}</code>{origin(node.id)}</div>
+            <Roles node={node}/>
+          </article>)}
+        {(section === "tools" || section === "schemas") && <>
+          <p>{section === "tools"
+            ? t("角色能使用的具体操作及控制工具将在启动前显示。", "Review each role’s tool permissions before starting.")
+            : t("格式检查与研究判断分开进行。校验通过只表示符合结构要求。", "Schema validation does not verify scientific accuracy.")}</p>
+          {catalog[section].map(id => <div className="lca-box lca-bar" key={id}>
+            <code>{id}</code>{origin(id)}
+          </div>)}
+        </>}
       </div>
-    </section>
-  );
+    </div>}
+  </main>;
 }

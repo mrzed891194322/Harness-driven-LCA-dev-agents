@@ -1,291 +1,124 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, CircleStop, Play, RefreshCw, Terminal } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { ActivitySummary } from "../../components/runs/activity-summary";
-import { AgentStream, AgentProse } from "../../components/runs/agent-stream";
-import { apiFetch } from "../../lib/api";
-import { fetchWorkflowList } from "../../lib/workflow-manifest";
-import { runStatusLabel, runStatusTone } from "../../lib/run-status";
-import { itemsToActivity, itemsToLog, lastNodeFromItems, nodeLabel, type RunItem } from "../../lib/run-items";
-import { useLocale } from "../../lib/i18n/locale-context";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { ArrowRight, Pause, Play } from "lucide-react";
+import { Sources } from "../../components/sources";
+import { basePath, message, NodePath, Notice, request, send, useText, Workspace } from "../../components/workspace";
+import { canResume, localTime, type Catalog, type Project, type Run } from "../../lib/workspace";
 
-type Progress = {
-  run_id?: string | null;
-  status?: string;
-  current_node?: string | null;
-  attempt?: number | null;
-  status_reason?: string | null;
-  model?: string | null;
-  rev?: number | null;
-  items?: RunItem[];
-  next_seq?: number;
-  reset?: boolean;
-  workflow?: string | null;
-};
+function RunPanel({ project, catalog }: { project: Project; catalog: Catalog }) {
+  const t = useText();
+  const path = basePath(project);
+  const [run, setRun] = useState(project.run);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [files, setFiles] = useState(project.sources);
+  const [ids, setIds] = useState<string[]>([]);
+  const [notes, setNotes] = useState("");
+  const [uploading, setUploading] = useState(false);
+  const statuses: Record<string, string> = {
+    running: t("运行中", "Running"), committed: t("已正式交付", "Committed"), paused: t("已暂停", "Paused"),
+    waiting_input: t("等待资料", "Awaiting input"), needs_attention: t("需要处理", "Needs attention"),
+    failed: t("运行失败", "Failed"), cancelled: t("用户终止", "Cancelled"),
+  };
+
+  const eventNames: Record<string, string> = {
+    node: t("启动节点", "Node started"), turn: t("开始工作", "Turn started"), send: t("发送消息", "Message"),
+    checkpoint: t("转换完成", "Prepared"), delivery: t("正式交付", "Committed"), rejected: t("拒收", "Rejected"),
+  };
+
+  useEffect(() => {
+    if (!run || run.status !== "running" || busy) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const latest = await request<Run>(path + "/run", { signal });
+        if (!signal.aborted) { setRun(latest); setError(""); }
+      } catch (err) { if (!signal.aborted) setError(message(err)); }
+      if (!signal.aborted) timer = setTimeout(refresh, 2000);
+    }
+    timer = setTimeout(refresh, 1300);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [run?.status, busy, path]);
+
+  async function control(action: "resume" | "stop") {
+    setBusy(true); setError("");
+    try {
+      const updated = await send<Run>(path + "/" + action, action === "resume" ? { source_ids: ids, notes } : undefined);
+      setRun(updated);
+      if (action === "resume") { setNotes(""); setIds([]); }
+    } catch (err) { setError(message(err)); }
+    finally { setBusy(false); }
+  }
+
+  if (!run) return <div className="lca-empty">
+    <h3>{t("本项目尚未运行", "No runs in this project")}</h3>
+    <Link className="status-start" href="/plan">{t("填写计划", "Plan a task")}<ArrowRight size={16}/></Link>
+  </div>;
+  const workflow = catalog.workflows.find(w => w.id === run.workflow);
+  const nodeTitle = (id: string) => catalog.nodes.find(node => node.id === id)?.title || id;
+  const events = run.events ?? [];
+  const resume = canResume(run.status);
+
+  return <div className="lca-split">
+    <aside className="lca-stack">
+      <h3>{workflow?.title || run.workflow}</h3>
+      <div><span role="status" className={"badge badge-" + (resume ? "warn" : run.status === "failed" ? "fail" : "ok")}>
+        {statuses[run.status] || run.status}
+      </span></div>
+      <NodePath nodes={run.nodes.map(nodeTitle)}/>
+      <dl className="lca-data">
+        {run.nodes[run.index] && <><dt>{t("节点", "Node")}</dt><dd>{nodeTitle(run.nodes[run.index])}</dd></>}
+        <dt>{t("运行编号", "Run ID")}</dt><dd>{run.id}</dd>
+        {run.version && <><dt>{t("正式版本", "Version")}</dt><dd>{run.version}</dd></>}
+      </dl>
+      {run.status === "running" && <button type="button" disabled={busy} onClick={() => void control("stop")}><Pause size={16}/>{t("暂停", "Pause")}</button>}
+      <Link href={"/results?output=" + encodeURIComponent(run.key || run.output || workflow?.output || "")}>
+        {run.status === "committed" ? t("查看正式版本", "View version") : t("查看当前稿", "View working copy")} →
+      </Link>
+      <Link href="/plan">{t("返回计划", "Back to plan")}</Link>
+    </aside>
+    <div className="lca-stack">
+      <Notice error={error}/>
+      {run.reason && <div className="status-banner warn">{run.reason}</div>}
+      {resume && <section className="lca-stack">
+        <label className="lca-field">{t("继续前可补充说明", "Optional instructions before resuming")}
+          <textarea rows={3} value={notes} onChange={e => setNotes(e.target.value)} disabled={busy}/>
+        </label>
+        <details className="lca-detail">
+          <summary>{t("补充资料", "Add sources")} · {ids.length}</summary>
+          <fieldset disabled={busy}>
+            <Sources path={path} files={files} selected={ids} onBusy={setUploading}
+              onChange={(ids, added) => { setIds(ids); setFiles([...new Map([...files, ...added].map(file => [file.id, file])).values()]); }}/>
+          </fieldset>
+        </details>
+        <div className="lca-actions">
+          <button type="button" className="primary" disabled={busy || uploading} onClick={() => void control("resume")}>
+            <Play size={15}/>{t("继续本次运行", "Resume run")}
+          </button>
+        </div>
+      </section>}
+      <h3>{t("执行记录", "Run events")} · {events.length}</h3>
+      <div className="lca-timeline">
+        {events.map((event, i) => <details key={i} className="lca-detail">
+          <summary>
+            <small>{i + 1}</small>
+            <strong>{eventNames[event.type] || event.type}</strong>
+            {event.node != null && <span>{nodeTitle(String(event.node))}</span>}
+            {event.agent != null && <span className="badge badge-off">{String(event.agent)}</span>}
+            <small>{localTime(event.time)}</small>
+          </summary>
+          <pre>{JSON.stringify(event, null, 2)}</pre>
+        </details>).reverse()}
+      </div>
+    </div>
+  </div>;
+}
 
 export default function RunsPage() {
-  const { t } = useLocale();
-  const router = useRouter();
-  const [progress, setProgress] = useState<Progress>({ status: "idle" });
-  const [runItems, setRunItems] = useState<RunItem[]>([]);
-  const [error, setError] = useState("");
-  const [reasonOpen, setReasonOpen] = useState(false);
-  const [stopping, setStopping] = useState(false);
-  const [restarting, setRestarting] = useState(false);
-  const [resuming, setResuming] = useState(false);
-  const [activityAttempt, setActivityAttempt] = useState(0);
-  const afterSeq = useRef(0);
-  const runId = useRef("");
-
-  useEffect(() => {
-    document.documentElement.classList.add("status-fit");
-    return () => document.documentElement.classList.remove("status-fit");
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    let busy = false;
-
-    async function tick() {
-      if (busy) return;
-      busy = true;
-      try {
-        const query = new URLSearchParams({
-          after_seq: String(afterSeq.current),
-          run_id: runId.current,
-        });
-        const response = await apiFetch(`/api/workflow/progress?${query.toString()}`);
-        const data = (await response.json()) as Progress & { detail?: string };
-        if (!response.ok) throw new Error(data.detail || t("runs.readFailHttp", { status: response.status }));
-        if (cancelled) return;
-        const nextRun = String(data.run_id || "");
-        const fresh = data.items || [];
-        const switched = Boolean(runId.current) && nextRun !== runId.current;
-        if (data.reset || switched) setRunItems(fresh);
-        else if (fresh.length) setRunItems((current) => current.concat(fresh));
-        afterSeq.current = Number(data.next_seq) || 0;
-        runId.current = nextRun;
-        setProgress(data);
-        setError("");
-      } catch (reason: unknown) {
-        if (!cancelled) setError(reason instanceof Error ? reason.message : t("runs.readFail"));
-      } finally {
-        busy = false;
-      }
-    }
-
-    void tick();
-    const timer = setInterval(() => void tick(), 800);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [t]);
-
-  const status = progress.status || "idle";
-  const label = runStatusLabel(status);
-  const tone = runStatusTone(status);
-  const reason = (progress.status_reason || "").trim();
-  const attempt = Number(progress.attempt) || activityAttempt;
-
-  useEffect(() => {
-    if (status !== "failed" && status !== "interrupted") setReasonOpen(false);
-    if (status !== "running") setStopping(false);
-  }, [status]);
-
-  async function restartFromScratch() {
-    const list = await fetchWorkflowList().catch(() => []);
-    const mainWorkflow = list.find((item) => item.mode === "main") ?? list[0];
-    const mainTitle = mainWorkflow?.title ?? t("runs.current");
-    const taskId = mainWorkflow?.id ?? "";
-    if (!taskId) {
-      setError(t("runs.noTaskId"));
-      return;
-    }
-    const ok = confirm(t("runs.confirmRestart", { title: mainTitle }));
-    if (!ok) return;
-    setRestarting(true);
-    setError("");
-    try {
-      const response = await apiFetch("/api/workflow/start", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflow: taskId }),
-      });
-      const data = (await response.json()) as { detail?: string };
-      if (!response.ok) throw new Error(data.detail || t("runs.startFailHttp", { status: response.status }));
-      afterSeq.current = 0;
-      runId.current = "";
-      setRunItems([]);
-      router.refresh();
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : t("runs.restartFail"));
-    } finally {
-      setRestarting(false);
-    }
-  }
-
-  async function resumeRun() {
-    setResuming(true);
-    setError("");
-    try {
-      const response = await apiFetch("/api/workflow/resume", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workflow: progress.workflow }),
-      });
-      const data = (await response.json()) as { detail?: string };
-      if (!response.ok) throw new Error(data.detail || t("runs.resumeFailHttp", { status: response.status }));
-      setReasonOpen(false);
-    } catch (reason: unknown) {
-      setError(reason instanceof Error ? reason.message : t("runs.resumeFail"));
-    } finally {
-      setResuming(false);
-    }
-  }
-
-  async function stopWork() {
-    setStopping(true);
-    setError("");
-    try {
-      const response = await apiFetch("/api/workflow/stop", { method: "POST" });
-      const data = (await response.json()) as { detail?: string };
-      if (!response.ok) throw new Error(data.detail || t("runs.stopFailHttp", { status: response.status }));
-    } catch (reason: unknown) {
-      setStopping(false);
-      setError(reason instanceof Error ? reason.message : t("runs.stopFail"));
-    }
-  }
-
-  const model = (progress.model || "").trim();
-  const log = useMemo(() => itemsToLog(runItems, model), [runItems, model]);
-  const activity = useMemo(() => itemsToActivity(runItems), [runItems]);
-  const lastNode = useMemo(() => lastNodeFromItems("", runItems), [runItems]);
-  const current = (progress.current_node || "").trim();
-  const currentLabel = useMemo(() => {
-    const last = [...runItems].reverse().find((item) => item.node === current);
-    return last ? nodeLabel(current, last.redo || 0) : current;
-  }, [runItems, current]);
-
-  const nodeText = (() => {
-    if (current) return currentLabel;
-    if (status === "completed") return reason ? t("runs.allDoneWith", { reason }) : t("runs.allDone");
-    if (status === "failed" || status === "interrupted" || status === "aborted") {
-      return lastNode ? t("runs.lastStage", { label, node: lastNode }) : label;
-    }
-    if (status === "running") return t("runs.ready");
-    return progress.run_id ? label : t("runs.ready");
-  })();
-
-  return (
-    <div className="plan-board">
-      <section className="settings-card plan-card run-card">
-        <div className="section-head plan-head">
-          <div className="plan-intro">
-            <h2>
-              <Terminal className="plan-title-icon" size={20} strokeWidth={1.75} aria-hidden="true" />
-              {t("runs.terminal")}
-            </h2>
-          </div>
-        </div>
-        {error ? <p className="status-banner error" data-testid="run-error">{error}</p> : null}
-        <div className="run-body">
-          <div className="run-terminal">
-            <AgentStream text={log} running={status === "running"} model={model} />
-            {reasonOpen ? (
-              <div className="run-reason-panel" data-testid="run-reason-panel" role="dialog" aria-label={status === "interrupted" ? t("runs.interruptReason") : t("runs.failReason")}>
-                <div className="run-reason-head">
-                  <h3>{status === "interrupted" ? t("runs.interruptReason") : t("runs.failReason")}</h3>
-                  <button type="button" onClick={() => setReasonOpen(false)}>
-                    {t("common.close")}
-                  </button>
-                </div>
-                <div className="run-reason-body agent-prose">
-                  {reason ? (
-                    <AgentProse text={reason} />
-                  ) : (
-                    <p>{status === "interrupted" ? t("runs.noInterruptReason") : t("runs.noFailReason")}</p>
-                  )}
-                </div>
-                <div className="run-reason-foot">
-                  <button
-                    type="button"
-                    data-testid="run-resume"
-                    disabled={resuming || !progress.workflow}
-                    title={t("runs.resumeTitle")}
-                    onClick={() => void resumeRun()}
-                  >
-                    <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                    {t("runs.rerunRound")}
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
-          <aside className="run-side" data-testid="run-side">
-            <div className={`run-node is-${tone}`}>
-              <div className="run-node-head">
-<span>{t("runs.currentStage")}</span>
-                <span className={`badge badge-${tone}${status === "running" ? " is-live" : ""}`} data-testid="run-status" data-status={status}>
-                  {status === "running" ? <span className="run-live-dot" aria-hidden="true" /> : null}
-                  {label}
-                </span>
-              </div>
-              <strong data-testid="run-node-text">{nodeText}</strong>
-              {attempt > 0 || status === "running" || status === "failed" || status === "interrupted" ? (
-                <div className="run-node-foot">
-                  {attempt > 0 ? <span className="run-node-attempt">{t("runs.attempt", { n: attempt })}</span> : null}
-                  {status === "running" ? (
-                    <button
-                      type="button"
-                      className="run-node-action"
-                      data-testid="run-stop"
-                      onClick={() => void stopWork()}
-                      disabled={stopping}
-                    >
-                      <CircleStop size={12} strokeWidth={2} aria-hidden="true" />
-                      {stopping ? t("runs.stopping") : t("runs.stop")}
-                    </button>
-                  ) : null}
-                  {status === "failed" || status === "interrupted" ? (
-                    <button
-                      type="button"
-                      className="run-node-action"
-                      aria-expanded={reasonOpen}
-                      data-testid="run-show-reason"
-                      onClick={() => setReasonOpen(true)}
-                    >
-                      <AlertCircle size={12} strokeWidth={2} aria-hidden="true" />
-                      {t("runs.showReason")}
-                    </button>
-                  ) : null}
-                  {status === "interrupted" ? (
-                    <button
-                      type="button"
-                      className="run-node-action"
-                      data-testid="run-restart"
-                      onClick={() => void restartFromScratch()}
-                      disabled={restarting}
-                    >
-                      <Play size={12} strokeWidth={2} aria-hidden="true" />
-                      {restarting ? t("runs.starting") : t("runs.restart")}
-                    </button>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-            <ActivitySummary
-              runId={String(progress.run_id || "")}
-              events={activity}
-              running={status === "running"}
-              currentNode={currentLabel}
-              onNodeAttempt={setActivityAttempt}
-            />
-          </aside>
-        </div>
-      </section>
-    </div>
-  );
+  const t = useText();
+  return <Workspace title={t("运行详情", "Runs")}>{view => <RunPanel {...view}/>}</Workspace>;
 }

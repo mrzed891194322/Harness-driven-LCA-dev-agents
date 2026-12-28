@@ -1,0 +1,138 @@
+/* Project workspace. Use the same shell, colors and typography as Status and Settings. */
+.lca-app {
+  --space: 16px;
+  display: grid;
+  gap: var(--space);
+  font-size: .95rem;
+  overflow-wrap: anywhere;
+}
+.lca-app :where(aside, div, section, article, label, fieldset, h3, input, select) { min-width: 0; }
+.lca-app :where(select, input, textarea) { max-width: 100%; }
+.lca-app :where(h2, h3) { font-family: var(--font-ui); }
+.lca-app p { margin: 0; color: var(--muted); line-height: 1.6; }
+.lca-app small { font-size: .82rem; line-height: 1.5; color: var(--muted); }
+.lca-app :where(.lca-actions, .lca-bar, .lca-path, .lca-path span, .badge) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .55rem;
+}
+.lca-app .badge { display: inline-flex; gap: 4px; }
+.lca-bar { justify-content: space-between; }
+.lca-app > .lca-bar { border-bottom: 1px solid var(--line); padding-bottom: var(--space); }
+.lca-app .inline-field select { max-width: min(42vw, 220px); }
+.lca-app button, .lca-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  font-size: .91rem;
+  max-width: 100%;
+}
+.lca-link {
+  position: relative;
+  min-height: 36px;
+  padding: 8px 12px;
+  background: white;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  text-decoration: none;
+  cursor: pointer;
+}
+.lca-app button:not(:disabled):hover, .lca-link:hover { border-color: var(--accent); }
+.lca-app button[aria-pressed=true] { color: var(--accent); background: var(--accent-soft); border-color: #adcdb8; }
+.lca-app .plan-tabs { flex-wrap: wrap; }
+.lca-app .plan-tabs button[aria-pressed=true] { background: white; box-shadow: var(--shadow); }
+.lca-stack { display: grid; align-content: start; gap: var(--space); grid-template-columns: minmax(0,1fr); }
+.lca-split {
+  display: grid;
+  grid-template-columns: minmax(210px, 24%) minmax(0,1fr);
+  gap: 26px;
+  align-items: start;
+}
+.lca-split > aside { padding: 16px; border-radius: var(--radius); background: #f4f7f2; }
+.lca-split > aside button.lca-version { justify-content: space-between; flex-wrap: wrap; }
+.lca-app fieldset { margin: 0; padding: 0; border: 0; }
+.lca-app textarea, .lca-app input[type=text], .lca-app select { font-size: .93rem; }
+.lca-app textarea {
+  display: block;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.55;
+  border-radius: 8px;
+  padding: 10px;
+  width: 100%;
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.lca-app textarea:focus, .lca-link:focus-within { outline: 2px solid var(--accent); }
+.lca-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px,100%), 1fr)); gap: 14px; }
+.lca-field { display: grid; gap: 7px; font-size: .9rem; font-weight: 600; }
+.lca-field :is(input, select, textarea) { width: 100%; font-weight: 400; }
+.lca-path { font-weight: 600; color: var(--accent); }
+.lca-subtle { display: grid; gap: 7px; font-size: .86rem; }
+.lca-subtle code { color: var(--accent); }
+.lca-empty { padding: 3rem 1rem; text-align: center; }
+.lca-empty h3 { margin-bottom: 1rem; }
+.lca-box, .lca-detail { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.lca-detail > summary { cursor: pointer; color: var(--ink); line-height: 1.6; }
+.lca-detail > summary > * { margin-inline-start: 10px; }
+.lca-detail[open] > :not(summary) { margin-top: 12px; }
+.lca-data { display: grid; grid-template-columns: minmax(4rem, max-content) minmax(0, 1fr); gap: 10px 16px; margin: 0; }
+.lca-data > .lca-pair { display: contents; }
+.lca-data dt { color: var(--muted); }
+.lca-data dd { white-space: pre-wrap; margin: 0; }
+.lca-app pre, .lca-app textarea.lca-code {
+  max-height: 60vh;
+  padding: 12px;
+  overflow: auto;
+  font: .88rem/1.6 ui-monospace, Consolas, monospace;
+  color: var(--ink);
+  background: var(--bg);
+  border-radius: 8px;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lca-drop {
+  display: grid;
+  gap: 10px;
+  justify-items: center;
+  text-align: center;
+  padding: 20px;
+  border: 1px dashed #9eb3a5;
+  border-radius: var(--radius);
+  background: #f7faf6;
+}
+.lca-drop input[type=text] { width: min(100%, 32rem); }
+.lca-hidden { clip-path: inset(50%); position: absolute; width: 1px; height: 1px; }
+.lca-file-list, .lca-timeline { overflow: auto; max-height: 64vh; display: grid; gap: 6px; }
+.lca-file, .lca-file label { display: flex; align-items: center; gap: .7rem; }
+.lca-file { justify-content: space-between; padding: 8px 0; border-block-end: 1px solid var(--line); }
+.lca-file input { width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
+.lca-file label { flex: 1; cursor: pointer; }
+.lca-file small { display: block; }
+.lca-table { overflow: auto; max-height: 58vh; }
+.lca-table table { border-collapse: collapse; width: 100%; text-align: left; }
+.lca-table th, .lca-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lca-table th { position: sticky; top: 0; background: var(--accent-soft); z-index: 1; }
+.lca-table summary { color: var(--accent); cursor: pointer; }
+.lca-table pre { min-width: 12rem; margin-top: 10px; }
+@media (max-width: 780px) {
+  .app-header-bar { flex-wrap: wrap; gap: 5px; padding: 8px 13px; }
+  .app-header h1 { font-size: 1.05rem; }
+  .app-header-actions { flex: 1 0 100%; justify-content: space-between; gap: 0; }
+  .app-header-actions .settings-launch { padding: 0 4px; font-size: .82rem; gap: 3px; }
+  .app-header-actions .app-header-divider { display: none; }
+  .app-shell { padding-inline: 12px; }
+  .nav-row { gap: 6px 12px; margin-block: 8px 14px; font-size: .86rem; }
+  .nav-row a { gap: 3px; }
+  .lca-split { grid-template-columns: minmax(0,1fr); gap: var(--space); }
+  .lca-app { --space: 12px; padding: 12px; }
+  .lca-app .plan-tabs { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .lca-app .plan-tabs button { font-size: .85rem; padding: 6px; }
+  .lca-data { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+  .lca-data dt { font-size: .85rem; }
+  .lca-table table { min-width: 440px; }
+  .lca-split > aside { padding: 12px; }
+}

@@ -10,6 +10,7 @@ import { LocaleProvider } from "../lib/i18n/locale-context";
 import { TutorialButton } from "../components/tutorial-button";
 import { HarnessButton } from "../components/harness-button";
 import "./globals.css";
+import "./workspace.css";
 
 export const metadata = {
   title: "Harness-driven agentic LCA",
