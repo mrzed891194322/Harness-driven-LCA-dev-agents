@@ -18,13 +18,13 @@ from harness.tools.shared.control_openlca.connection import (
     probe_ipc,
 )
 from harness.tools.shared.control_openlca.ipc_failure import on_ipc_transport_failure
-from harness.tools.shared.control_openlca.protocols import (
-    OlcaDescriptor,
-    OpenLcaClient,
-)
 from harness.tools.shared.control_openlca.lci_inventory import (
     ENTITY_TYPES,
     load_lci_inventory,
+)
+from harness.tools.shared.control_openlca.protocols import (
+    OlcaDescriptor,
+    OpenLcaClient,
 )
 
 logger = logging.getLogger(__name__)
@@ -287,8 +287,8 @@ def _resolve_uuid_targets(
     *,
     host: str | None = None,
     port: int | None = None,
-) -> tuple[list[tuple[type, object]], list[dict[str, str]]]:
-    resolved: list[tuple[type, object]] = []
+) -> tuple[list[tuple[type, OlcaDescriptor]], list[dict[str, str]]]:
+    resolved: list[tuple[type, OlcaDescriptor]] = []
     skipped: list[dict[str, str]] = []
     for entity_type_name, entity_id in targets:
         model_type = ENTITY_TYPES.get(entity_type_name)

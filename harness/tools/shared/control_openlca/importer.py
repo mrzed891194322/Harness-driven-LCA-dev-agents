@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import olca_schema
 
@@ -13,14 +13,6 @@ from .connection import (
     is_transport_error,
 )
 from .ipc_failure import on_ipc_transport_failure
-from .timeout_policy import ipc_read_scope, product_system_read_sec
-from .protocols import OlcaDescriptor, OpenLcaClient
-from .readonly import (
-    _flow_type_name,
-    _provider_output_unit,
-    _resolve_flow_type,
-    category_outside_project,
-)
 from .lci_inventory import (
     ENTITY_DELETE_ORDER,
     ENTITY_TYPES,
@@ -40,6 +32,14 @@ from .lci_inventory import (
     stable_hash,
     utc_now,
 )
+from .protocols import OlcaDescriptor, OpenLcaClient
+from .readonly import (
+    _flow_type_name,
+    _provider_output_unit,
+    _resolve_flow_type,
+    category_outside_project,
+)
+from .timeout_policy import ipc_read_scope, product_system_read_sec
 
 
 def _entity_openlca_fingerprint(
@@ -164,7 +164,7 @@ def _match_saved_input_exchange(
         return matches[0]
     if not matches:
         if same_flow:
-            stored = sorted({stored_provider for _, stored_provider in same_flow})
+            stored = sorted({stored_provider for _, stored_provider in same_flow}, key=str)
             raise ValueError(
                 f"Process {process_id} 已导入的交换与 LCI 技术输入不匹配："
                 f"flow={flow_id} 期望 defaultProvider={provider_id}，"
@@ -285,6 +285,8 @@ def _build_explicit_product_system(
             ):
                 flow = exchange.get("flow") or {}
                 flow_id = flow.get("@id")
+                if not isinstance(flow_id, str) or not flow_id:
+                    raise ValueError(f"quantitative-reference on {item['id']} lacks flow @id")
                 saved_out = _match_saved_output_exchange(
                     saved_process,
                     process_id=item["id"],
@@ -361,7 +363,9 @@ def _build_explicit_product_system(
     entity.processes = list(process_refs.values())
     entity.process_links = links
     entity.ref_process = olca_schema.Ref(id=ref_process_id)
-    entity.ref_exchange = ref_exchange
+    # olca-schema annotates the field as ExchangeRef. Keep the full Exchange on
+    # the wire for explicit linking, including its internal_id, flow and unit.
+    entity.ref_exchange = cast(olca_schema.ExchangeRef, ref_exchange)
     if entity.target_amount is None and source_data.get("targetAmount") is not None:
         entity.target_amount = source_data["targetAmount"]
     if (
@@ -1172,8 +1176,6 @@ def _put_product_system(
     if source_data.get("preferDefaultProviders") is not True:
         raise ValueError("ProductSystem preferDefaultProviders must be true")
 
-    ref_process = source_data.get("refProcess") or {}
-    ref_process_id = ref_process.get("@id") if isinstance(ref_process, dict) else None
     expected_ids = [
         process_id
         for process_id in (source_data.get("expectedProcessIds") or [])

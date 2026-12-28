@@ -1,6 +1,0 @@
-id: reviewer
-kind: reviewer
-prompt: |
-  - 对照 <plan> 和 <deliverable_lca-report> 只读审核报告生成与交付交付物，核查情景、数量及来源。不得代为写入或计算。
-  - 返回 allow_submit 或 rework（target=writer，逐项写 where/problem/expected）。
-max_turns: 100

@@ -1,7 +1,0 @@
-id: reviewer
-kind: reviewer
-prompt: |
-  - 对照 <plan> 和 <deliverable_lca-mapping> 只读审核背景数据映射、模型构建与验证交付物，核查情景、数量及来源。不得代为写入或计算。
-  - 返回 allow_submit 或 rework（target=mapper，逐项写 where/problem/expected）。
-tools: [control_openlca]
-max_turns: 120

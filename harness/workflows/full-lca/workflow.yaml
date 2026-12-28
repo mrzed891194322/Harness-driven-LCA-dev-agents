@@ -1,7 +1,0 @@
-id: full-lca
-format: workflow-package/v1
-title: 标准 LCA
-plan_file: main_plan.md
-start_rev: zero
-max_redos: 2
-nodes: [lca-bom, lca-mapping, lca-analysis, lca-report]

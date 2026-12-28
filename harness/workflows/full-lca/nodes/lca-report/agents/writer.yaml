@@ -1,7 +1,0 @@
-id: writer
-kind: worker
-prompt: |
-  - 对照 <plan> 和 <deliverable_lca-report>。只读上游模型及计算结果，核对要求，依据 analysis.json 整理并渲染报告。模型或数值错误交由编排者回溯，不改上游。
-  - 仅写本节点指定槽位，完成后 send report，说明路径和不确定性。关键输入或能力不足时 send blocked，列出证据。
-writes: [report_json, report_md]
-max_turns: 100

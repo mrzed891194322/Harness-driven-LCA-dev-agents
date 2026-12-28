@@ -386,7 +386,7 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
         for item in requirements:
             process_id, flow_id = item["process_id"], item["flow_id"]
             _validate_identifier("process_id", process_id)
-            _validate_identifier("flow_id", flow_id)
+            flow_id = _validate_identifier("flow_id", flow_id)
             if process_id not in cache:
                 cache[process_id] = client.get(olca_schema.Process, process_id)
             process = cache[process_id]
@@ -566,9 +566,10 @@ def _validate_query(entity_type: str, search: str, limit: int, offset: int) -> t
     return ENTITY_TYPES[entity_type]
 
 
-def _validate_identifier(name: str, value: str) -> None:
+def _validate_identifier(name: str, value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string")
+    return value
 
 
 def _validate_pagination(limit: int, offset: int) -> None:

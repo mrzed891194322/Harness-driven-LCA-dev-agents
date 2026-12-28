@@ -14,7 +14,6 @@ from .readonly import (
     category_outside_project,
 )
 
-
 ENTITY_IMPORT_ORDER: tuple[str, ...] = (
     "UnitGroup",
     "FlowProperty",
@@ -234,7 +233,6 @@ def _topologically_sort_process_items(
 def _sort_inventory_for_import(
     inventory: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    order = {name: index for index, name in enumerate(ENTITY_IMPORT_ORDER)}
     buckets: dict[str, list[dict[str, Any]]] = {
         entity_type: [] for entity_type in ENTITY_IMPORT_ORDER
     }
@@ -399,7 +397,7 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
             flow_id = flow.get("@id") if isinstance(flow, dict) else None
             provider = exchange.get("defaultProvider")
             provider_id = provider.get("@id") if isinstance(provider, dict) else None
-            if flow_id not in foreground_flow_ids:
+            if not isinstance(flow_id, str) or flow_id not in foreground_flow_ids:
                 continue
             flow_type = foreground_flow_types.get(flow_id)
             if flow_type == "WASTE_FLOW":

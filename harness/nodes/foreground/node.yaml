@@ -1,0 +1,20 @@
+id: foreground
+title: 前景清单
+output: foreground
+entry: editor
+delivery: {by: editor}
+agents:
+  editor:
+    task: >-
+      阅读当前清单、计划与获准资料，构建或按用户要求修订各情景的投入、产出、直接排放和废物。
+      已有工作稿时原位补充，保留行 ID。核实计量基准，按字段区分原文、公式、推断和假设。
+      自行判断是否需要核算或复核。记录未解决的缺口和覆盖程度，决定何时提交。
+    write: [foreground]
+    contacts: [calculator, reviewer]
+  calculator:
+    task: 核对计量基准和单位，在同一清单中补充换算式、输入引用及结果，缺少参数时标记未知。
+    write: [foreground]
+    contacts: [editor, reviewer]
+  reviewer:
+    task: 独立对照证据，指出具体行、漏项、重复、换算及边界问题。向相关作者说明理由和建议。
+    contacts: [editor, calculator]

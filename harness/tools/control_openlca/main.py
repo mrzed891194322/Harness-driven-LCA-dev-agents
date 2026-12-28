@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-from harness.tools.shared.control_openlca.category import locked_category
-
 import functools
 import inspect
 import os
@@ -32,8 +30,11 @@ for _key, _value in load_flat(PROJECT_ROOT).items():
     os.environ.setdefault(_key, _value)
 
 from harness.tools.shared.control_openlca import operations, readonly
+from harness.tools.shared.control_openlca.calculate import (
+    calculate_product_system as run_calculate_product_system,
+)
+from harness.tools.shared.control_openlca.category import locked_category
 from harness.tools.shared.control_openlca.cleanup import run_cleanup_output
-from harness.tools.shared.control_openlca.path_scope import check_path_args
 from harness.tools.shared.control_openlca.connection import (
     describe_ipc_session_budget,
     ipc_budget_scope,
@@ -41,7 +42,11 @@ from harness.tools.shared.control_openlca.connection import (
     ipc_tool_profile,
     resolve_ipc_tool_timeout_sec,
 )
+from harness.tools.shared.control_openlca.graph import (
+    get_model_graph as run_get_model_graph,
+)
 from harness.tools.shared.control_openlca.guard import serialized_ipc
+from harness.tools.shared.control_openlca.path_scope import check_path_args
 from harness.tools.shared.control_openlca.readonly import (
     get_flow_providers as run_get_flow_providers,
 )
@@ -53,12 +58,6 @@ from harness.tools.shared.control_openlca.readonly import (
 )
 from harness.tools.shared.control_openlca.readonly import (
     query_descriptors as run_query_descriptors,
-)
-from harness.tools.shared.control_openlca.calculate import (
-    calculate_product_system as run_calculate_product_system,
-)
-from harness.tools.shared.control_openlca.graph import (
-    get_model_graph as run_get_model_graph,
 )
 
 
@@ -88,9 +87,7 @@ def ipc_tool(name):
                     result = runner(host, port)
                 if isinstance(result, dict):
                     meta = describe_ipc_session_budget(timeout)
-                    result["applied_timeout_sec"] = int(
-                        meta["effective_session_budget_sec"]
-                    )
+                    result["applied_timeout_sec"] = int(budget)
                     result.update(meta)
                 return result
             return runner(host, port)

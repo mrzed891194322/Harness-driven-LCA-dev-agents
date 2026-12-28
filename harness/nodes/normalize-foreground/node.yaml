@@ -1,0 +1,12 @@
+id: normalize-foreground
+title: 外部资料标准化
+output: foreground
+entry: normalize
+agents:
+  normalize:
+    task: >-
+      逐份读取用户选定的所有资料。输入可以是一个数值、一段文字、多表工作簿、文献或多种资料的组合。
+      从数据本身识别结构，合并到当前前景清单，保留原值、原单位、来源 ID 和定位。
+      保留各批次、情景、计量基准和总计与明细的区别。只做整理，缺项写明原因。
+      不可读材料要记录缺口，完全无法读取时请求补充。检查交接条件，准备好后提交给业务节点。
+    write: [foreground]

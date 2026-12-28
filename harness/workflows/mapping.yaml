@@ -1,0 +1,9 @@
+id: mapping
+title: 背景映射
+description: 将前景清单逐行映射到指定数据库，保留候选、选择理由和未匹配项。
+target: mapping
+prepare: {external: normalize-foreground}
+fields:
+  - {id: database, label: 数据库及版本, required: true, placeholder: 如 ecoinvent 3.11 Cut-off U}
+  - {id: geography, label: 地域与时间, required: false, placeholder: 优先选取的市场和代表年份}
+  - {id: proxies, label: 代理过程选择, required: false, placeholder: 无完全匹配时的要求}
