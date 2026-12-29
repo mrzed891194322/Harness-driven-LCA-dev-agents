@@ -694,3 +694,29 @@ def test_read_alias_message_and_utf8_journal(tmp_path, task):
     j.append("turn", message=x)
     lines = j.path.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 1 and json.loads(lines[0])["message"] == x
+
+
+def test_only_inspection_role_gets_current_run_provider_directory(tmp_path, task):
+    import shutil
+
+    _, spec = task
+    shutil.copytree(ROOT / "harness", tmp_path / "harness")
+    project = Project(tmp_path, "test", workspace=True)
+    spec["workspace"] = True
+    for operation in ("health_check", "inspect_provider"):
+        spec["agents"]["A"]["tools"] = [f"control_openlca.{operation}"]
+        control = Control(project, spec, "A", tmp_path)
+        launch = launch_spec(
+            tmp_path, control, tmp_path / "agent", tmp_path / "session", 1
+        )
+        env = launch.mcp_bindings["control_openlca"]["env"]
+        if operation == "health_check":
+            assert "HARNESS_PROVIDER_DIR" not in env
+        else:
+            folder = Path(env["HARNESS_PROVIDER_DIR"])
+            assert folder == project.path / "runs" / spec["run_id"] / "providers"
+            assert folder.is_dir()
+            assert (
+                "HARNESS_PROVIDER_DIR"
+                not in launch.mcp_bindings["harness_control"]["env"]
+            )

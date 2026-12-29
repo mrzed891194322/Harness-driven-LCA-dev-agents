@@ -440,6 +440,7 @@ class Project:
         checkpoint: bool = False,
         metadata: Document | None = None,
         calculations: Document | None = None,
+        mapping_export: Document | None = None,
     ) -> Document:
         """Validate and seal the very same working bytes under the writer lock."""
         with self._locked():
@@ -473,6 +474,10 @@ class Project:
             }
             if calculations:
                 receipt["calculations"] = calculations
+            if mapping_export:
+                for field in ("provider_receipts", "accounting"):
+                    if field in mapping_export:
+                        receipt[field] = mapping_export[field]
             reviews = self._file(f"records/{safe_id(owner)}/reviews.json")
             if reviews.exists():
                 receipt["reviews"] = [

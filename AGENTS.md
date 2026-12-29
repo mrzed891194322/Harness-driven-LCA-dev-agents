@@ -22,7 +22,7 @@
 
 ## 当前数据约定
 
-- 新映射按 [mapping@2](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1 保持只读。GUI 修订入口暂时锁定，不将修订请求改作新建。
+- 新映射按 [mapping@3](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2 保持只读。只有通过本轮供方、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。GUI 修订入口暂时锁定，不将修订请求改作新建。
 
 - 前景清单按 [foreground@4](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3 冻结供读取，修订另存新版。按 `role` 区分独立流、汇总、分项与参数。汇总行声明 `map_as`，映射只选总量或分项，参数不映射。
 - 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。

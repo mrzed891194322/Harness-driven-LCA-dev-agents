@@ -45,23 +45,88 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
 }
 
-/** Working drafts can be incomplete. Only show an adopted provider, never the first candidate. */
+function text(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function formattedAmount(item: Record<string, unknown>) {
+  return item.quantity == null && item.unit == null ? "—"
+    : [item.quantity ?? "—", item.unit ?? "—"].join(" ");
+}
+
+function selectedCandidate(item: Record<string, unknown>) {
+  const candidates = Array.isArray(item.candidates) ? item.candidates : [];
+  return item.selected == null ? {} : record(candidates.find(c => c?.id === item.selected));
+}
+
+/** Working drafts can be incomplete. Show the selected candidate without implying eligibility. */
 export function resultRow(value: unknown) {
   const item = record(value);
-  const candidates = Array.isArray(item.candidates) ? item.candidates : [];
-  const provider = item.selected == null ? {} : record(candidates.find(c => c?.id === item.selected));
+  const provider = selectedCandidate(item);
   const traces = Array.isArray(item.trace) ? item.trace : [];
   const refs = traces.filter(t => t?.origin === "source" || t?.origin === "inventory")
     .map(t => t.ref).filter((ref): ref is string => typeof ref === "string" && !!ref);
-  const amount = item.quantity == null && item.unit == null ? "—"
-    : [item.quantity ?? "—", item.unit ?? "—"].join(" ");
   return {
     flow: String(item.flow ?? item.inventory_id ?? "—"),
-    amount,
+    amount: formattedAmount(item),
     selected: item.selected == null ? "" : String(item.selected),
     provider: String(provider.name ?? ""),
     state: String(item.state ?? "—"),
     reason: String(item.reason ?? ""),
     refs: [...new Set(refs)],
+  };
+}
+
+/** Only a committed, corresponding accounting entry can confirm a draft decision. */
+export function mappingPreview(data: Record<string, unknown>, version?: { accounting?: unknown }) {
+  if (data.type === "mapping@1" || data.type === "mapping@2") {
+    return { type: data.type, legacy: true as const };
+  }
+  if (data.type !== "mapping@3") return null;
+  const entries = new Map<string, Record<string, unknown> | null>();
+  if (Array.isArray(version?.accounting)) {
+    for (const entry of version.accounting) {
+      const id = record(entry).id;
+      if (typeof id === "string" && id.trim()) entries.set(id, entries.has(id) ? null : entry);
+    }
+  }
+  const items = record(data.data).items;
+  const rows = (Array.isArray(items) ? items : []).map(value => {
+    const row = record(value);
+    const adoption = record(row.adoption);
+    const choice = selectedCandidate(row);
+    const entry = typeof row.id === "string" ? entries.get(row.id) : null;
+    const conversion = record(row.conversion);
+    const amount = row.conversion == null ? row : conversion;
+    const providerReceipt = text(adoption.provider_receipt_id);
+    const calculationReceipt = text(conversion.calculation_id);
+    const traceReceipts = Array.isArray(row.trace) ? row.trace.map(t => text(t?.calculation_id)) : [];
+    const selected = row.state === "matched" || row.state === "proxy";
+    const basisKnown = adoption.basis === "same" ? row.conversion == null
+      : adoption.basis === "converted" && !!calculationReceipt;
+    const ready = selected && adoption.status === "ready" && adoption.boundary === "clear" &&
+      adoption.transport_review !== "unresolved" && basisKnown && text(adoption.basis_quote);
+    const confirmed = ready && entry && providerReceipt && entry.provider_receipt_id === providerReceipt &&
+      text(choice.flow_id) && entry.flow_id === choice.flow_id && entry.process_id === row.selected &&
+      text(amount.unit) && entry.unit === amount.unit && choice.unit === amount.unit &&
+      Number.isFinite(amount.quantity) && entry.quantity === amount.quantity;
+    return {
+      status: !selected ? "inactive" : !version ? "draft" : confirmed ? "ready"
+        : adoption.status === "held" ? "held" : "unconfirmed",
+      includedAmount: confirmed ? formattedAmount(amount) : "",
+      basis: text(adoption.basis), basisReason: text(adoption.basis_reason), basisQuote: text(adoption.basis_quote),
+      boundary: text(adoption.boundary), boundaryReason: text(adoption.boundary_reason),
+      related: Array.isArray(adoption.related_ids) ? adoption.related_ids.map(text).filter(Boolean) : [],
+      transport: text(adoption.transport_review),
+      providerReceipt, calculationReceipts: [...new Set([calculationReceipt, ...traceReceipts].filter(Boolean))],
+      formula: text(conversion.formula),
+    };
+  });
+  const ref = record(data.reference_flow);
+  return {
+    type: data.type, legacy: false as const, rows,
+    reference: text(ref.name) ? { name: text(ref.name), amount: formattedAmount(ref), ref: text(ref.ref) } : null,
+    ready: rows.filter(row => row.status === "ready").length,
+    held: rows.filter(row => row.status === "held" || row.status === "unconfirmed").length,
   };
 }

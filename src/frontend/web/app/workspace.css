@@ -118,6 +118,13 @@
 .lca-table th { position: sticky; top: 0; background: var(--accent-soft); z-index: 1; }
 .lca-table summary { color: var(--accent); cursor: pointer; }
 .lca-table pre { min-width: 12rem; margin-top: 10px; }
+.lca-table.mapping-table table { min-width: 48rem; table-layout: fixed; }
+.mapping-table th:first-child { width: 11%; }
+.mapping-table th:nth-child(2) { width: 19%; }
+.mapping-table th:nth-child(3) { width: 21%; }
+.mapping-table th:nth-child(4) { width: 17%; }
+.mapping-table td:nth-child(3), .mapping-table td:nth-child(4) { font-variant-numeric: tabular-nums; }
+.mapping-table td:last-child > * + * { margin-top: .4rem; }
 @media (max-width: 780px) {
   .app-header-bar { flex-wrap: wrap; gap: 5px; padding: 8px 13px; }
   .app-header h1 { font-size: 1.05rem; }

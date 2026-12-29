@@ -20,7 +20,7 @@ export type Run = {
   nodes: string[]; version?: string; events: { time: string; type: string; message?: string; [key: string]: unknown }[];
 };
 export type DocumentState = { revision: number; data: Record<string, unknown> };
-export type Version = { version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string };
+export type Version = { version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string; accounting?: unknown };
 export type Project = {
   project_id: string; sources: Source[]; current: Record<string, DocumentState>;
   history: Record<string, Version[]>; run: Run | null;

@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["type", "id", "context", "coverage", "gaps", "data"],
+  "properties": {
+    "type": {"const": "mapping@2"},
+    "id": {"$ref": "#/$defs/text"},
+    "context": {
+      "type": "object",
+      "properties": {
+        "database": {"$ref": "#/$defs/text"},
+        "database_status": {
+          "description": "记录本轮查询条件。库不可达或不符时保留待核项，不据此声明未命中。",
+          "enum": ["available", "unavailable", "mismatch", "unknown"]
+        }
+      }
+    },
+    "coverage": {
+      "description": "complete 要逐项处置所声明的范围，不能含 pending 或 unmatched。缺少资料可交 partial 并列明缺口。确无可识别的行才交 no_data。",
+      "enum": ["complete", "partial", "no_data"]
+    },
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "evidence": {
+      "description": "无行可交时写明已查资料、位置或范围以及查证结果。",
+      "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}
+    },
+    "data": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/row"}}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"coverage": {"const": "no_data"}}},
+      "then": {
+        "required": ["evidence"],
+        "properties": {"data": {"properties": {"items": {"maxItems": 0}}}}
+      },
+      "else": {"properties": {"data": {"properties": {"items": {"minItems": 1}}}}}
+    },
+    {
+      "if": {"properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"gaps": {"maxItems": 0}}},
+      "else": {"properties": {"gaps": {"minItems": 1}}}
+    }
+  ],
+  "$defs": {
+    "text": {"type": "string", "pattern": "\\S"},
+    "amount": {"type": "number", "minimum": 0},
+    "raw": {
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/text"}]},
+        "unit": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "trace": {
+      "type": "object",
+      "required": ["fields", "origin", "actor"],
+      "properties": {
+        "fields": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "origin": {"enum": ["source", "inventory", "tool", "derived", "inference", "assumption", "unsupported"]},
+        "actor": {"$ref": "#/$defs/text"},
+        "ref": {
+          "description": "source 写完整资料ID#原文定位，inventory 写 inventory_id，tool 写操作及结果定位。工具引用只作检索依据。",
+          "$ref": "#/$defs/text"
+        },
+        "raw": {"$ref": "#/$defs/raw"},
+        "reason": {"$ref": "#/$defs/text"},
+        "formula": {"$ref": "#/$defs/text"},
+        "review": {"enum": ["pending", "disputed"]}
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"origin": {"const": "source"}}},
+          "then": {
+            "required": ["ref", "raw"],
+            "properties": {"ref": {"pattern": "^[^#\\s]+#\\s*[^#\\s]"}}
+          },
+          "else": {"properties": {"raw": false}}
+        },
+        {
+          "if": {"properties": {"origin": {"enum": ["tool", "inventory"]}}},
+          "then": {"required": ["ref"]}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "derived"}}},
+          "then": {"required": ["ref", "formula"]}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "inference"}}},
+          "then": {"required": ["ref", "reason"]}
+        },
+        {
+          "if": {"properties": {"origin": {"enum": ["assumption", "unsupported"]}}},
+          "then": {"required": ["reason"]}
+        }
+      ]
+    },
+    "candidate": {
+      "description": "记录候选过程 ID、名称及查到的参考流、单位、地域和取舍依据。未查到的属性留缺口。",
+      "type": "object",
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "flow_id": {"$ref": "#/$defs/text"},
+        "reference_flow": {"$ref": "#/$defs/text"},
+        "unit": {"$ref": "#/$defs/text"},
+        "geography": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "conversion": {
+      "description": "换算至所选过程参考单位的量，另存公式和依据。行上保留来源中的采用量和原单位。",
+      "type": "object",
+      "required": ["quantity", "unit", "formula", "ref"],
+      "properties": {
+        "quantity": {"$ref": "#/$defs/amount"},
+        "unit": {"$ref": "#/$defs/text"},
+        "formula": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false
+    },
+    "row": {
+      "type": "object",
+      "required": ["id", "flow", "quantity", "unit", "state", "reason", "candidates", "trace"],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "inventory_id": {
+          "description": "绑定标准清单时逐行引用，附加材料仅作佐证。直接读原件时省略，并在 trace 记录 source 原值和定位。",
+          "$ref": "#/$defs/text"
+        },
+        "flow": {"$ref": "#/$defs/text"},
+        "quantity": {"type": ["number", "null"], "minimum": 0},
+        "unit": {"type": ["string", "null"], "pattern": "\\S"},
+        "role": {"enum": ["flow", "total", "component", "parameter"]},
+        "exchange": {"enum": ["external", "internal", "emission", "waste", "unknown"]},
+        "state": {
+          "description": "matched 或 proxy 需要已知量、单位、selected 和 fields 含 selected 的 tool 依据。确已检索仍无合适项用 unmatched，并提供 state 或 candidates 的 tool 引用。缺证据或未能检索用 pending。范围外用 excluded。",
+          "enum": ["matched", "proxy", "unmatched", "pending", "excluded"]
+        },
+        "reason": {"$ref": "#/$defs/text"},
+        "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
+        "selected": {"$ref": "#/$defs/text"},
+        "conversion": {"$ref": "#/$defs/conversion"},
+        "trace": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"}}
+      },
+      "if": {"properties": {"state": {"enum": ["matched", "proxy"]}}},
+      "then": {
+        "required": ["selected"],
+        "properties": {
+          "quantity": {"$ref": "#/$defs/amount"},
+          "unit": {"$ref": "#/$defs/text"},
+          "candidates": {"minItems": 1}
+        }
+      },
+      "else": {"properties": {"selected": false, "conversion": false}},
+      "additionalProperties": false
+    }
+  }
+}

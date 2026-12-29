@@ -29,7 +29,7 @@ from backend.settings import load_flat
 for _key, _value in load_flat(PROJECT_ROOT).items():
     os.environ.setdefault(_key, _value)
 
-from harness.tools.shared.control_openlca import operations, readonly
+from harness.tools.shared.control_openlca import operations, provider, readonly
 from harness.tools.shared.control_openlca.calculate import (
     calculate_product_system as run_calculate_product_system,
 )
@@ -224,6 +224,29 @@ def get_process_details(
     return run_get_process_details(
         host, port, process_id, target_category=_target_category(target_category)
     )
+
+
+@mcp.tool(
+    description=(
+        "Inspect the intended process_id and flow_id before adopting a provider. "
+        "Read the actual flow definition, quantitative reference unit and amount, "
+        "location, period and direct mass-distance inputs. Confirm the amount basis "
+        "and leg coverage independently. Missing evidence is not a negative finding. "
+        "Returns provider_receipt_id on a verified pair in a configured run."
+    ),
+    annotations=READ_ONLY_ANNOTATIONS,
+    structured_output=True,
+)
+@provider.with_receipt
+@ipc_tool("inspect_provider")
+def inspect_provider(
+    process_id: str,
+    flow_id: str,
+    timeout_sec: int | None = None,
+) -> dict[str, Any]:
+    """Query a single quantitative reference with its supporting evidence."""
+    host, port = _endpoint_config()
+    return provider.inspect_provider(host, port, process_id, flow_id, _target_category(""))
 
 
 @mcp.tool(

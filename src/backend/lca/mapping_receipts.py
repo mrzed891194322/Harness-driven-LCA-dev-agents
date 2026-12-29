@@ -1,0 +1,229 @@
+"""Check adopted evidence in the current workspace before committing a mapping.
+
+The tool services alone issue receipts. A receipt attests to a query or to an
+arithmetic result, not to the researcher's system boundary or interpretation.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from pathlib import Path
+
+from . import calculations
+from .storage import Project, load_json, safe_id
+
+
+def directory(project: Project, run: str) -> Path:
+    return project._file(f"runs/{safe_id(run)}/providers")
+
+
+def read_provider(folder: Path, key: str) -> dict:
+    if not re.fullmatch(r"provider_[0-9a-f]{24}", key):
+        raise ValueError("无效的供方回执编号")
+    path = folder / (key + ".json")
+    if path.resolve() != path or not path.is_file():
+        raise ValueError("本次运行没有该供方回执")
+    record = load_json(path)
+    if (
+        not isinstance(record, dict)
+        or record.get("provider_receipt_id") != key
+        or record.get("ok") is not True
+    ):
+        raise ValueError("查库失败或回执编号不符")
+    amount = record.get("reference_amount")
+    if (
+        not isinstance(amount, (int, float))
+        or isinstance(amount, bool)
+        or amount <= 0
+        or not math.isfinite(amount)
+    ):
+        raise ValueError("供方回执的定量参考无效")
+    return record
+
+
+def _quote_matches(quote, receipt):
+    text = " ".join(quote.split())
+    return bool(text) and any(
+        text in " ".join((receipt.get(field) or "").split())
+        for field in (
+            "flow_name",
+            "flow_description",
+            "process_description",
+            "reference_description",
+            "technology_description",
+        )
+    )
+
+
+def _check_calculation(
+    folder, row, result, inventory, records, path, error, *, conversion
+):
+    """Check all used receipts including intermediate steps and the original amount."""
+    key = result["calculation_id"]
+    pending = [key]
+    seen = set()
+    original = False
+    while pending:
+        rid = pending.pop()
+        if rid in seen:
+            continue
+        seen.add(rid)
+        try:
+            rec = calculations.read_record(folder, rid)
+            inputs = rec["inputs"]
+            if (
+                not isinstance(inputs, list)
+                or not inputs
+                or not all(isinstance(t, dict) for t in inputs)
+            ):
+                error(
+                    path,
+                    "calculation",
+                    "请用具名 inputs 记录计算输入及其单位，勿只写数字公式。",
+                )
+                return
+            for field in ("formula", "quantity", "unit"):
+                if key == rid and rec[field] != result[field]:
+                    error(
+                        path + "/" + field,
+                        "calculation",
+                        "数量、单位和公式须与本轮计算回执一致。",
+                    )
+            records[rid] = rec
+            for item in inputs:
+                if upstream := item.get("calculation_id"):
+                    pending.append(upstream)
+                    continue
+                if item.get("item_id") and inventory:
+                    linked = inventory.get(item["item_id"])
+                    if (
+                        not linked
+                        or linked.get("state") != "known"
+                        or any(linked.get(k) != item[k] for k in ("quantity", "unit"))
+                    ):
+                        error(
+                            path,
+                            "calculation",
+                            "计算输入 item_id、数量或单位与只读清单不符。",
+                        )
+                if item["quantity"] == row["quantity"] and item["unit"] == row["unit"]:
+                    original = True
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            error(
+                path + "/calculation_id",
+                "calculation",
+                "计算回执无效或不在本轮工作区，请重新计算。",
+            )
+            return
+    if conversion and not original:
+        error(path, "calculation", "供方折算的具名输入须包含原始采用量及原单位。")
+
+
+def collect(project, run, data, metadata, calculations_used, export):
+    """Called under the delivery lock, also used by non-committing preflight."""
+    errors = []
+
+    def error(path, code, message):
+        if len(errors) < 40:
+            errors.append(dict(path=path, code=code, message=message))
+
+    providers = {}
+    accounting = []
+    inventory = metadata.get("inventory_rows", {})
+    for index, row in enumerate(data["data"]["items"]):
+        path = f"/data/items/{index}"
+        for j, trace in enumerate(row["trace"]):
+            if "calculation_id" in trace:
+                _check_calculation(
+                    calculations.directory(project, run),
+                    row,
+                    {**trace, "quantity": row["quantity"], "unit": row["unit"]},
+                    inventory,
+                    calculations_used,
+                    f"{path}/trace/{j}",
+                    error,
+                    conversion=False,
+                )
+        adoption = row.get("adoption")
+        if not adoption:
+            continue
+        key = adoption["provider_receipt_id"]
+        try:
+            if key not in providers:
+                providers[key] = read_provider(directory(project, run), key)
+        except (OSError, ValueError, TypeError, KeyError):
+            error(
+                path + "/adoption/provider_receipt_id",
+                "provider",
+                "须使用本轮 inspect_provider 成功回执，续跑请重新查证。无回执时用 pending。",
+            )
+            continue
+        record = providers[key]
+        candidate = next(c for c in row["candidates"] if c["id"] == row["selected"])
+        if (candidate["id"], candidate["flow_id"], candidate["unit"]) != (
+            record.get("process_id"),
+            record.get("flow_id"),
+            record.get("unit"),
+        ):
+            error(
+                path + "/selected",
+                "provider",
+                "所选过程、参考流或供方单位与实际回执不符。",
+            )
+        if "basis_quote" in adoption and not _quote_matches(
+            adoption["basis_quote"], record
+        ):
+            error(
+                path + "/adoption/basis_quote",
+                "provider",
+                "引文与供方回执中可核实的原文不符。",
+            )
+        if "conversion" in row:
+            _check_calculation(
+                calculations.directory(project, run),
+                row,
+                row["conversion"],
+                inventory,
+                calculations_used,
+                path + "/conversion",
+                error,
+                conversion=True,
+            )
+        if adoption["status"] != "ready":
+            continue
+        transport = record.get("transport_inputs") or {}
+        if transport.get("status") != "none_detected" and adoption.get(
+            "transport_review"
+        ) not in ("unrelated", "distinct"):
+            error(
+                path + "/adoption/transport_review",
+                "hold",
+                "存在运输输入或证据不全。说明其与单列服务无关或区段互斥，未确认时用 held。",
+            )
+        if (
+            adoption.get("related_ids")
+            and transport.get("status") == "detected"
+            and adoption.get("transport_review") != "distinct"
+        ):
+            error(
+                path + "/adoption/transport_review",
+                "hold",
+                "有相关行和运输输入时，须确认区段互斥并注明依据，否则暂缓。",
+            )
+        amount = row.get("conversion", row)
+        accounting.append(
+            dict(
+                id=row["id"],
+                process_id=candidate["id"],
+                flow_id=candidate["flow_id"],
+                quantity=amount["quantity"],
+                unit=amount["unit"],
+                provider_receipt_id=key,
+            )
+        )
+    if not errors:
+        export["accounting"] = accounting
+        if providers:
+            export["provider_receipts"] = providers
+    return errors

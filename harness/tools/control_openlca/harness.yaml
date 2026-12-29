@@ -8,6 +8,7 @@ servers:
     - get_process_details
     - get_flow_providers
     - validate_providers_batch
+    - inspect_provider
     - get_model_graph
     write_tools:
     - preflight_import_lci

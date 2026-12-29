@@ -1,14 +1,47 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { resultRow } from "../../lib/result-preview";
+import { mappingPreview, resultRow } from "../../lib/result-preview";
 import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
-function InventoryTable({ data }: { data: DocumentState["data"] }) {
+type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
+
+// Keep large receipt archives and candidate lists out of the DOM until requested.
+function JsonDetails({ label, value, tree = false, inline = false }: {
+  label: string; value: unknown; tree?: boolean; inline?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const json = open ? JSON.stringify(value, null, 2) : "";
+  return <details className={inline ? undefined : "lca-detail"} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{label}</summary>
+    {open && <>{tree && <JsonTreeView text={json}/>}<pre>{json}</pre></>}
+  </details>;
+}
+
+function AccountingCell({ decision }: { decision: Mapping["rows"][number] }) {
+  const t = useText();
+  const { status, basis, boundary } = decision;
+  if (status === "inactive") return <small>{t("不计入", "Not included")}</small>;
+  return <div className="lca-subtle">
+    {status === "ready" ? <>
+      <div><span className="badge badge-ok">{t("可计入", "Eligible")}</span></div>
+      <strong>{decision.includedAmount}</strong>
+    </> : <div><span className="badge badge-warn">{status === "draft" ? t("待交卷", "Draft")
+      : status === "held" ? t("暂缓计入", "On hold") : t("清单未确认", "Unconfirmed")}</span></div>}
+    <div>{basis === "same" ? t("同口径", "Same basis") : basis === "converted"
+      ? t("已换算", "Converted") : t("计量待核", "Basis unknown")}</div>
+    <div>{boundary === "clear" ? t("边界已核", "Boundary clear") : boundary === "overlap"
+      ? t("边界重叠", "Overlap") : t("边界待核", "Boundary unknown")}</div>
+    {decision.transport && <div>{decision.transport === "distinct" ? t("运输段已区分", "Distinct transport")
+      : decision.transport === "unrelated" ? t("运输无关联", "Unrelated transport") : t("运输待核", "Transport pending")}</div>}
+  </div>;
+}
+
+function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mapping?: Mapping }) {
   const t = useText();
   const [limit, setLimit] = useState(50);
   const items = (data.data as { items?: unknown } | null)?.items;
@@ -18,15 +51,17 @@ function InventoryTable({ data }: { data: DocumentState["data"] }) {
     matched: t("已匹配", "Matched"), proxy: t("代理过程", "Proxy"), pending: t("待核对", "Pending"),
     unmatched: t("未匹配", "Unmatched"), excluded: t("已排除", "Excluded"),
   };
-  return <div className="lca-table">
+  return <div className={mapping ? "lca-table mapping-table" : "lca-table"}>
     <table>
       <thead><tr>
         <th>ID</th><th>{t("流或清单引用", "Flow / inventory")}</th>
-        <th>{t("数量或映射", "Quantity / mapping")}</th>
+        <th>{mapping ? t("原始采用量与供方", "Source amount and provider") : t("数量或映射", "Quantity / mapping")}</th>
+        {mapping && <th>{t("可计入量", "Eligible amount")}</th>}
         <th>{t("状态与依据", "State and evidence")}</th>
       </tr></thead>
       <tbody>{items.slice(0, limit).map((item, index) => {
         const row = resultRow(item);
+        const decision = mapping?.rows[index];
         return <tr key={index}>
           <td>{String(item?.id ?? index + 1)}</td>
           <td>{row.flow}{row.refs.map(ref => <div key={ref}><small>{ref}</small></div>)}</td>
@@ -35,13 +70,20 @@ function InventoryTable({ data }: { data: DocumentState["data"] }) {
             {row.provider && <div>{row.provider}</div>}
             {row.selected && <small>{row.selected}</small>}
           </td>
+          {decision && <td><AccountingCell decision={decision}/></td>}
           <td>
             <strong>{Object.hasOwn(states, row.state) ? states[row.state] : row.state}</strong>
             {row.reason && <p>{row.reason}</p>}
-            <details>
-              <summary>{t("查看依据", "Details")}</summary>
-              <pre>{JSON.stringify(item, null, 2)}</pre>
-            </details>
+            {decision && <>
+              {decision.basisReason && <p>{t("计量依据", "Basis")} · {decision.basisReason}</p>}
+              {decision.basisQuote && <p>{t("计量原文", "Basis excerpt")} · <q>{decision.basisQuote}</q></p>}
+              {decision.boundaryReason && <p>{t("边界依据", "Boundary")} · {decision.boundaryReason}</p>}
+              {decision.related.length > 0 && <p>{t("关联行", "Related rows")} · {decision.related.join(", ")}</p>}
+              {decision.formula && <p>{t("换算", "Conversion")} · {decision.formula}</p>}
+              {decision.providerReceipt && <div><small>{t("查库回执", "Provider receipt")} · {decision.providerReceipt}</small></div>}
+              {decision.calculationReceipts.map(id => <div key={id}><small>{t("计算回执", "Calculation receipt")} · {id}</small></div>)}
+            </>}
+            <JsonDetails label={t("查看依据", "Details")} value={item} inline/>
           </td>
         </tr>;
       })}</tbody>
@@ -61,7 +103,9 @@ function DataView({ project, output, version, onDirty, onSave }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-  const editable = !version && project.run && (project.run.key || project.run.output) === output && canResume(project.run.status);
+  const preview = useMemo(() => doc ? mappingPreview(doc.data, version) : null, [doc, version]);
+  const mapping = preview && !preview.legacy ? preview : undefined;
+  const editable = !version && !preview?.legacy && project.run && (project.run.key || project.run.output) === output && canResume(project.run.status);
   useEffect(() => {
     if (!version) return;
     const controller = new AbortController();
@@ -89,17 +133,17 @@ function DataView({ project, output, version, onDirty, onSave }: {
   }
 
   if (!doc) return error ? <Notice error={error}/> : <p>{version ? t("正在读取版本…", "Loading version…") : t("尚无工作稿。", "No working copy yet.")}</p>;
-  const json = JSON.stringify(doc.data, null, 2);
+  const json = () => JSON.stringify(doc.data, null, 2);
   const coverage: Record<string, string> = { complete: t("完整", "Complete"), partial: t("部分", "Partial"), no_data: t("无数据", "No data") };
   return <article className="lca-stack results-document">
     <header className="lca-bar">
       <h3>{output}.json · {version?.version ?? t("工作修订 ", "Draft revision ") + doc.revision}</h3>
       <div className="lca-actions">
-        {editable && draft === null && <button onClick={() => change(json)}><FilePenLine size={15}/>{t("编辑工作稿", "Edit draft")}</button>}
+        {editable && draft === null && <button onClick={() => change(json())}><FilePenLine size={15}/>{t("编辑工作稿", "Edit draft")}</button>}
         {version && <a className="lca-link" href={"/api/lca/" + historyPath + "/archive"} download><Download size={15}/>ZIP</a>}
         <button onClick={() => {
           const link = document.createElement("a");
-          link.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+          link.href = URL.createObjectURL(new Blob([json()], { type: "application/json" }));
           link.download = output + "-" + (version?.version || "draft") + ".json";
           link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
         }}><Download size={15}/> JSON</button>
@@ -109,6 +153,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
       <span className={"badge " + (version ? "badge-ok" : "badge-warn")}>
         {version ? t("已交付 · 只读", "Committed · read only") : t("当前工作稿", "Working copy")}
       </span>
+      {preview && <code>{preview.type}</code>}
       {doc.data.coverage != null && <span>{t("覆盖程度", "Coverage")} · {coverage[String(doc.data.coverage)] ?? String(doc.data.coverage)}</span>}
       {version?.parent && <small>{t("父版", "Parent")} · {version.parent}</small>}
     </div>
@@ -122,6 +167,18 @@ function DataView({ project, output, version, onDirty, onSave }: {
         <button disabled={pending} onClick={() => change(null)}>{t("取消编辑", "Cancel")}</button>
       </div>
     </> : <>
+      {preview?.legacy && <p>{t("旧版映射只供查阅。已选供方没有可计入状态。", "Legacy mapping is read only. Eligibility was not recorded for selected providers.")}</p>}
+      {mapping && <section className="lca-box lca-subtle">
+        {mapping.reference && <div>
+          <strong>{t("产出基准", "Reference output")} · {mapping.reference.name} · {mapping.reference.amount}</strong>
+          {mapping.reference.ref && <div><small>{mapping.reference.ref}</small></div>}
+        </div>}
+        {version ? <div className="lca-actions">
+          <strong>{t("可计入", "Eligible")} · {mapping.ready}</strong>
+          {mapping.held > 0 && <span className="badge badge-warn">{t("暂缓或未确认", "Held or unconfirmed")} · {mapping.held}</span>}
+          <small>{t("仅列入版本计量清单并与映射一致的行显示可计入量。", "Eligible amounts require a matching entry in the version manifest.")}</small>
+        </div> : <p>{t("工作稿尚未交卷。正式交付后可核对计入量。", "Amounts can be confirmed after submission.")}</p>}
+      </section>}
       {Array.isArray(doc.data.gaps) && doc.data.gaps.length > 0 && <div className="status-banner warn">
         <strong>{t("缺口", "Gaps")}</strong>
         {doc.data.gaps.map((gap, index) => <p key={index}>{String(gap)}</p>)}
@@ -130,16 +187,9 @@ function DataView({ project, output, version, onDirty, onSave }: {
         <strong>{t("查证依据", "Evidence checked")}</strong>
         {doc.data.evidence.map((evidence, index) => <p key={index}>{String(evidence)}</p>)}
       </div>}
-      <InventoryTable data={doc.data}/>
-      {version && <details className="lca-detail">
-        <summary>{t("版本记录与变更", "Version and changes")}</summary>
-        <pre>{JSON.stringify(version, null, 2)}</pre>
-      </details>}
-      <details className="lca-detail">
-        <summary>{t("完整 JSON", "Full JSON")}</summary>
-        <JsonTreeView text={json}/>
-        <pre>{json}</pre>
-      </details>
+      <InventoryTable data={doc.data} mapping={mapping}/>
+      {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}
+      <JsonDetails label={t("完整 JSON", "Full JSON")} value={doc.data} tree/>
     </>}
   </article>;
 }

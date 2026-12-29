@@ -105,26 +105,40 @@ def _assignment(root: Path, node: Node, plan: Plan, legacy: str = "") -> dict:
             )
         if node.output == "mapping":
             prompt.append(
-                "只交 mapping@2。每行保留 id、flow、原始采用量 quantity 和 unit，未知字段写 null。"
+                "只交 mapping@3。每行保留 id、flow、原始采用量 quantity 和 unit，未知字段写 null。"
                 "缺少地区等依据时保留已知数量与原文定位，state=pending、coverage=partial，说明 reason 和 gaps，不强选、不填零。"
                 "matched/proxy 须有 selected、候选及 fields 含 selected 的 tool 查询依据。"
                 "查过仍无适用过程才记 unmatched。服务异常或库不符时记录 context.database_status 为 unavailable 或 mismatch，保留待核。"
-                "一笔用量只处置一次，不重复计入汇总和分项。需要换算时另存 conversion，保留公式与依据。"
+                "一笔用量只处置一次。保留交付基准 reference_flow={name,quantity,unit,ref}，原件 ref 用资料ID#位置。"
+                "selected 必先由有权限的同事用 inspect_provider(process_id,flow_id) 查证。照录回执 process_id 为 selected 与候选 id，"
+                "flow_id、unit 写进对应候选。trace 的 tool 记录令 ref 等于 provider_receipt_id，fields 含 selected。"
+                "在行上另写 adoption={provider_receipt_id,status,basis,basis_reason,basis_quote,boundary,boundary_reason}。"
+                "basis=same/converted/unknown，比对原量和供方口径，单位相同不等于口径一致。ready 要求 basis_quote 逐字摘录 flow_description、flow_name 或 process_description 中支持判断的短句。"
+                "boundary=clear/overlap/unknown。已另计服务用 related_ids 列出相关行 ID。回执提示运输时写 transport_review=unrelated/distinct/unresolved 和边界理由。"
+                "只在计量和边界均有依据时填 status=ready，context.database_status=available。存疑填 held、partial 并说明 gaps。无回执则保留候选用 pending，不填 selected、adoption 或 conversion。"
+                "主量必须保留原始采用值。basis=converted 时另存 conversion={calculation_id,formula,quantity,unit,ref}，前四项逐字照录计算回执。"
+                "用 convert 或 evaluate 的具名 inputs，必须包含原量和原单位，可用 item_id 指向绑定清单行，常量写进算式。"
+                "原件主量若为推算值，derived 的 fields 含 quantity 并附 calculation_id 和原式。折算证据指向 conversion.quantity。"
+                "read(provider_receipt_id=编号) 可读本轮回执。换轮或续跑须重新查证供方。新增字段用 JSON Patch add。"
             )
             if result["inputs"]:
                 prompt.append(
-                    "用 read(input=inventory) 核对已绑定的清单，每行引用 inventory_id，保留原采用量和单位，清单只读。补充资料只作佐证。"
+                    "用 read(input=inventory) 核对已绑定的清单，每行引用 inventory_id，保留原采用量和单位，清单只读。补充资料只作佐证。有基准则保留 reference_flow，ref=inventory#/reference_flow。"
                 )
             else:
                 prompt.append(
-                    "直接阅读本轮原件并建立映射，不生成前景清单，不填写 inventory_id。"
+                    "直接阅读本轮原件并建立映射，不生成前景清单，不填写 inventory_id。原件无产出基准时省略 reference_flow。"
                     "每行至少一条 source 记录，ref=完整资料ID#工作表!单元格、页码或段落，raw={value,unit?} 照录原值。已知数量在 source 或 derived 的 fields 中列 quantity。无可交付行时，evidence 按 完整资料ID#查证范围及结果 填写。"
                 )
         if result["inputs"].get("inventory") == "foreground":
             prompt.append(
                 "参数和未选中的汇总或分项不能匹配或用代理。按 total 行 map_as 选汇总或全组分项，不重复计入。"
             )
-        if "calculation.evaluate" in role["tools"]:
+        if node.output == "mapping" and "calculation.evaluate" in role["tools"]:
+            prompt.append(
+                "折算用 calculation.evaluate(expression,unit,inputs)，输入列 name、quantity、unit、ref 或已绑定 item_id。禁止裸数字算式，勿以 values 代替有单位的 inputs。"
+            )
+        elif "calculation.evaluate" in role["tools"]:
             prompt.append(
                 "优先用 calculation.evaluate，纯数字只填 expression、unit，具名变量用 values 或含来源的 inputs，二选一。"
                 "连续计算在 inputs 传 {name,calculation_id} 使用精确值，跨行再附 item_id。勿用舍入值继续算。"
@@ -283,7 +297,7 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         # infer reference quantities or sign a new revision on an agent's behalf.
         if legacy and output == "foreground":
             baseline["type"] = cat.schemas["foreground"]["properties"]["type"]["const"]
-        if output == "mapping" and baseline.get("type") == "mapping@1":
+        if output == "mapping" and baseline.get("type") in ("mapping@1", "mapping@2"):
             # Keep the original historical version immutable. Missing information
             # in a new draft must be checked against its source, never guessed.
             baseline["type"] = cat.schemas["mapping"]["properties"]["type"]["const"]

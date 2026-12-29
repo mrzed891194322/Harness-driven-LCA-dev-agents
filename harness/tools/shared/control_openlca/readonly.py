@@ -71,6 +71,17 @@ def _with_outside_project(
     return payload
 
 
+def database_identity() -> dict:
+    """The IPC client exposes dataset versions but no verified active database ID."""
+    return {
+        "status": "unknown",
+        "name": None,
+        "version": None,
+        "system_model": None,
+        "reason": "Confirm the active database in openLCA; dataset versions are separate.",
+    }
+
+
 def health_check(host: str, port: int) -> dict[str, Any]:
     """Probe openLCA once, then reconnect three times before returning failure."""
     endpoint = build_endpoint(host, port)
@@ -99,6 +110,7 @@ def health_check(host: str, port: int) -> dict[str, Any]:
             return {
                 "ok": True,
                 "endpoint": endpoint,
+                "database_identity": database_identity(),
                 "attempt_count": attempt,
                 "reconnect_count": attempt - 1,
                 "attempts": attempts,

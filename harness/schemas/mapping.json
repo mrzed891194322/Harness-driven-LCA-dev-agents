@@ -1,9 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
+  "additionalProperties": false,
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {
-    "type": {"const": "mapping@2"},
+    "type": {"const": "mapping@3"},
     "id": {"$ref": "#/$defs/text"},
     "context": {
       "type": "object",
@@ -14,6 +15,14 @@
           "enum": ["available", "unavailable", "mismatch", "unknown"]
         }
       }
+    },
+    "reference_flow": {
+      "type": "object", "description": "原件或绑定清单明确给出的产出基准，ref 指向资料 ID#位置或 inventory#/reference_flow。",
+      "required": ["name", "quantity", "unit", "ref"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"}, "quantity": {"type": "number", "exclusiveMinimum": 0},
+        "unit": {"$ref": "#/$defs/text"}, "ref": {"$ref": "#/$defs/text"}
+      }, "additionalProperties": false
     },
     "coverage": {
       "description": "complete 要逐项处置所声明的范围，不能含 pending 或 unmatched。缺少资料可交 partial 并列明缺口。确无可识别的行才交 no_data。",
@@ -26,7 +35,7 @@
     },
     "data": {
       "type": "object",
-      "required": ["items"],
+      "required": ["items"], "additionalProperties": false,
       "properties": {
         "items": {"type": "array", "items": {"$ref": "#/$defs/row"}}
       }
@@ -59,6 +68,23 @@
       },
       "additionalProperties": false
     },
+    "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"},
+    "adoption": {
+      "type": "object",
+      "description": "选择与计入分开。只将 ready 行投到 manifest.accounting。held 仍需供方回执，无回执请保留候选用 pending。",
+      "required": ["status", "basis", "basis_reason", "boundary", "boundary_reason", "provider_receipt_id"],
+      "properties": {
+        "status": {"enum": ["held", "ready"]},
+        "basis": {"enum": ["same", "converted", "unknown"]},
+        "basis_quote": {"$ref": "#/$defs/text", "description": "ready 须逐字摘录回执的流定义、参考流名或过程说明中支持计量判断的原文。"},
+        "basis_reason": {"$ref": "#/$defs/text", "description": "对照来源和供方物理口径，单位相同也须说明。"},
+        "boundary": {"enum": ["clear", "overlap", "unknown"]},
+        "boundary_reason": {"$ref": "#/$defs/text"},
+        "related_ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}, "description": "可能覆盖同一服务的本映射行 ID。重叠或待核组合不可计入。"},
+        "transport_review": {"enum": ["unrelated", "distinct", "unresolved"], "description": "有运输输入时说明是否与独立服务无关、边界已分清或待核。"},
+        "provider_receipt_id": {"type": "string", "pattern": "^provider_[0-9a-f]{24}$"}
+      }, "additionalProperties": false
+    },
     "trace": {
       "type": "object",
       "required": ["fields", "origin", "actor"],
@@ -73,6 +99,7 @@
         "raw": {"$ref": "#/$defs/raw"},
         "reason": {"$ref": "#/$defs/text"},
         "formula": {"$ref": "#/$defs/text"},
+        "calculation_id": {"$ref": "#/$defs/calculation_id"},
         "review": {"enum": ["pending", "disputed"]}
       },
       "additionalProperties": false,
@@ -121,10 +148,11 @@
     "conversion": {
       "description": "换算至所选过程参考单位的量，另存公式和依据。行上保留来源中的采用量和原单位。",
       "type": "object",
-      "required": ["quantity", "unit", "formula", "ref"],
+      "required": ["quantity", "unit", "formula", "ref", "calculation_id"],
       "properties": {
         "quantity": {"$ref": "#/$defs/amount"},
         "unit": {"$ref": "#/$defs/text"},
+        "calculation_id": {"$ref": "#/$defs/calculation_id"},
         "formula": {"$ref": "#/$defs/text"},
         "ref": {"$ref": "#/$defs/text"}
       },
@@ -151,19 +179,20 @@
         "reason": {"$ref": "#/$defs/text"},
         "candidates": {"type": "array", "items": {"$ref": "#/$defs/candidate"}},
         "selected": {"$ref": "#/$defs/text"},
+        "adoption": {"$ref": "#/$defs/adoption"},
         "conversion": {"$ref": "#/$defs/conversion"},
         "trace": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"}}
       },
       "if": {"properties": {"state": {"enum": ["matched", "proxy"]}}},
       "then": {
-        "required": ["selected"],
+        "required": ["selected", "adoption"],
         "properties": {
           "quantity": {"$ref": "#/$defs/amount"},
           "unit": {"$ref": "#/$defs/text"},
           "candidates": {"minItems": 1}
         }
       },
-      "else": {"properties": {"selected": false, "conversion": false}},
+      "else": {"properties": {"selected": false, "adoption": false, "conversion": false}},
       "additionalProperties": false
     }
   }

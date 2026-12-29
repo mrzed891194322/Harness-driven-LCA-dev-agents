@@ -8,7 +8,7 @@ from backend.lca.definitions import load_schema, validate
 from backend.lca.pages import fits
 
 SCHEMA = load_schema(
-    Path(__file__).resolve().parents[2] / "harness/schemas/mapping.json"
+    Path(__file__).resolve().parents[2] / "harness/schemas/legacy/mapping-v2.json"
 )
 SOURCE = "source_220341"
 META = {"source_ids": [SOURCE]}

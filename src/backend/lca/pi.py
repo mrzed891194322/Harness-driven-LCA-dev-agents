@@ -26,7 +26,7 @@ from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
-from . import calculations
+from . import calculations, mapping_receipts
 from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
@@ -127,6 +127,11 @@ def launch_spec(
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         calc = bindings["calculation"]
         calc["env"] = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder)}
+    if "control_openlca.inspect_provider" in cfg.get("tools", []):
+        provider_dir = mapping_receipts.directory(control.project, spec["run_id"])
+        provider_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        olca = bindings["control_openlca"]
+        olca["env"] = {**olca.get("env", {}), "HARNESS_PROVIDER_DIR": str(provider_dir)}
     if "file_reader" in bindings:
         manifest = control.turn / "reader.json"
         entries = [

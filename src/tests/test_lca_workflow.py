@@ -138,7 +138,7 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
                 draft["context"]["note"] = "revised"
             revise(call, draft)
         else:
-            assert draft["type"] == "mapping@2"
+            assert draft["type"] == "mapping@3"
             assert not call("read", input="inventory")["ok"]
             assert "C17" in call("read", source=ids[0])["text"]
             assert "二" in call("read", source=ids[2])["text"]
@@ -617,6 +617,12 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
 def test_mapping_uses_declared_roles_in_inventory(root):
     def driver(name, prompt, call):
         draft = call("read")["data"]
+        assert draft["reference_flow"] == {
+            **doc("external")["reference_flow"],
+            "ref": "inventory#/reference_flow",
+        }
+        draft["context"]["database_status"] = "available"
+        rid = "provider_" + "c" * 24
         row = dict(
             id="M",
             inventory_id="param",
@@ -625,9 +631,18 @@ def test_mapping_uses_declared_roles_in_inventory(root):
             unit="kg",
             state="matched",
             reason="合成记录",
-            candidates=[dict(id="X", name="合成候选")],
+            candidates=[dict(id="X", name="合成候选", flow_id="Y", unit="kg")],
+            adoption=dict(
+                status="ready",
+                basis="same",
+                basis_reason="按收到的湿重",
+                basis_quote="湿重",
+                boundary="clear",
+                boundary_reason="厂内处置",
+                provider_receipt_id=rid,
+            ),
             selected="X",
-            trace=[dict(fields=["selected"], origin="tool", actor="editor", ref="db")],
+            trace=[dict(fields=["selected"], origin="tool", actor="search", ref=rid)],
         )
         draft["data"]["items"] = [row]
         draft["gaps"] = ["核实范围"]
@@ -635,6 +650,24 @@ def test_mapping_uses_declared_roles_in_inventory(root):
         assert call("deliver")["errors"][0]["code"] == "mapping"
         row["inventory_id"] = "I17"
         revise(call, draft)
+        assert call("deliver")["errors"][0]["code"] == "provider"
+        assert not Project(root, "case").history("mapping")
+        work = root / "workspace/projects/case"
+        run = json.loads((work / ".run.json").read_bytes())["run_id"]
+        folder = work / "runs" / run / "providers"
+        folder.mkdir(parents=True, exist_ok=True)
+        record = dict(
+            ok=True,
+            provider_receipt_id=rid,
+            process_id="X",
+            flow_id="Y",
+            unit="kg",
+            reference_amount=1,
+            flow_description="按湿重计",
+            transport_inputs=dict(status="none_detected"),
+        )
+        (folder / (rid + ".json")).write_text(json.dumps(record))
+        assert call("validate")["valid"]
         assert call("deliver")["ok"]
 
     api = client(root, driver)
@@ -654,6 +687,18 @@ def test_mapping_uses_declared_roles_in_inventory(root):
     meta = api.get(URL).json()["history"]["mapping"][0]["metadata"]
     assert meta["inventory_ids"] == ["I17", "param"]
     assert meta["mapping_ids"] == ["I17"]
+    with ZipFile(
+        BytesIO(api.get(URL + "/history/mapping/v1/archive").content)
+    ) as archive:
+        manifest = json.loads(archive.read("manifest.json"))
+        assert manifest["accounting"][0]["quantity"] == 20
+        assert manifest["accounting"][0]["process_id"] == "X"
+        assert (
+            manifest["provider_receipts"][
+                manifest["accounting"][0]["provider_receipt_id"]
+            ]["flow_id"]
+            == "Y"
+        )
 
 
 def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
@@ -672,7 +717,7 @@ def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
         assert source["note"] == "只取实测量"
         assert (
             call("inspect_schema")["schema"]["properties"]["type"]["const"]
-            == "mapping@2"
+            == "mapping@3"
         )
         draft = call("read")["data"]
         draft["gaps"] = ["缺少实际用电地区，无法确定供应过程"]

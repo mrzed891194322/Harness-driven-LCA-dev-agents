@@ -1,4 +1,4 @@
-"""Cross-check mapping@2 against its own evidence and any bound inventory.
+"""Cross-check versioned mappings against its own evidence and any bound inventory.
 
 The host supplies inventory metadata. A model's tool reference documents a
 query, but this check does not access or authenticate a database.
@@ -39,7 +39,7 @@ def validate_mapping(data, meta, error):
                 "已绑定标准清单，须引用清单行。附加资料仅作佐证。",
             )
         _check_evidence(row, counted, path, error)
-        _check_candidates(row, path, error)
+        _check_candidates(row, path, error, allow_held=data["type"] == "mapping@3")
         if coverage == "complete" and state in ("pending", "unmatched"):
             error(
                 path + "/state", "coverage", "有待核或未匹配项时用 partial 并说明缺口。"
@@ -50,6 +50,9 @@ def validate_mapping(data, meta, error):
                 "database",
                 "库不可用或不符时用 pending，保留查询缺口。",
             )
+
+    if data["type"] == "mapping@3":
+        _check_adoption(data, meta, error)
 
     if coverage == "no_data" and not reuse and meta.get("source_ids"):
         allowed = set(meta["source_ids"])
@@ -167,7 +170,7 @@ def _check_evidence(row, counted, path, error):
         )
 
 
-def _check_candidates(row, path, error):
+def _check_candidates(row, path, error, *, allow_held):
     candidates = {}
     for j, candidate in enumerate(row["candidates"]):
         if candidate["id"] in candidates:
@@ -185,9 +188,131 @@ def _check_candidates(row, path, error):
         return
     if conversion := row.get("conversion"):
         _finite(conversion["quantity"], path + "/conversion/quantity", error)
+    if allow_held and not conversion and row["adoption"]["basis"] == "unknown":
+        return
     if "unit" in selected and selected["unit"] != (conversion or row)["unit"]:
         error(
             path + "/conversion",
             "unit",
             "折算单位应对应所选过程单位，单位不同须另记换算。",
         )
+
+
+def _check_adoption(data, meta, error):
+    """Validate declarations without inferring chemistry, geography or system boundaries."""
+    rows = {row["id"]: row for row in data["data"]["items"]}
+    basis = data.get("reference_flow")
+    inventory_basis = meta.get("inventory_basis")
+    if inventory_basis:
+        if (
+            not basis
+            or basis["ref"] != "inventory#/reference_flow"
+            or any(
+                basis[field] != inventory_basis[field]
+                for field in ("quantity", "unit", "name")
+            )
+        ):
+            error(
+                "/reference_flow",
+                "reference",
+                "保留所选清单的交付基准和 inventory#/reference_flow 引用。",
+            )
+    elif basis:
+        sid, _, where = basis["ref"].partition("#")
+        if sid not in meta.get("source_ids", []) or not where.strip():
+            error(
+                "/reference_flow/ref", "reference", "产出基准须引用本轮原件 ID#位置。"
+            )
+    if basis:
+        _finite(basis["quantity"], "/reference_flow/quantity", error)
+
+    for i, row in enumerate(data["data"]["items"]):
+        path = f"/data/items/{i}"
+        derived = 0
+        for t, trace in enumerate(row["trace"]):
+            ptr = f"{path}/trace/{t}"
+            if trace["origin"] == "derived" and "quantity" in trace["fields"]:
+                derived += 1
+                if not trace.get("calculation_id"):
+                    error(
+                        ptr,
+                        "calculation",
+                        "推算原始采用量须附计算回执。供方折算请用 conversion.quantity。",
+                    )
+            elif trace.get("calculation_id"):
+                error(
+                    ptr,
+                    "calculation",
+                    "主量回执仅用于推算 quantity。供方折算回执写在 conversion。",
+                )
+            if (
+                trace["origin"] == "derived"
+                and "conversion.quantity" in trace["fields"]
+            ):
+                if trace["formula"] != row.get("conversion", {}).get("formula"):
+                    error(ptr, "calculation", "折算推导须对应 conversion.formula。")
+        if derived > 1:
+            error(path + "/trace", "calculation", "只能采用一条主量推算。")
+        decision = row.get("adoption")
+        if decision is None:
+            continue
+        ptr = path + "/adoption"
+        ready = decision["status"] == "ready"
+        if ready and (
+            decision["basis"] == "unknown"
+            or decision["boundary"] != "clear"
+            or decision.get("transport_review") == "unresolved"
+        ):
+            error(ptr, "hold", "口径未明或边界存在重叠风险，请用 held 并记录缺口。")
+        if not ready and data["coverage"] == "complete":
+            error(ptr + "/status", "coverage", "有暂缓项时用 partial 并说明缺口。")
+        if ready and data["context"].get("database_status") != "available":
+            error(
+                "/context/database_status", "database", "未确认数据库可用，不能计入。"
+            )
+        if (decision["basis"] == "converted") != ("conversion" in row):
+            error(
+                ptr + "/basis",
+                "calculation",
+                "converted 必须且仅能对应一条有回执的 conversion，同单位不同口径也须换算。",
+            )
+        if ready and not decision.get("basis_quote"):
+            error(
+                ptr + "/basis_quote",
+                "evidence",
+                "计入前摘录供方回执中支持计量判断的流名或定义原文。",
+            )
+        if not any(
+            t["origin"] == "tool"
+            and "selected" in t["fields"]
+            and t.get("ref") == decision["provider_receipt_id"]
+            for t in row["trace"]
+        ):
+            error(
+                path + "/trace", "reference", "选定项的 tool.ref 需照录供方回执编号。"
+            )
+        for other in decision.get("related_ids", []):
+            if other not in rows or other == row["id"]:
+                error(
+                    ptr + "/related_ids",
+                    "reference",
+                    "相关行须指向本次映射中的其他行 ID。",
+                )
+            elif (
+                decision["boundary"] != "clear"
+                and rows[other].get("adoption", {}).get("status") == "ready"
+            ):
+                error(
+                    ptr + "/related_ids",
+                    "hold",
+                    "重叠区段尚未排清，相关行也应暂缓，或改选边界明确的过程。",
+                )
+        candidate = next(
+            (c for c in row["candidates"] if c["id"] == row["selected"]), None
+        )
+        if candidate and not (candidate.get("flow_id") and candidate.get("unit")):
+            error(
+                path + "/candidates",
+                "reference",
+                "选定候选须记录实际 flow_id 和过程单位。",
+            )

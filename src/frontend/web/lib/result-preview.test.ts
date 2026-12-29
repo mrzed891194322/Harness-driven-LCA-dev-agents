@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseJsonPreview, resolveResultHref, resultRow, summarizeJson } from "./result-preview.ts";
+import { mappingPreview, parseJsonPreview, resolveResultHref, resultRow, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -58,4 +58,93 @@ test("mapping results keep the quantity alongside a selected provider and retain
   assert.equal(resultRow(matched).selected, "id-2");
   assert.equal(resultRow({ quantity: null, unit: "kg" }).amount, "— kg");
   assert.equal(resultRow(null).amount, "—");
+});
+
+const provider_receipt_id = "provider_0123456789abcdef01234567";
+const accountingEntry = {
+  id: "I", process_id: "P", flow_id: "F", quantity: 3, unit: "kg", provider_receipt_id,
+};
+const committed = { accounting: [accountingEntry] };
+const adoption = {
+  status: "ready", basis: "converted", basis_reason: "质量换算", basis_quote: "Reference mass",
+  boundary: "clear", boundary_reason: "厂门交接", transport_review: "distinct", provider_receipt_id,
+};
+const mapped = {
+  id: "I", state: "proxy", flow: "Material", selected: "P",
+  quantity: 3000, unit: "g", candidates: [{ id: "P", flow_id: "F", unit: "kg" }],
+  conversion: { quantity: 3, unit: "kg", formula: "q / 1000", calculation_id: "calc_123" },
+  trace: [{ calculation_id: "calc_123" }, { calculation_id: "calc_other" }],
+  adoption,
+};
+const mapping = {
+  type: "mapping@3", data: { items: [mapped] },
+  reference_flow: { name: "Product", quantity: 2, unit: "pcs", ref: "s#batch" },
+};
+
+test("eligibility uses the committed accounting entries and keeps source amounts distinct", () => {
+  const view = mappingPreview(mapping, committed);
+  assert.ok(view && !view.legacy);
+  assert.equal(view.ready, 1);
+  assert.equal(view.held, 0);
+  assert.deepEqual(view.reference, { name: "Product", amount: "2 pcs", ref: "s#batch" });
+  assert.equal(resultRow(mapped).amount, "3000 g");
+  assert.equal(view.rows[0].includedAmount, "3 kg");
+  assert.equal(view.rows[0].providerReceipt, provider_receipt_id);
+  assert.deepEqual(view.rows[0].calculationReceipts, ["calc_123", "calc_other"]);
+  assert.equal(view.rows[0].basisReason, "质量换算");
+  assert.equal(view.rows[0].basisQuote, "Reference mass");
+  assert.equal(view.rows[0].boundaryReason, "厂门交接");
+  const same = {
+    ...mapped, quantity: 0, unit: "kg", state: "matched",
+    conversion: undefined, adoption: { ...adoption, basis: "same" },
+  };
+  const zero = mappingPreview({ ...mapping, data: { items: [same] } }, { accounting: [{ ...accountingEntry, quantity: 0 }] });
+  assert.ok(zero && !zero.legacy);
+  assert.equal(zero.rows[0].includedAmount, "0 kg");
+});
+
+test("selected providers on held, excluded, pending, incomplete and draft rows never supply a usable amount", () => {
+  for (const change of [
+    { adoption: { ...adoption, status: "held" } },
+    { adoption: { ...adoption, boundary: "overlap" } },
+    { adoption: { ...adoption, transport_review: "unresolved" } },
+    { adoption: { ...adoption, basis: "unknown" } },
+    { adoption: { ...adoption, basis_quote: "" } },
+    { candidates: [{ id: "P", flow_id: "F", unit: "g" }] },
+    { adoption: undefined }, { conversion: null },
+    { conversion: { ...mapped.conversion, calculation_id: "" } },
+    ...["pending", "excluded", "unmatched", "unknown"].map(state => ({ state })),
+  ]) {
+    const preview = mappingPreview({ ...mapping, data: { items: [{ ...mapped, ...change }] } }, committed);
+    assert.ok(preview && !preview.legacy);
+    assert.equal(preview.ready, 0);
+    assert.equal(preview.rows[0].includedAmount, "");
+  }
+  const draft = mappingPreview(mapping);
+  assert.ok(draft && !draft.legacy);
+  assert.equal(draft.rows[0].status, "draft");
+  assert.equal(draft.rows[0].includedAmount, "");
+});
+
+test("missing, duplicated or inconsistent accounting entries cannot confirm a mapping", () => {
+  for (const accounting of [
+    undefined, [], [accountingEntry, accountingEntry],
+    ...Object.keys(accountingEntry).map(key => [{ ...accountingEntry, [key]: "other" }]),
+  ]) {
+    const view = mappingPreview(mapping, { accounting });
+    assert.ok(view && !view.legacy);
+    assert.equal(view.rows[0].status, "unconfirmed");
+    assert.equal(view.rows[0].includedAmount, "");
+  }
+});
+
+test("legacy mappings remain read-only and independent custom schemas keep their generic preview", () => {
+  for (const type of ["mapping@1", "mapping@2"]) {
+    assert.deepEqual(mappingPreview({ ...mapping, type }, committed), { type, legacy: true });
+  }
+  assert.equal(mappingPreview({ ...mapping, type: "custom@3" }, committed), null);
+  const empty = mappingPreview({ type: "mapping@3", coverage: "no_data" }, { accounting: [] });
+  assert.ok(empty && !empty.legacy);
+  assert.equal(empty.ready, 0);
+  assert.deepEqual(empty.rows, []);
 });

@@ -10,13 +10,17 @@ agents:
     task: >-
       根据原件、用户注释或已绑定的清单逐项核实计量基准、边界、规格和用量。厂内循环不重复映射为外购。
       需要检索时联系 search。不要编造数据库 ID。服务不可用时记录待核，不得据此宣称查无记录。
-      保留各行选用理由、换算与缺口，自行决定是否再复核及何时交卷。
+      优先核对流定义和参考交换的计量说明。不能从名称或相同单位确定计量口径时用 held。
+      单独核对与其他条目已覆盖的服务区段，边界未清时暂缓。保留依据与缺口，自行决定是否再复核及何时交卷。
     contacts: [search, reviewer]
     write: [mapping]
   search:
     task: >-
       只读查询 openLCA。先检查连接，记录实际可核实的库信息，连接成功无法单独证明版本或系统模型。
-      按映射行记录查询依据、候选过程 ID、参考流 ID、地区和单位。找到确切 ID 对时用 validate_providers_batch 核对并记录结果。
+      按映射行记录查询依据、候选过程 ID、参考流 ID、地区和单位。可用 validate_providers_batch 筛选，拟选过程必须用 inspect_provider 取得本次回执。
+      将过程、参考流、计量和边界证据写进共享稿，交接消息仅列行 ID、provider_receipt_id 与未决问题。
+      长回包可按回执 ID 用 read 分页，勿访问临时路径。
+      运输输入不能单独证明重叠或互斥，资料不全时指出应暂缓的组合。不得把检索文字当成工具回执。
       库不符或不可达时说明情况。禁止导入或修改数据库。
     write: [mapping]
     contacts: [editor, reviewer]
@@ -27,6 +31,7 @@ agents:
       - control_openlca.get_process_details
       - control_openlca.get_flow_providers
       - control_openlca.validate_providers_batch
+      - control_openlca.inspect_provider
   reviewer:
     tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
     review: true

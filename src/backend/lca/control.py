@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from . import calculations
+from . import calculations, mapping_receipts
 from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -62,16 +62,30 @@ def descriptors(spec: dict, actor: str) -> dict:
     """One declaration for Pi permission policy, MCP discovery and tool enforcement."""
     role = spec["agents"][actor]
     aliases = [v for s in source_catalog(spec) for v in (s["alias"], s["id"])]
+    type_rule = spec.get("schema", {}).get("properties", {}).get("type")
+    is_mapping = isinstance(type_rule, dict) and type_rule.get("const") == "mapping@3"
+    receipt_arg = (
+        {
+            "provider_receipt_id": {
+                "type": "string",
+                "pattern": "^provider_[0-9a-f]{24}$",
+            }
+        }
+        if is_mapping
+        else {}
+    )
     tools = {
         "read": (
             "read() 读当前稿。input 选只读输入，source 选非 PDF 资料。"
-            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。可传 revision 防止跨版本拼接。",
+            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。可传 revision 防止跨版本拼接。"
+            + ("使用 provider_receipt_id 只读本轮供方回执。" if is_mapping else ""),
             _object(
                 source=_choice(aliases),
                 input=_choice(list(spec.get("inputs", {}))),
                 item_ids=_IDS,
                 index={"type": "boolean"},
                 revision={"type": "integer", "minimum": 0},
+                **receipt_arg,
                 **_PAGE,
             ),
         ),
@@ -140,20 +154,42 @@ class Control:
         self.tools = descriptors(spec, actor)
         self.revision: int | None = None
 
-    def validate(self, data: dict, records: dict | None = None) -> list[dict]:
+    def validate(
+        self,
+        data: dict,
+        records: dict | None = None,
+        mapping_export: dict | None = None,
+    ) -> list[dict]:
         from .definitions import validate
 
         metadata = self.spec["metadata"]
         if (
             "inventory" in self.spec.get("inputs", {})
             and isinstance(data, dict)
-            and data.get("type") == "mapping@2"
+            and data.get("type") in ("mapping@2", "mapping@3")
         ):
             # Pass the actual read-only rows to the checks, not a second copy in
             # the manifest or editable quantities supplied by the agent.
             rows = self.spec["inputs"]["inventory"]["data"]["items"]
             metadata = {**metadata, "inventory_rows": {row["id"]: row for row in rows}}
+            basis = self.spec["inputs"]["inventory"].get("reference_flow")
+            if basis and all(k in basis for k in ("name", "quantity", "unit")):
+                metadata["inventory_basis"] = basis
         errors = validate(data, self.spec["schema"], metadata)
+        if not errors and isinstance(data, dict) and data.get("type") == "mapping@3":
+            from .cell_evidence import check_cells
+
+            errors = check_cells(self.project, data, metadata)
+            if errors:
+                return errors
+            return mapping_receipts.collect(
+                self.project,
+                self.spec["run_id"],
+                data,
+                metadata,
+                records if records is not None else {},
+                mapping_export if mapping_export is not None else {},
+            )
         if errors or data.get("type") != "foreground@4":
             return errors
         folder = calculations.directory(self.project, self.spec["run_id"])
@@ -205,6 +241,13 @@ class Control:
         return result
 
     def _read(self, args: dict) -> dict:
+        if rid := args.get("provider_receipt_id"):
+            if set(args) - {"provider_receipt_id", "offset", "limit"}:
+                raise ValueError("供方回执仅与 offset 和 limit 合用。")
+            folder = mapping_receipts.directory(self.project, self.spec["run_id"])
+            return document(
+                mapping_receipts.read_provider(folder, rid), args, field="provider"
+            )
         if "source" in args and "input" in args:
             raise ValueError("每次读取请选择一个输入或一个资料。")
         if "source" in args:
@@ -270,11 +313,13 @@ class Control:
             if self.revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
             records = {}
+            mapping_export = {}
             receipt = self.project.deliver(
                 key,
                 owner,
                 self.revision,
-                lambda data: self.validate(data, records),
+                lambda data: self.validate(data, records, mapping_export),
+                mapping_export=mapping_export,
                 calculations=records,
                 checkpoint=self.spec["checkpoint"],
                 metadata={**self.spec["metadata"], "agent": self.actor},

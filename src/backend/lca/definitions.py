@@ -279,7 +279,13 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         out
         or not isinstance(data, dict)
         or contract
-        not in ("foreground@1", *_AMOUNT_CONTRACTS, "mapping@1", "mapping@2")
+        not in (
+            "foreground@1",
+            *_AMOUNT_CONTRACTS,
+            "mapping@1",
+            "mapping@2",
+            "mapping@3",
+        )
     ):
         return out
     rows = data["data"]["items"]
@@ -337,7 +343,7 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
         if len(out) >= 40:
             break
-    if contract == "mapping@2":
+    if contract in ("mapping@2", "mapping@3"):
         validate_mapping(data, meta, error)
     if contract == "foreground@4" and not out:
         _check_relations(rows, error)

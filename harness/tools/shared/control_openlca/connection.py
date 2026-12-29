@@ -29,6 +29,7 @@ IPC_TOOL_PROFILES: dict[str, IpcToolProfile] = {
     "query_descriptors": "long",
     "query_descriptors_batch": "long",
     "get_process_details": "long",
+    "inspect_provider": "long",
     "get_flow_providers": "long",
     "validate_providers_batch": "long",
     "preflight_import_lci": "long",
