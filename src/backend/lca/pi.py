@@ -27,7 +27,7 @@ from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
-from . import access, calculations, mapping_receipts
+from . import calculations, mapping_receipts
 from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
@@ -162,11 +162,6 @@ def launch_spec(
         "exposure": "direct",
     }
     handoffs = "、".join(k for k in ("send", "deliver", "pause") if k in actions)
-    hint = (
-        "已有结果或缺少权限时，可用 send 转交证据编号和待核问题。"
-        if "send" in actions
-        else ""
-    )
     policy = {
         "node": spec["node_id"],
         "agent": actor,
@@ -177,8 +172,8 @@ def launch_spec(
         "timeout_min": 60,
         "max_rejections": 6,
         "require_submit": True,
-        "nudge_text": f"本轮尚无接收回执。请检查当前进展，决定如何继续。结束动作仅限 {handoffs}。",
-        "budget_hint": f"{hint}请保留必要的收尾时间，可用的结束操作为 {handoffs}。",
+        "nudge_text": f"本轮尚无接收回执，可用的结束操作为  {handoffs}。",
+        "budget_hint": f"可用的结束操作为 {handoffs}。",
         "same_tool_limit": 4,
     }
     prompt = cfg["prompt"]
@@ -200,7 +195,6 @@ def launch_spec(
         ],
         turn_context={
             "engine": "lca",
-            "access_denials": access.denial_catalog(spec, actor),
             "settle": policy,
             "workspace_root": str(control.project.path),
         },
@@ -243,9 +237,9 @@ def _verified_receipt(control: Control, tool: str, result: object) -> str | None
         "mcp__calculation__convert",
     }:
         return None
-    if access.normalize(tool) not in control.spec["agents"][control.actor].get(
-        "tools", []
-    ):
+    if tool.removeprefix("mcp__").replace("__", ".") not in control.spec["agents"][
+        control.actor
+    ].get("tools", []):
         return None
     project, run = control.project, control.spec["run_id"]
     try:
@@ -326,22 +320,14 @@ def run_pi(
                 if pair and pair[1] == tool and not event.get("is_error"):
                     if rid := _verified_receipt(control, tool, event.get("result")):
                         receipts[rid] = None
-                # The SDK can reject a call before MCP runs. Keep its original
-                # result and record only known, ungranted operations separately.
-                access_event = {}
-                if (
-                    pair
-                    and pair[1] == tool
-                    and event.get("is_error")
-                    and tool not in launch.permission_policy.allowed_tools
-                    and tool in launch.turn_context.get("access_denials", {})
-                ):
-                    access_event["blocked_contacts"] = access.check(
-                        control.spec, control.actor, tool
-                    )["contacts"]
                 audit(
                     "tool_result",
-                    **access_event,
+                    blocked=bool(
+                        pair
+                        and pair[1] == tool
+                        and event.get("is_error")
+                        and tool not in launch.permission_policy.allowed_tools
+                    ),
                     call_id=pair[0] if pair else None,
                     provider_call_id=provider_id,
                     tool=tool,

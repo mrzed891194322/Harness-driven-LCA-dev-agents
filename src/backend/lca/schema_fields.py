@@ -22,9 +22,7 @@ def object_path(path: str) -> str:
     for part in path.removeprefix("$.").split("."):
         match = re.fullmatch(r"([\w-]+)(?:\[(0|[1-9][0-9]*|)\])?", part)
         if not match:
-            raise ValueError(
-                "请用点分字段或 JSON Pointer。数组已有行用 [序号]，预览新行用 []。"
-            )
+            raise ValueError("路径须用点分字段或 JSON Pointer。")
         parts.append(match[1])
         if match[2] is not None:
             parts.append(match[2] or "-")
@@ -66,7 +64,7 @@ class _View:
             if not isinstance(node, (dict, list)):
                 return
             if id(node) in stack or len(stack) > 96:
-                raise ValueError("不支持递归或过深的 Schema。" + _UNSUPPORTED)
+                raise ValueError("不支持递归或过深的 Schema。")
             if id(node) in seen:
                 return
             seen.add(id(node))
@@ -345,7 +343,7 @@ def find_fields(schema: dict, field: str) -> dict:
     return dict(
         matches=found,
         limited=len(found) >= 40 or len(seen) >= 4096,
-        hint="仅供定位。/- 表示数组元素模板。查看已有行请将 - 替换为从 0 开始的实际位置，再按对象路径检查必填、条件与只读限制。",
+        hint="/- 表示数组元素模板，已有行请用从 0 开始的下标。",
     )
 
 

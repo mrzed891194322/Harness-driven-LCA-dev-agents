@@ -298,8 +298,8 @@ def test_unlisted_mcp_calls_and_budget_recovery_in_pi(tmp_path, job, monkeypatch
     assert len(requests) == len(calls)
     for index in (2, 3):
         text = requests[index]["messages"][-1]["content"]
-        assert "无权限" in text and "owner" in text
-    assert "check_access" in str(requests[4]["messages"][-2])
+        assert text == "当前角色无权限。"
+    assert requests[4]["messages"][-2]["content"] == "当前角色无权限。"
     assert "连续" in str(requests[4]["messages"][-1])
     assert "1 次" in str(requests[5]["messages"][-1])
     assert "max_turns" in str(requests[6]["messages"][-1])

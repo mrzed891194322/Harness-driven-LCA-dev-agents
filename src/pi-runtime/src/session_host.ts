@@ -32,7 +32,7 @@ import {
   runProviderLogout,
 } from "./auth_login.js";
 import { currentPeer, emitEvent, listPeers } from "./protocol.js";
-import { ActivityRelay, isHandoffTool, validationDiagnostic } from "./activity.js";
+import { ActivityRelay, isHandoffTool, modelDiagnostic } from "./activity.js";
 import { shutdownPiSession } from "./lifecycle.js";
 import { PathGuard, type GuardRecord } from "./path_guard.js";
 import {
@@ -399,12 +399,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   const roleTools = spec.turn_context.engine === "lca"
     ? new Set(spec.permission_policy.allowed_tools)
     : null;
-  const accessAdvice = (toolName: string): string => {
-    const hints = spec.turn_context.access_denials as Record<string, unknown> | undefined;
-    const known = hints?.[toolName];
-    return typeof known === "string" ? known :
-      "当前角色无此操作权限或工具名有误。请用 check_access(operation) 核对名称及可协助的联系人。";
-  };
+  const accessDenied = "当前角色无权限。";
   const settlePolicy = settlePolicyOf(spec.turn_context);
   const settle = settlePolicy ? new SettleGuard(settlePolicy) : null;
   const secrets = knownSecrets(spec);
@@ -426,11 +421,11 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
         pi.on("tool_call", (event, ctx) => {
           // MCP reconnects may register additional operations after session setup.
           if (roleTools && !roleTools.has(event.toolName)) {
-            return { block: true, reason: accessAdvice(event.toolName) };
+            return { block: true, reason: accessDenied };
           }
           if (roleTools && event.toolName === "mcp__file_reader__pdf_render" &&
               !model.input?.includes("image")) {
-            return { block: true, reason: "当前模型未声明图片输入能力。请用 pdf_read 核对文字，缺图内数据时记录页码并请求补证。" };
+            return { block: true, reason: "当前模型未声明图片输入能力。" };
           }
           const input = event.input as Record<string, unknown>;
           const pathBlock = guard.onToolCall(event.toolName, input);
@@ -444,13 +439,12 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           pi.on("context", (event) => ({
             messages: event.messages.map(message => {
               if (message.role !== "toolResult" || !message.isError) return message;
-              // The SDK can reject an unlisted call before tool_call. Give the model
-              // the same advice without registering that tool or changing its audit log.
+              // The SDK may reject unlisted tools before tool_call.
               if (message.toolName.startsWith("mcp__") && !roleTools.has(message.toolName)) {
-                return { ...message, content: [{ type: "text" as const, text: accessAdvice(message.toolName) }] };
+                return { ...message, content: [{ type: "text" as const, text: accessDenied }] };
               }
               return { ...message, content: message.content.map(part =>
-                part.type === "text" ? { ...part, text: validationDiagnostic(part.text) } : part
+                part.type === "text" ? { ...part, text: modelDiagnostic(part.text) } : part
               ) };
             }),
           }));

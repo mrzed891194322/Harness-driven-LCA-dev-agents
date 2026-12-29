@@ -118,19 +118,21 @@ function safeJson(value: unknown): string {
 }
 
 /** Pi's argument validator repeats the entire patch on errors. Keep the diagnostic only. */
-export function validationDiagnostic(text: string): string {
+function validationDiagnostic(text: string): string {
   if (!text.startsWith("Validation failed for tool ")) return text;
-  const reason = text.split("\n\nReceived arguments:", 1)[0].slice(0, 1600);
-  if (reason.includes("harness_control__edit")) {
-    return reason + '\n请按 JSON Patch 提交 changes，每项只用 op、path 和 value。';
-  }
-  if (reason.includes("harness_control__send")) {
-    return reason + '\n请写明接收人和要处理的具体问题。';
-  }
-  return reason;
+  return "参数不符合工具定义。";
 }
 
-/** Keep the tool response the model saw. Omit provider internals and binary attachments. */
+/** Show the error sentence to the model, keeping the original code in the audit. */
+export function modelDiagnostic(text: string): string {
+  const result = parseAuditText(text);
+  if (result && typeof result === "object" && "error" in result && typeof result.error === "string") {
+    return result.error;
+  }
+  return validationDiagnostic(text);
+}
+
+/** Omit provider internals and binary attachments from the audit. */
 function auditResult(result: any, isError: boolean): unknown {
   if (!Array.isArray(result?.content)) {
     const value = typeof result === "string" ? result : result?.message ?? null;

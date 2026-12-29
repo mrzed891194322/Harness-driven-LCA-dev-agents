@@ -11,9 +11,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from . import (
-    access,
     calculations,
-    handoff,
     mapping_actions,
     mapping_receipts,
     shared_notes,
@@ -86,21 +84,10 @@ def descriptors(spec: dict, actor: str) -> dict:
         else {}
     )
     tools = {
-        "check_access": (
-            "只查询操作权限与有权限的直接联系人，不执行。operation 如 deliver、edit、calculation.convert。",
-            {
-                **_object(operation={**_TEXT, "maxLength": 160}),
-                "required": ["operation"],
-            },
-        ),
         "read": (
-            "read() 读当前稿。input 选只读输入，source 选非 PDF 资料。"
-            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。仅主稿可传 revision，读 input、source 时省略。"
-            + (
-                "用 provider_receipt_id 或 calculation_id 只读本轮对应回执。"
-                if is_mapping
-                else ""
-            ),
+            "读取主稿、输入或资料，支持按行和分页读取。"
+            if not is_mapping
+            else "读取主稿、输入、资料或本轮回执，支持按行和分页读取。",
             _object(
                 source=_choice(aliases),
                 input=_choice(list(spec.get("inputs", {}))),
@@ -112,7 +99,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             ),
         ),
         "inspect_schema": (
-            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。也可传点分路径，用 [] 预览新增行。可只传 field=字段名 查所在对象，无需路径。长结果用 next_offset 续读。",
+            "按 path 查看结构或按 field 查字段，可用 values 预览约束。",
             _object(
                 path={"type": "string"}, field=_TEXT, values={"type": "object"}, **_PAGE
             ),
@@ -125,7 +112,7 @@ def descriptors(spec: dict, actor: str) -> dict:
     }
     if role.get("review"):
         tools["review"] = (
-            "读取主稿后登记复核意见。item_ids 留空时针对整稿，note 说明核查依据与范围。意见绑定所读修订，不交卷。",
+            "登记所读版本的复核结论和依据，省略 item_ids 时针对整稿。",
             {
                 **_object(
                     verdict=_choice(["checked", "disputed", "uncertain"]),
@@ -148,8 +135,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             )
     if role.get("write"):
         tools["edit"] = (
-            "先 read() 当前稿。可传 path 与 fields 局部填写对象，字段由 inspect_schema(path) 查看。"
-            "或只传 changes 执行 JSON Patch (add、replace、remove)，不混用。保留已有记录和依据。",
+            "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。",
             _object(
                 path={"type": "string"},
                 fields={"type": "object", "minProperties": 1},
@@ -160,12 +146,12 @@ def descriptors(spec: dict, actor: str) -> dict:
     note_id = {"type": "string", "pattern": shared_notes.ID_PATTERN}
     if "read" in sharing:
         tools["shared_read"] = (
-            "只读本任务的共享临时记录。不传编号列出文件，传 note_id 读正文，长内容用 next_offset 续读。不是已核验证据。",
+            "列出临时文件或按 note_id 读取。",
             _object(note_id=note_id, **_PAGE),
         )
     if "write" in sharing:
         tools["shared_write"] = (
-            "在本任务共享区新建文本、CSV、JSON 或 Markdown。不得覆盖或执行。只放所有共享岗位可见的内容。返回 note_id。",
+            "新建共享临时文件并返回 note_id。",
             {
                 **_object(
                     name={**_TEXT, "maxLength": shared_notes.MAX_NAME},
@@ -175,45 +161,19 @@ def descriptors(spec: dict, actor: str) -> dict:
             },
         )
     if role.get("contacts"):
-        readable = any(
-            "read" in spec["agents"][other].get("shared_notes", [])
-            for other in role["contacts"]
-        )
-        extras = {}
-        if "read" in sharing and readable:
-            extras["note_ids"] = {**_IDS, "items": note_id, "maxItems": 8}
-        if receipt_arg:
-            extras["receipt_ids"] = {
-                **_IDS,
-                "items": {
-                    "type": "string",
-                    "pattern": "^(calc|provider)_[0-9a-f]{24}$",
-                },
-                "maxItems": 32,
-            }
-        message = {**_MESSAGE}
-        if readable and "write" in sharing:
-            message["maxLength"] = shared_notes.MAX_CHARS
         tools["send"] = (
-            "向联系人发简要问题或结论，结束本回合。可附已有行或回执等引用，交接不改变授权。"
-            + (
-                "超过 4000 字的消息自动存共享区，接收人须有共享读取权。"
-                if message["maxLength"] > 4000
-                else ""
-            ),
+            "发送不超过 4000 字符的消息并结束本回合。",
             {
                 **_object(
                     to={"type": "string", "enum": role["contacts"]},
-                    message=message,
-                    item_ids={**_IDS, "maxItems": 32},
-                    **extras,
+                    message={"type": "string", "minLength": 2},
                 ),
                 "required": ["to", "message"],
             },
         )
     if actor == spec["delivery"]["by"]:
         tools["deliver"] = (
-            "无参提交当前主文件。接收后完成本节点。拒收时查看错误并自行决定怎样继续。",
+            "提交当前主稿。",
             _object(),
         )
     return {
@@ -305,26 +265,28 @@ class Control:
             folder, data, records if records is not None else {}
         )
 
+    @staticmethod
+    def denied() -> dict:
+        return {"ok": False, "code": "permission_denied", "error": "当前角色无权限。"}
+
     def call(self, name: str, /, **args) -> dict:
         if self.submission.exists() or (self.turn / "closed").exists():
             return {"ok": False, "error": "当前回合已结束。"}
         try:
             if name not in self.tools:
-                denial = access.check(self.spec, self.actor, name)
-                if denial["allowed"]:
-                    # A business grant must still use its own server, never a control proxy.
-                    return {"ok": False, "error": "请使用该操作所属的已授权工具服务。"}
-                return {"ok": False, **denial}
+                return self.denied()
             error = next(
                 Draft202012Validator(self.tools[name]["inputSchema"]).iter_errors(args),
                 None,
             )
             if error:
+                if name == "send" and error.validator == "enum":
+                    return self.denied()
                 if name == "read" and error.validator == "enum":
                     raise ValueError(
-                        f"{error.json_path} 未绑定。请使用完整编号，可选 {error.validator_value[:12]}"
+                        f"{error.json_path} 未绑定，可选 {error.validator_value[:12]}。"
                     )
-                raise ValueError(f"{error.json_path}: {error.message[:350]}")
+                raise ValueError(f"{error.json_path} 参数不符合工具定义。")
             result = self._invoke(name, args)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             result = {"ok": False, "error": str(exc)[:750]}
@@ -411,11 +373,6 @@ class Control:
 
     def _invoke(self, name: str, args: dict) -> dict:
         key, owner = self.spec["key"], self.spec["owner"]
-        if name == "check_access":
-            return {
-                "ok": True,
-                **access.query(self.spec, self.actor, args["operation"]),
-            }
         if name == "shared_write":
             return shared_notes.write(self.project, self.spec, self.actor, **args)
         if name == "shared_read":
@@ -486,8 +443,13 @@ class Control:
             return {"ok": True, "revision": self.revision}
         if name in ("send", "pause", "review"):
             field = {"send": "message", "pause": "reason", "review": "note"}[name]
+            # Check here instead of SDK pre-validation, which would echo the text.
+            if name == "send" and len(args[field]) > 4000:
+                raise ValueError(
+                    "消息超过 4000 字符，请将正文写入临时文件，send 只发文件编号。"
+                )
             if sum(c.isalnum() for c in args[field]) < 2:
-                raise ValueError("说明过短或只有符号。请写明任务、对象和问题。")
+                raise ValueError("说明过短或只有符号。")
         if name == "review":
             if self.revision is None:
                 raise ValueError("请先读取本次复核的主稿。")
@@ -515,15 +477,13 @@ class Control:
                 return {"ok": False, "accepted": False, "errors": receipt["errors"]}
             action["receipt"] = receipt
         elif name in {"send", "pause"}:
-            if name == "send":
-                args = handoff.prepare(self, args)
-            if not fits({"ok": True, "accepted": True, **action, **args}):
-                raise ValueError("说明过长，请缩短说明后重试。")
             action.update(args)
         else:
             raise ValueError("不支持的操作。")
         # Pi observes this path, even before returning from a tool call. Publish last.
         atomic_json(self.submission, action)
+        if name in {"send", "pause"}:
+            return {"ok": True, "accepted": True}
         return {"ok": True, "accepted": True, **action}
 
 

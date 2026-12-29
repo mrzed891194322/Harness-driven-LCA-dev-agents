@@ -2,7 +2,6 @@
 
 import pytest
 
-from backend.lca.access import denial_catalog, permission_hint
 from backend.lca.control import Control
 from tests.test_mapping_actions import ALT, PRIMARY, compute, ok
 
@@ -77,34 +76,19 @@ def selection(**extra):
         "mcp__harness_control__edit",
     ],
 )
-def test_no_permission_names_only_allowed_contacts(workers, name):
+def test_no_permission_has_one_reply_for_any_role_or_operation(workers, name):
     c = workers["catalog"]
-    before = ok(c, "read")
-    result = c.call(name, actor="author", replace=True)
-    assert (
-        not result["ok"]
-        and result["code"] == "permission_denied"
-        and "无权限" in result["error"]
-    )
-    assert not c.submission.exists() and ok(c, "read") == before
-    check = ok(c, "check_access", operation=name)
-    assert not check["allowed"] and check["contacts"] == result["contacts"]
-    assert "other" not in check["contacts"]
-    if name.endswith("convert"):
-        assert check["contacts"] == ["author", "reader"]
-        assert "send" in result["error"]
-    if name == "deliver":
-        assert check["contacts"] == ["author"]
-        assert (
-            "author" in denial_catalog(c.spec, c.actor)["mcp__harness_control__deliver"]
-        )
-    assert "other" not in permission_hint(c.spec, c.actor)
+    assert c.call(name) == {
+        "ok": False,
+        "code": "permission_denied",
+        "error": "当前角色无权限。",
+    }
+    assert not c.submission.exists()
 
 
 def test_no_indirect_suggestion_or_new_tool_grant(workers):
     c = workers["author"]
-    assert ok(c, "check_access", operation="calculation.convert")["allowed"]
-    assert ok(c, "check_access", operation="review")["contacts"] == []
+    assert "check_access" not in c.tools
     assert not c.call("calculation.convert", quantity=1)["ok"]
     assert "map_item" not in c.tools
     assert not c.call("send", to="reader", message="check")["ok"]

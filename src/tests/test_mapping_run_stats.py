@@ -29,7 +29,16 @@ def journal(tmp_path):
 
 
 def call(
-    j, id_, tool, result, *, turn="a", server="harness_control", ok=True, repeat=False
+    j,
+    id_,
+    tool,
+    result,
+    *,
+    turn="a",
+    server="harness_control",
+    ok=True,
+    repeat=False,
+    **flags,
 ):
     meta = dict(
         turn_id=turn,
@@ -40,7 +49,7 @@ def call(
     for _ in range(2 if repeat else 1):
         j.append("tool_call", **meta, args={"secret": SECRET})
         if result is not None:
-            j.append("tool_result", **meta, ok=ok, result=result)
+            j.append("tool_result", **meta, ok=ok, result=result, **flags)
 
 
 def test_statistics_match_host_journal_after_real_validation(tmp_path):
@@ -148,6 +157,8 @@ def test_unknown_results_do_not_turn_into_zero(journal, tmp_path):
     assert row["缺少返回数"] == 1
     assert row["预检失败数"] == row["交卷拒收数"] == "unknown"
     assert row["成功供方回执数"] == row["交卷失败数"] == "unknown"
+    assert row["未授权工具拦截数"] == row["工具明确拒权数"] == "unknown"
+    assert row["主稿自动读取数"] == row["自动单位换算数"] == "unknown"
     assert row["预检调用数"] == row["交卷调用数"] == 1
 
 
@@ -196,21 +207,22 @@ def test_rejects_linked_journal(journal, tmp_path):
 
 
 def test_mapping_action_and_return_are_counted_once(journal, tmp_path):
-    call(
-        journal,
-        "a",
-        "check_access",
-        {"ok": True, "allowed": False, "code": "permission_denied"},
-    )
     call(journal, "b", "map_candidates", {"ok": True})
     call(
-        journal, "c", "map_select", {"ok": False, "code": "permission_denied"}, ok=False
+        journal,
+        "c",
+        "map_select",
+        {"ok": False, "code": "permission_denied"},
+        ok=False,
+        repeat=True,
     )
     call(
         journal,
         "d",
         "map_select",
-        {"ok": True, "auto_conversion": "calc_" + "2" * 24},
+        json.dumps(
+            {"ok": True, "auto_read": True, "auto_conversion": "calc_" + "2" * 24}
+        ),
         repeat=True,
     )
     call(journal, "e", "send", {"ok": True, "accepted": True})
@@ -222,5 +234,24 @@ def test_mapping_action_and_return_are_counted_once(journal, tmp_path):
     assert (
         row["自动单位换算数"] == row["工具明确拒权数"] == row["map_select失败数"] == 1
     )
-    assert row["map_candidates调用数"] == row["check_access调用数"] == 1
+    assert row["map_candidates调用数"] == row["主稿自动读取数"] == 1
     assert row["map_select调用数"] == 2
+    assert row["未授权工具拦截数"] == 0
+
+
+def test_block_and_manual_sharing_count_only_observed_actions(journal, tmp_path):
+    call(journal, "a", "edit", "无权限。", ok=False, blocked=True, repeat=True)
+    call(journal, "b", "send", {"ok": False, "accepted": False})
+    call(journal, "c", "shared_write", {"ok": True, "note_id": SECRET})
+    call(journal, "d", "send", {"ok": True, "accepted": True})
+    journal.append("turn", agent="search", turn_id="b")
+    call(journal, "a", "shared_read", {"ok": True, "text": SECRET}, turn="b")
+    journal.append("run_end", status="paused")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["未授权工具拦截数"] == row["编辑失败数"] == 1
+    assert row["工具明确拒权数"] == 0
+    assert row["主动交接调用数"] == 2 and row["主动交接失败数"] == 1
+    assert row["共享新建调用数"] == row["共享读取调用数"] == 1
+    assert row["共享新建失败数"] == row["共享读取失败数"] == 0
+    assert not any("转交" in field or "转存" in field for field in row)
+    assert SECRET not in str(row)

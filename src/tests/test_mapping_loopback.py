@@ -34,11 +34,7 @@ def _loopback(calls, requests):
                 else ("pause", {"reason": "unexpected request"})
             )
             if callable(args):
-                args = args(
-                    json.loads(body["messages"][-1]["content"])
-                    if body["messages"][-1]["role"] == "tool"
-                    else {}
-                )
+                args = args(body["messages"][-1]["content"])
             fn = {"name": CONTROL + op, "arguments": json.dumps(args)}
             delta = {
                 "role": "assistant",
@@ -131,13 +127,24 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
             "map_candidates",
             dict(id="ink", alternatives=[dict(receipt=RECEIPT, reason="ink supplier")]),
         ),
-        ("check_access", dict(operation="map_select")),
-        (
-            "send",
-            lambda prior: dict(
-                to=prior["contacts"][0], message="ink candidate " + RECEIPT
-            ),
-        ),
+    ]
+    handoff = len(calls)
+    if long_return:
+        comparison = "comparisons " * 420 + "full ending"
+
+        def note_id(content):
+            return re.search(r"note_[0-9a-f]{24}", str(content))[0]
+
+        calls += [
+            ("deliver", {}),
+            ("send", dict(to="editor", message=comparison)),
+            ("shared_write", dict(name="comparison.txt", text=comparison)),
+            ("send", lambda saved: dict(to="editor", message=note_id(saved))),
+            ("shared_read", lambda prompt: dict(note_id=note_id(prompt))),
+        ]
+    else:
+        calls.append(("send", dict(to="editor", message="ink candidate " + RECEIPT)))
+    calls += [
         ("read", {}),
         (
             "map_select",
@@ -154,26 +161,6 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
         ("map_summary", dict(database_status="available")),
         ("deliver", {}),
     ]
-    if long_return:
-        # The SDK rejects an ungranted operation. The helper may then
-        # voluntarily return an existing row with a long comparison attached.
-        def note_from_prompt(_prior):
-            text = json.dumps(requests[-1]["messages"])
-            return {"note_id": re.search(r"note_[0-9a-f]{24}", text)[0]}
-
-        calls[8:9] = [
-            ("deliver", {}),
-            (
-                "send",
-                dict(
-                    to="editor",
-                    message="comparisons " * 420 + "full ending",
-                    item_ids=["ink"],
-                    receipt_ids=[RECEIPT],
-                ),
-            ),
-            ("shared_read", note_from_prompt),
-        ]
     requests = []
     with _loopback(calls, requests) as server:
         endpoint = f"http://127.0.0.1:{server.server_port}/v1"
@@ -228,35 +215,30 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
     ]
     assert len(requests) == len(calls)
     assert [e["tool"] for e in results] == [CONTROL + op for op, _ in calls]
+    failures = [i for i, e in enumerate(results) if not e["ok"]]
+    assert failures == ([handoff, handoff + 1] if long_return else [])
     if long_return:
-        assert not results[8]["ok"] and results[8]["blocked_contacts"] == ["editor"]
-        assert "无权限" in requests[9]["messages"][-1]["content"]
-        assert results[9]["result"]["note_id"] == results[10]["result"]["note_id"]
-        assert results[10]["result"]["text"].endswith("full ending")
-        from scripts.mapping_run_stats import summarize
-
-        stats = summarize(tmp_path, "offline", state["id"])
-        for field in (
-            "长消息转存数",
-            "附引用交接数",
-            "未授权工具拦截数",
-            "无权查询后同回合转交数",
-            "拒权后同回合转交数",
-            "共享读取调用数",
-        ):
-            assert stats[field] == 1, (field, stats)
-        assert stats["预算回交数"] == 0
-        assert all(e["ok"] for n, e in enumerate(results) if n != 8)
-    else:
-        assert all(e["ok"] for e in results)
-    grant = results[7]["result"]
-    assert grant["allowed"] is False and grant["contacts"] == ["editor"]
-    assert "无权限" in grant["error"] and grant["code"] == "permission_denied"
-    exposed = {tool["function"]["name"] for tool in requests[7]["tools"]}
+        assert "当前角色无权限。" == requests[handoff + 1]["messages"][-1]["content"]
+        assert (
+            "消息超过 4000 字符，请将正文写入临时文件，send 只发文件编号。"
+            == requests[handoff + 2]["messages"][-1]["content"]
+        )
+        saved, sent, read = results[handoff + 2 : handoff + 5]
+        assert saved["agent"] == sent["agent"] == "search"
+        assert saved["result"]["index"] == 1  # No automatic save on failure.
+        _, reply = [e for e in events if e["type"] == "send"]
+        assert reply["message"] == saved["result"]["note_id"]
+        assert read["agent"] == "editor"
+        assert read["result"]["note_id"] == saved["result"]["note_id"]
+        assert comparison in requests[handoff + 5]["messages"][-1]["content"]
+    exposed = {
+        t["function"]["name"]: t["function"]["parameters"]["properties"]
+        for t in requests[handoff]["tools"]
+    }
+    assert set(exposed[CONTROL + "send"]) == {"to", "message"}
     assert CONTROL + "map_candidates" in exposed
-    assert not exposed.intersection(
-        {CONTROL + t for t in ("edit", "map_select", "map_record", "deliver")}
-    )
+    for op in ("check_access", "edit", "map_select", "map_record", "deliver"):
+        assert CONTROL + op not in exposed
     assert "mcp__calculation__convert" not in exposed
     doc = job.p.version("mapping", "v1")
     (row,) = doc["data"]["items"]

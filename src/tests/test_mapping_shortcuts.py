@@ -53,14 +53,14 @@ def test_offer_does_not_guess_or_create_rows(author, tmp_path):
     offer = dict(id="1", receipt=PRIMARY, reason="checked mass basis")
     empty = ok(search, "read")
     reply = search.call("map_candidates", **offer)
-    assert not reply["ok"] and reply["choices"] == [] and "send" in reply["error"]
+    assert not reply["ok"] and reply["error"] == "找不到对应的映射行。"
     assert ok(search, "read") == empty
     record(author)
     before = ok(search, "read")
     for key in ("1", "jar contents", "plant"):
         reply = search.call("map_candidates", **{**offer, "id": key})
         assert reply["code"] == "mapping_row_missing"
-        assert reply["choices"] == [dict(id="filled", flow="jar contents")]
+        assert reply["error"] == "找不到对应的映射行。" and "choices" not in reply
     assert ok(search, "read") == before
     offer["id"] = "filled"
     assert not search.call(

@@ -55,81 +55,56 @@ def record(c):
     )
 
 
-def test_read_permissions_query_does_not_authorise_or_guess(roles):
+def test_grants_do_not_expose_an_operation_or_contact_directory(roles):
+    for c in roles.values():
+        assert "check_access" not in c.tools
+        assert set(c.tools["send"]["inputSchema"]["properties"]) == {"to", "message"}
     s = roles["sourcing"]
-    assert not s.call("map.select", id="guess")["ok"]
-    ans = ok(s, "check_access", operation="map.select")
-    assert (
-        ans["contacts"] == ["editor"]
-        and ans["resolved_as"] == "map_select"
-        and not ans["allowed"]
-    )
-    assert ok(s, "check_access", operation="read(provider_receipt_id)")["allowed"]
-    assert not s.call("read(provider_receipt_id)")["ok"]
-    assert not s.call("read", provider_receipt_id="provider_" + "7" * 24)["ok"]
-    invalid = ok(s, "check_access", operation="map_slect")
-    assert (
-        invalid["code"] == "unknown_operation"
-        and not invalid["contacts"]
-        and "map_select" in invalid["suggestions"]
-    )
-    assert ok(s, "check_access", operation="editor")["code"] == "contact_name"
-    assert ok(roles["editor"], "check_access", operation="lookup")["contacts"] == [
-        "sourcing"
-    ]
-    assert not s.call("deliver")["ok"] and not s.submission.exists()
+    for name in ("deliver", "map.select", "map_slect", "editor", "check_access"):
+        assert s.call(name) == {
+            "ok": False,
+            "code": "permission_denied",
+            "error": "当前角色无权限。",
+        }
+    assert s.call("send", to="reviewer", message="please review") == s.denied()
+    assert not s.submission.exists()
 
 
-def test_send_spills_only_to_readers_and_brings_valid_references(roles):
+def test_send_requires_explicit_temp_file_for_long_text(roles):
     s, e, r = roles["sourcing"], roles["editor"], roles["reviewer"]
     created = record(e)
     assert created["auto_read"]
     assert not e.call("deliver")["ok"]
     assert not e.call("edit", path="", fields={"gaps": ["unknown"]})["ok"]
-    item = ok(
-        s, "shared_write", name="unit-check.csv", text="candidate,unit\nreading,g"
-    )
-    note = item["note_id"]
+    message = "核" * 4001
+    for target in ("editor", "restricted"):
+        assert s.call("send", to=target, message=message) == {
+            "ok": False,
+            "error": "消息超过 4000 字符，请将正文写入临时文件，send 只发文件编号。",
+        }
+    for key in ("item_ids", "receipt_ids", "note_ids"):
+        assert not s.call("send", to="editor", message="text", **{key: ["id"]})["ok"]
+    assert not s.submission.exists()
+    assert ok(r, "shared_read")["total"] == 0
+    assert message not in s.rejections.read_text()
     assert not r.call("shared_write", name="b", text="more")["ok"]
     assert not r.call("edit", changes=[])["ok"] and not r.call("run_python")["ok"]
+    note = ok(s, "shared_write", name="comparison.txt", text=message)["note_id"]
     assert not roles["restricted"].call("shared_read", note_id=note)["ok"]
-    assert not s.call("send", to="restricted", note_ids=[note], message="review notes")[
-        "ok"
-    ]
-    message = "温度换算核查\n" * 1100 + "end"
-    assert not s.call("send", to="restricted", message=message)["ok"]
-    for args in [
-        dict(item_ids=["wrong"]),
-        dict(receipt_ids=["provider_" + "1" * 24]),
-        dict(note_ids=["note_" + "1" * 24]),
-    ]:
-        assert not s.call("send", to="editor", message=message, **args)["ok"]
+    assert ok(s, "send", to="editor", message=note) == {"ok": True, "accepted": True}
+    assert ok(e, "shared_read", note_id=note)["text"] == message
     assert ok(r, "shared_read")["total"] == 1
-    out = ok(
-        s,
-        "send",
-        to="editor",
-        message=message,
-        note_ids=[note],
-        item_ids=["load"],
-        receipt_ids=[ALT],
-    )
-    assert out["accepted"] and all(
-        x in out["message"] for x in [note, ALT, "load", out["note_id"]]
-    )
-    assert ok(e, "shared_read", note_id=note)["text"].startswith("candidate")
-    assert ok(r, "shared_read")["total"] == 2
-    chunks = []
-    offset = 0
-    while offset is not None:
-        page = ok(e, "shared_read", note_id=out["note_id"], offset=offset)
-        chunks.append(page["text"])
-        offset = page["next_offset"]
-    assert "".join(chunks) == message
     assert not e.call("deliver")["ok"]
     assert ok(e, "read")["revision"] == created["revision"]
     assert ok(e, "map_summary")["ready"] == 0
     assert not ok(e, "deliver")["receipt"]["accounting"]
+
+
+def test_send_accepts_4000_characters_without_file_or_echo(roles):
+    s = roles["sourcing"]
+    text = "核😀" * 2000
+    assert ok(s, "send", to="editor", message=text) == {"ok": True, "accepted": True}
+    assert ok(roles["editor"], "shared_read")["total"] == 0
 
 
 def test_auto_read_does_not_refresh_stale_writer_or_overwrite(roles):

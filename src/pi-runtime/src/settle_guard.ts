@@ -257,8 +257,8 @@ export class SettleGuard {
     this.warnedBudget ||= nearEnd;
     this.warnedFailures ||= stalled;
     this.note("budget_hint", nearEnd ? "low_budget" : "tool_errors", { phase: "soft" });
-    const why = stalled ? "工具连续多次失败，请核对权限和参数，避免重复尝试。" : "";
-    return `${why}当前角色本回合最多还可请求模型 ${remaining} 次。${this.policy.budget_hint}`;
+    const why = stalled ? "工具连续多次失败，" : "";
+    return `${why}本回合最多还可请求模型 ${remaining} 次，${this.policy.budget_hint}`;
   }
 
   /** agent_before_settle handler body. */

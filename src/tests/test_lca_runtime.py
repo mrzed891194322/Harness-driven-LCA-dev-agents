@@ -186,7 +186,6 @@ def test_launch_scope_and_business_tools(tmp_path, task):
             "validate",
             "pause",
             "send",
-            "check_access",
         ]
     }
     assert "deliver" not in launch.turn_context["settle"]["nudge_text"]
@@ -525,7 +524,10 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert "%PDF-" not in str(events)
     assert str(raw) not in str(turns)
     assert not results[3]["ok"] and "图片输入能力" in str(results[3]["result"])
-    assert not results[4]["ok"] and results[5]["result"]["message"] == "核对原始资料"
+    assert not results[4]["ok"] and results[5]["result"] == {
+        "ok": True,
+        "accepted": True,
+    }
     assert [e["message"] for e in events if e["event"] == "send"] == [
         "核对原始资料",
         "请处理计量单位",
@@ -594,7 +596,6 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
                 "inspect_schema",
                 "validate",
                 "pause",
-                "check_access",
             )
         ),
     }

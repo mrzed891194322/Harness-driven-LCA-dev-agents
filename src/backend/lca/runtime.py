@@ -10,7 +10,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from . import access, annotations
+from . import annotations
 from .control import Control, descriptors, source_catalog
 from .pi import BudgetStop, run_pi
 from .storage import Project, atomic_json, load_json, safe_id
@@ -68,13 +68,7 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
                 "图表先用 pdf_render(source,page) 确认子图和工况，小字用 region=[左,上,右,下] 局部放大，"
                 "坐标按可见整页左上角起算，范围 0 到 1。保留 region_ref。模型不能读图时注明页码与缺口，必要时请求人工补充。"
             )
-    prompt.extend(
-        (
-            access.permission_hint(spec, actor),
-            json.dumps(context, ensure_ascii=False),
-            message,
-        )
-    )
+    prompt.extend((json.dumps(context, ensure_ascii=False), message))
     return "\n".join(prompt)
 
 
@@ -308,11 +302,6 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                 "agent": actor,
                 "to": action["to"],
                 "message": action["message"],
-                **{
-                    k: action[k]
-                    for k in ("note_id", "note_ids", "item_ids", "receipt_ids")
-                    if k in action
-                },
             }
         )
         return {

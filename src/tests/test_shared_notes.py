@@ -29,11 +29,10 @@ def node(tmp_path):
 
 def test_pages_keep_complete_handoff_without_model_receipt_truncation(node):
     msg = '候选\n"长文本"😀' * 7000 + "保留末尾。"
-    result = notes.handoff(*node, "catalog", msg)
+    result = notes.write(*node, "catalog", name="comparison.txt", text=msg)
     key = result["note_id"]
     assert re.fullmatch(notes.ID_PATTERN, key)
-    assert f'shared_read(note_id="{key}")' in result["message"]
-    assert "保留末尾" not in result["message"] and fits(result)
+    assert "message" not in result and fits(result)
     assert "候选" not in notes.read(*node)["notes"][0]["name"]
     offset = 0
     pieces = []
