@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, agentOperations, draftKey, hasStandardInput, initialPlan, inputChoices, planNodes, plansForNode, planTitle,
+  activePlan, agentOperations, decidePanelTarget, draftKey, hasStandardInput, initialPlan, inputChoices, isPanelProject,
+  newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
   restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
 } from "./workspace.ts";
@@ -47,13 +48,89 @@ test("agent operations reflect mounted controls and the final preview without wr
   assert.deepEqual(agentOperations({ contacts: ["another"], tools: [], write: ["draft"] }), []);
 });
 
-test("a workflow, mode, project or baseline change gets a separate draft", () => {
+test("a workflow, mode or baseline change gets a separate draft, independent of any project", () => {
   const keys = [
-    draftKey("p", "w", "new"), draftKey("p", "w", "revise"),
-    draftKey("p", "w", "revise", "v1"), draftKey("p", "w", "revise", "v2"),
-    draftKey("p2", "w", "new"), draftKey("p", "x", "new"),
+    draftKey("w", "new"), draftKey("w", "revise"),
+    draftKey("w", "revise", "v1"), draftKey("w", "revise", "v2"), draftKey("x", "new"),
   ];
   assert.equal(new Set(keys).size, keys.length);
+  assert.equal(draftKey("w", "new"), "lca.plan.v2." + JSON.stringify(["w", "new", ""]));
+  assert.ok(!draftKey("w", "new").startsWith("lca.plan.v1."));
+});
+
+const at = (iso: string, status = "committed") => ({ status, created_at: iso });
+
+test("pickLatestProject prefers a running task, then the newest run, by created_at", () => {
+  const projects = ["case-a", "r11-m07", "r11-m08", "r9-m03"];
+  assert.equal(pickLatestProject(projects, {
+    "case-a": at("2026-12-29T15:00:00+00:00"),
+    "r11-m07": at("2026-12-29T13:44:14+00:00"),
+    "r11-m08": at("2026-12-29T13:59:24+00:00", "running"),
+    "r9-m03": at("2026-12-29T14:30:00+00:00"),
+  }), "r11-m08");
+  assert.equal(pickLatestProject(projects, {
+    "case-a": at("2026-12-29T10:00:00+00:00"),
+    "r11-m07": at("2026-12-29T13:44:14+00:00"),
+    "r11-m08": at("2026-12-29T13:59:24+00:00"),
+    "r9-m03": at("2026-12-29T01:00:00+00:00"),
+  }), "r11-m08");
+  // Several running tasks: the newest one.
+  assert.equal(pickLatestProject(["a", "b"], {
+    a: at("2026-12-29T02:00:00+00:00", "running"), b: at("2026-12-29T01:00:00+00:00", "running"),
+  }), "a");
+});
+
+test("pickLatestProject skips projects without runs or unreadable runs and has fallbacks", () => {
+  assert.equal(pickLatestProject(["empty", "done", "broken"], {
+    empty: null, done: at("2026-12-29T01:00:00+00:00"), broken: undefined,
+  }), "done");
+  assert.equal(pickLatestProject(["first", "second"], { first: null, second: null }), "first");
+  assert.equal(pickLatestProject(["only"], { only: { status: "paused" } }), "only");
+  assert.equal(pickLatestProject([], {}), "default");
+});
+
+test("hidden panel project ids use local time and avoid collisions", () => {
+  const now = new Date(2026, 11, 29, 9, 5, 7);
+  assert.equal(newPanelProjectId([], now), "panel-20261229-090507");
+  assert.equal(newPanelProjectId(["panel-20261229-090507"], now), "panel-20261229-090507-2");
+  assert.equal(newPanelProjectId(["panel-20261229-090507", "panel-20261229-090507-2"], now), "panel-20261229-090507-3");
+  assert.ok(isPanelProject("panel-20261229-090507-3"));
+  assert.ok(!isPanelProject("r11-m07-20261229"));
+  assert.ok(!isPanelProject("panel-2026"));
+  assert.equal(panelProjectTime("panel-20261229-090507-2"), now.getTime());
+  assert.equal(panelProjectTime("default"), null);
+});
+
+test("a pending panel project is reused only while unstarted and newer than every run", () => {
+  const latest = new Date(2026, 11, 29, 22, 0, 0).getTime();
+  const candidates = [
+    { id: "panel-20261229-215900", run: null, sources: 2 },
+    { id: "panel-20261229-220500", run: null, sources: 1 },
+    { id: "panel-20261229-220600", run: at("2026-12-29T14:06:00+00:00"), sources: 1 },
+    { id: "r11-m09-20261229", run: null, sources: 0 },
+  ];
+  assert.equal(pickPendingPanelProject(candidates, latest), "panel-20261229-220500");
+  assert.equal(pickPendingPanelProject(candidates, null), "panel-20261229-220500");
+  assert.equal(pickPendingPanelProject(candidates, new Date(2026, 11, 29, 22, 30, 0).getTime()), null);
+  assert.equal(pickPendingPanelProject([], latest), null);
+});
+
+test("uploads and new panel tasks reuse an unstarted panel project and otherwise create one", () => {
+  const batch = { project_id: "r11-m08-20261229", run: at("2026-12-29T13:59:24+00:00") };
+  // Upload or start while a batch case is shown: fresh hidden project.
+  assert.deepEqual(decidePanelTarget({ current: batch, pending: null }), { create: true });
+  // Shown project never ran, but is not a panel project: still do not write into it.
+  assert.deepEqual(decidePanelTarget({ current: { project_id: "default", run: null }, pending: null }), { create: true });
+  // After uploading into a fresh panel project, starting reuses it.
+  assert.deepEqual(decidePanelTarget({ current: { project_id: "panel-20261229-220500", run: null }, pending: null }),
+    { reuse: "panel-20261229-220500" });
+  // Pending project found on load or created earlier in this visit, even if not shown.
+  assert.deepEqual(decidePanelTarget({ current: batch, pending: "panel-20261229-220500" }), { reuse: "panel-20261229-220500" });
+  // A panel project that already ran gets a new one for the next task.
+  assert.deepEqual(decidePanelTarget({ current: { project_id: "panel-20261229-220500", run: at("2026-12-29T14:10:00+00:00") }, pending: null }),
+    { create: true });
+  // Reusing a saved inventory stays in the project that holds that version.
+  assert.deepEqual(decidePanelTarget({ current: batch, pending: null, usesSavedInventory: true }), { reuse: batch.project_id });
 });
 
 const mapping = { ...flow, id: "map", output: "mapping", inventory: true };

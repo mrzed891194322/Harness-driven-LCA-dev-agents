@@ -14,6 +14,8 @@ function RunPanel({ project, catalog }: { project: Project; catalog: Catalog }) 
   const [run, setRun] = useState(project.run);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // The panel may switch to a newer run without remounting this view.
+  useEffect(() => { setRun(project.run); }, [project.project_id, project.run]);
   useEffect(() => {
     if (!run || run.status !== "running" || busy) return;
     const controller = new AbortController();
@@ -40,7 +42,7 @@ function RunPanel({ project, catalog }: { project: Project; catalog: Catalog }) 
   }
 
   if (!run) return <div className="lca-empty">
-    <h3>{t("本项目尚未运行", "No runs in this project")}</h3>
+    <h3>{t("尚无运行", "No runs yet")}</h3>
     <Link className="status-start" href="/plan">{t("填写计划", "Plan a task")}<ArrowRight size={16}/></Link>
   </div>;
   const nodeTitle = (id: string) => catalog.nodes.find(node => node.id === id)?.title || id;
@@ -54,5 +56,5 @@ function RunPanel({ project, catalog }: { project: Project; catalog: Catalog }) 
 
 export default function RunsPage() {
   const t = useText();
-  return <Workspace title={t("运行详情", "Runs")} showProjectControls={false} fixedHeight>{view => <RunPanel {...view}/>}</Workspace>;
+  return <Workspace title={t("运行详情", "Runs")} fixedHeight>{view => <RunPanel {...view}/>}</Workspace>;
 }

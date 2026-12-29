@@ -7,13 +7,15 @@ import { message, Notice, request, send, useText } from "./workspace";
 
 type Props = {
   path: string; files: Source[]; primaryId?: string; standard: boolean; selectedIds: string[];
-  onUpload: (added: Source[]) => void;
+  onUpload: (added: Source[], path: string) => void;
+  /** Resolve the upload target first, e.g. a fresh hidden panel project. */
+  preparePath?: () => Promise<string>;
   onSelect: (ids: string[]) => void;
   onAnnotate: (file: Source) => void;
   onBusy: (busy: boolean) => void;
 };
 
-export function Sources({ path, files, primaryId, standard, selectedIds, onUpload, onSelect, onAnnotate, onBusy }: Props) {
+export function Sources({ path, files, primaryId, standard, selectedIds, onUpload, onSelect, onAnnotate, onBusy, preparePath }: Props) {
   const t = useText();
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -41,11 +43,13 @@ export function Sources({ path, files, primaryId, standard, selectedIds, onUploa
     onBusy(true);
     setError("");
     const added: Source[] = [];
+    let target = path;
     try {
+      if (preparePath) target = await preparePath();
       for (const [index, file] of batch.entries()) {
         setProgress((index + 1) + " / " + batch.length + " · " + file.name);
         const query = new URLSearchParams({ name: file.name, note: "" });
-        const source = await request<Source>(path + "/sources?" + query, {
+        const source = await request<Source>(target + "/sources?" + query, {
           method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" },
         });
         added.push(source);
@@ -55,7 +59,7 @@ export function Sources({ path, files, primaryId, standard, selectedIds, onUploa
       setError(message(err));
       return false;
     } finally {
-      if (added.length) onUpload(added);
+      if (added.length) onUpload(added, target);
       onBusy(false);
       setProgress("");
     }

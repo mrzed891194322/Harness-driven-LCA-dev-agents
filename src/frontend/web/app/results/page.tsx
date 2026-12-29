@@ -199,7 +199,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
   </article>;
 }
 
-function Documents({ catalog, project }: { catalog: Catalog; project: Project }) {
+function Documents({ catalog, project, setHold }: { catalog: Catalog; project: Project; setHold: (hold: boolean) => void }) {
   const t = useText();
   const keys = [...new Set([...Object.keys(project.current), ...Object.keys(project.history).filter(key => project.history[key].length)])];
   const requested = new URLSearchParams(window.location.search).get("output") || "";
@@ -218,8 +218,14 @@ function Documents({ catalog, project }: { catalog: Catalog; project: Project })
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  // Unsaved edits must not be discarded by an automatic switch to another run.
+  useEffect(() => {
+    setHold(dirty);
+    return () => setHold(false);
+  }, [dirty, setHold]);
+
   if (!keys.length) return <div className="lca-empty">
-    <h3>{t("当前项目还没有成果", "No documents yet")}</h3>
+    <h3>{t("还没有成果", "No documents yet")}</h3>
     <Link href="/plan">{t("填写计划", "Plan a task")} →</Link>
   </div>;
   return <div className="lca-split workspace-split">
@@ -239,12 +245,12 @@ function Documents({ catalog, project }: { catalog: Catalog; project: Project })
       </> : <Link href={"/plan?" + new URLSearchParams({ workflow: flow.id, base: version.version })}>{t("从此版修订", "Revise this version")} →</Link>)}
       {!dirty && <Link href="/runs">{t("返回运行详情", "Back to run")} →</Link>}
     </aside>
-    <DataView key={JSON.stringify([output, version?.version])} project={{ ...project, current }} output={output} version={version} onDirty={setDirty}
+    <DataView key={JSON.stringify([project.project_id, output, version?.version])} project={{ ...project, current }} output={output} version={version} onDirty={setDirty}
       onSave={doc => setCurrent(old => ({ ...old, [output]: doc }))}/>
   </div>;
 }
 
 export default function ResultsPage() {
   const t = useText();
-  return <Workspace title={t("项目成果", "Project results")} fixedHeight>{view => <Documents {...view}/>}</Workspace>;
+  return <Workspace title={t("成果", "Results")} fixedHeight>{view => <Documents key={view.project.project_id} {...view}/>}</Workspace>;
 }

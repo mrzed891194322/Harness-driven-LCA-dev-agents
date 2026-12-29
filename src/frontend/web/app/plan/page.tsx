@@ -9,16 +9,16 @@ import "../../components/plan/plan.css";
 import { AgentOptions } from "../../components/plan/agent-options";
 import { DatabaseField, useOpenLcaDatabase } from "../../components/plan/database-field";
 import { PlanTemplateActions } from "../../components/plan/plan-template-actions";
-import { basePath, message, Notice, NodePath, request, Roles, send, useText, Workspace } from "../../components/workspace";
+import { basePath, message, Notice, NodePath, projectPath, request, Roles, send, useText, Workspace, type View } from "../../components/workspace";
 import {
-  activePlan, canResume, draftKey, hasStandardInput, inputChoices, localTime, planNodes, planTitle,
+  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, hasStandardInput, inputChoices, localTime, planNodes, planTitle,
   restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
 
-type Context = { project: Project; catalog: Catalog };
+type Context = Pick<View, "project" | "catalog" | "pendingPanel" | "adopt">;
 
-function Setup({ project, catalog }: Context) {
+function Setup({ project, catalog, pendingPanel, adopt }: Context) {
   const t = useText();
   const query = new URLSearchParams(window.location.search);
   const [workflowId, setWorkflowId] = useState(query.get("workflow") || "");
@@ -29,6 +29,13 @@ function Setup({ project, catalog }: Context) {
   const mode: Plan["mode"] = REVISION_LOCKED ? "new" : storedMode;
   const base = REVISION_LOCKED ? "" : storedBase;
   const [files, setFiles] = useState(project.sources);
+  // Switching to a hidden panel project replaces the visible file list.
+  const shownProject = useRef(project.project_id);
+  useEffect(() => {
+    if (shownProject.current === project.project_id) return;
+    shownProject.current = project.project_id;
+    setFiles(project.sources);
+  }, [project]);
   const [busy, setBusy] = useState(false);
   const workflow = catalog.workflows.find(item => item.id === workflowId) || catalog.workflows[0];
   // Bookmarks from older builds can still point to a specific revision.
@@ -39,7 +46,7 @@ function Setup({ project, catalog }: Context) {
   </div>;
   if (!workflow) return <Notice error={t("当前没有可用的节点。", "No nodes available.")} />;
   const versions = project.history[workflow.output] || [];
-  const id = draftKey(project.project_id, workflow.id, mode, base);
+  const id = draftKey(workflow.id, mode, base);
 
   const settings = <aside className="lca-stack plan-settings" aria-label={t("任务设置", "Task settings")}>
       <fieldset className="lca-stack" disabled={busy}>
@@ -79,6 +86,7 @@ function Setup({ project, catalog }: Context) {
         <p>{t("请先保存一个正式版本，或使用新建模式。", "Save a version before revising, or create a new document.")}</p>
       </div> :
       <PlanEditor key={id} storageId={id} project={{ ...project, sources: files }} catalog={catalog} workflow={workflow}
+        pendingPanel={pendingPanel} adopt={adopt}
         mode={mode} base={base} setFiles={setFiles} busy={busy} setBusy={setBusy} settings={settings} />}
   </div>;
 }
@@ -86,9 +94,10 @@ function Setup({ project, catalog }: Context) {
 type EditorProps = Context & {
   storageId: string; mode: Plan["mode"]; base: string; workflow: Workflow;
   setFiles: (files: Project["sources"]) => void; busy: boolean; setBusy: (busy: boolean) => void; settings: ReactNode;
+  pendingPanel: string | null; adopt: View["adopt"];
 };
 
-function PlanEditor({ settings, storageId, mode, base, project, catalog, workflow, setFiles, busy, setBusy }: EditorProps) {
+function PlanEditor({ settings, storageId, mode, base, project, catalog, workflow, setFiles, busy, setBusy, pendingPanel, adopt }: EditorProps) {
   const t = useText();
   const router = useRouter();
   const [plan, setPlan] = useState(() => {
@@ -160,12 +169,52 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }, [usesDatabase, baselineReady, busy, connectedDatabase, storageId, plan]);
 
+  // Hidden panel projects already created during this visit, so a later upload or
+  // start in the same visit reuses them instead of creating another empty one.
+  const created = useRef<string | null>(null);
+  const known = useRef(new Set<string>(catalog.projects));
+
+  /**
+   * Where an upload or a new task goes. Reuse the current project when it is an
+   * unstarted panel project; otherwise create a hidden panel-YYYYMMDD-HHMMSS project
+   * so batch cases and their resume entry are never touched.
+   */
+  async function panelTarget(usesSavedInventory = false, show = true): Promise<Project> {
+    const decision = decidePanelTarget({
+      current: { project_id: project.project_id, run: project.run },
+      pending: created.current ?? pendingPanel,
+      usesSavedInventory,
+    });
+    if ("reuse" in decision) {
+      if (decision.reuse === project.project_id) return project;
+      const reused = await request<Project>(projectPath(decision.reuse));
+      // A pending project that has since run is no longer reusable.
+      if (!reused.run) {
+        if (show) { adopt(reused, reused.project_id); setFiles(reused.sources); }
+        return reused;
+      }
+      created.current = null;
+    }
+    const fresh = await request<Catalog>("catalog");
+    for (const id of fresh.projects) known.current.add(id);
+    const id = newPanelProjectId(known.current);
+    known.current.add(id);
+    // Reading a project creates its directory when it does not exist yet.
+    const target = await request<Project>(projectPath(id));
+    created.current = id;
+    if (show) { adopt(target, id); setFiles(target.sources); }
+    return target;
+  }
+
   async function resolve(start = false) {
     if (busy || (start && !preview)) return;
     setError(""); setBusy(true);
     try {
+      // Preview and start both run in the hidden panel project chosen for this task.
+      const target = await panelTarget(plan.input_kind === "standard" && !!plan.inventory);
+      const targetPath = basePath(target);
       // Send only the sources in this preview, even when every file was selected.
-      const currentProject = await request<Project>(path);
+      const currentProject = await request<Project>(targetPath);
       const sourceIds = selectedSourceIds(currentProject.sources, plan);
       setFiles(currentProject.sources);
       if (start && JSON.stringify(sourceIds) !== JSON.stringify(plan.source_ids)) {
@@ -176,7 +225,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       if (!hasStandardInput(current, currentProject.history.foreground ?? [])) {
         setStep(1);
         throw new Error(mapping
-          ? t("请选择一份标准 JSON 或本项目已交付的前景清单。", "Choose a standard JSON file or a saved foreground inventory in this project.")
+          ? t("请选择一份标准 JSON 或已交付的前景清单。", "Choose a standard JSON file or a saved foreground inventory.")
           : t("请选择一份标准 JSON 作为主清单。", "Choose a standard JSON file as the primary inventory."));
       }
       const body = activePlan(current, workflow, nodes);
@@ -186,16 +235,16 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       }
       if (!start) setPlan(prev => ({ ...prev, source_ids: sourceIds }));
       if (start) {
-        const latest = await request<Run | null>(path + "/run");
+        const latest = await request<Run | null>(targetPath + "/run");
         if (latest && canResume(latest.status) && !window.confirm(t(
-          "本项目有未交付的任务。新运行会替换续跑入口，同一主文件的未交稿将另存为检查点。确定开始新运行？",
+          "有未交付的任务。新运行会替换续跑入口，同一主文件的未交稿将另存为检查点。确定开始新运行？",
           "A task is paused. Starting replaces its resume action and checkpoints any draft for the same document. Start a new run?"
         ))) return;
-        await send(path + "/start", { ...body, token: preview!.token });
+        await send(targetPath + "/start", { ...body, token: preview!.token });
         router.push("/runs");
       } else {
         setStep(3); setPreview(undefined);
-        setPreview(await send<Preview>(path + "/preview", body));
+        setPreview(await send<Preview>(targetPath + "/preview", body));
       }
     } catch (err) {
       setPreview(undefined); setError(message(err));
@@ -279,12 +328,25 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           </label> : <small>{t("本次仅由目标节点读取所选资料，可混合使用个人表格、文献和文本。", "The target node reads your selected files directly. You can combine spreadsheets, papers and text.")}</small>}
         </div>
         <Sources path={path} files={project.sources} primaryId={plan.primaryId} onBusy={setBusy}
+          preparePath={async () => basePath(await panelTarget(false, false))}
           standard={plan.input_kind === "standard"} selectedIds={plan.source_ids}
           onSelect={ids => update({ source_ids: ids, all_sources: ids.length === project.sources.length })}
-          onUpload={added => {
-            const all = [...new Map([...project.sources, ...added].map(file => [file.id, file])).values()];
+          onUpload={async (added, uploadedTo) => {
+            // Show the hidden panel project only after its files are stored, so the
+            // file list is not reset to the empty project while the upload finishes.
+            if (uploadedTo !== path) {
+              const stored = await request<Project>(uploadedTo).catch(() => null);
+              if (stored) adopt(stored, stored.project_id);
+            }
+            // Files uploaded into a fresh panel project start a new selection there.
+            const before = uploadedTo === path ? project.sources : [];
+            const kept = uploadedTo === path ? plan.source_ids : [];
+            const all = [...new Map([...before, ...added].map(file => [file.id, file])).values()];
             setFiles(all);
-            update({ source_ids: [...plan.source_ids, ...added.map(file => file.id)] }, all);
+            update({
+              source_ids: [...kept, ...added.map(file => file.id)],
+              ...(uploadedTo === path ? {} : { primaryId: undefined }),
+            }, all);
           }}
           onAnnotate={saved => {
             setFiles(project.sources.map(file => file.id === saved.id ? saved : file));
@@ -333,5 +395,5 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
 
 export default function PlanPage() {
   const t = useText();
-  return <Workspace title={t("LCA 计划", "LCA plan")} titleIcon={<ClipboardList className="plan-title-icon" size={20} strokeWidth={1.75} aria-hidden="true"/>} showProjectControls={false} fixedHeight>{view => <Setup {...view}/>}</Workspace>;
+  return <Workspace title={t("LCA 计划", "LCA plan")} titleIcon={<ClipboardList className="plan-title-icon" size={20} strokeWidth={1.75} aria-hidden="true"/>} fixedHeight>{view => <Setup {...view}/>}</Workspace>;
 }

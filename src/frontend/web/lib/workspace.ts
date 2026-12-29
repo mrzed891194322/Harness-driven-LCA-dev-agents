@@ -23,7 +23,8 @@ export type PlanDraft = Plan & { primaryId?: string };
 export type Preview = { token: string; nodes: NodeSpec[]; output: string };
 export type Run = {
   id: string; key?: string; status: string; reason?: string; workflow: string; output: string; index: number;
-  nodes: string[]; version?: string; events: { time: string; type: string; message?: string; [key: string]: unknown }[];
+  nodes: string[]; version?: string; created_at?: string; finished_at?: string;
+  events: { time: string; type: string; message?: string; [key: string]: unknown }[];
 };
 export type DocumentState = { revision: number; data: Record<string, unknown> };
 export type Version = { version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string; accounting?: unknown };
@@ -39,8 +40,100 @@ export const revisionLockMessage = (t: (zh: string, en: string) => string) =>
 
 export const canResume = (status: string) => ["paused", "waiting_input", "needs_attention"].includes(status);
 
-export function draftKey(project: string, workflow: string, mode: Plan["mode"], base = "") {
-  return "lca.plan.v1." + JSON.stringify([project, workflow, mode, base]);
+// Drafts are no longer split by project: the panel has no project selection.
+export function draftKey(workflow: string, mode: Plan["mode"], base = "") {
+  return "lca.plan.v2." + JSON.stringify([workflow, mode, base]);
+}
+
+export type RunSummary = Pick<Run, "status"> & { created_at?: string };
+
+function runTime(run: RunSummary | null | undefined) {
+  const time = Date.parse(run?.created_at ?? "");
+  return Number.isNaN(time) ? -Infinity : time;
+}
+
+function newest(ids: string[], runs: Record<string, RunSummary | null | undefined>) {
+  // Ties keep the later name so the choice is stable across reloads.
+  return ids.reduce((best, id) => runTime(runs[id]) >= runTime(runs[best]) ? id : best);
+}
+
+/**
+ * Choose the project the panel shows without asking the user.
+ * A running task wins (newest created_at); otherwise the newest run by created_at;
+ * otherwise the first listed project; "default" when nothing is listed.
+ * "runs" maps project ids to their current run, or null/undefined when absent or unreadable.
+ */
+export function pickLatestProject(projects: string[], runs: Record<string, RunSummary | null | undefined>): string {
+  if (!projects.length) return "default";
+  const running = projects.filter(id => runs[id]?.status === "running");
+  if (running.length) return newest(running, runs);
+  const started = projects.filter(id => runs[id]);
+  if (started.length) return newest(started, runs);
+  return projects[0];
+}
+
+// Hidden projects created by the panel itself: panel-YYYYMMDD-HHMMSS, optional -N suffix.
+const PANEL_ID = /^panel-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})(?:-(\d+))?$/;
+
+export function isPanelProject(id: string) {
+  return PANEL_ID.test(id);
+}
+
+/** Local-time stamp encoded in a panel project id, in milliseconds; null for other ids. */
+export function panelProjectTime(id: string): number | null {
+  const m = PANEL_ID.exec(id);
+  if (!m) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+}
+
+export function newPanelProjectId(existing: Iterable<string>, now = new Date()) {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const base = "panel-" + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate())
+    + "-" + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  const taken = new Set(existing);
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(base + "-" + n)) n++;
+  return base + "-" + n;
+}
+
+export type PanelCandidate = { id: string; run: RunSummary | null | undefined; sources: number };
+
+/**
+ * A panel project created for this visit that has not run yet can be reused, so files
+ * uploaded on the plan page are still there when the task starts. It qualifies only
+ * when it has no run and its stamp is newer than the latest run anywhere.
+ */
+export function pickPendingPanelProject(candidates: PanelCandidate[], latestRunAt: number | null): string | null {
+  const open = candidates.filter(c => isPanelProject(c.id) && !c.run
+    && (latestRunAt === null || (panelProjectTime(c.id) ?? -Infinity) > latestRunAt));
+  if (!open.length) return null;
+  return open.reduce((best, c) => {
+    const a = panelProjectTime(c.id)!, b = panelProjectTime(best.id)!;
+    return a > b || (a === b && c.id.localeCompare(best.id, undefined, { numeric: true }) > 0) ? c : best;
+  }).id;
+}
+
+export type PanelTargetInput = {
+  current: { project_id: string; run: RunSummary | null | undefined };
+  /** Unstarted panel project of this visit (found on load or created here). */
+  pending: string | null;
+  /** A saved foreground inventory version chosen as input only exists inside the current project. */
+  usesSavedInventory?: boolean;
+};
+
+/**
+ * Decide where a panel upload or a new panel task goes.
+ * Reuse the current project when it is an unstarted panel project, or the pending
+ * unstarted panel project of this visit. A task that reuses a saved inventory stays in the project holding it.
+ * Otherwise a fresh hidden panel project is needed.
+ */
+export function decidePanelTarget({ current, pending, usesSavedInventory = false }: PanelTargetInput):
+  { reuse: string } | { create: true } {
+  if (isPanelProject(current.project_id) && !current.run) return { reuse: current.project_id };
+  if (pending) return { reuse: pending };
+  if (usesSavedInventory) return { reuse: current.project_id };
+  return { create: true };
 }
 
 export function inputChoices(workflow: Workflow): Plan["input_kind"][] {
