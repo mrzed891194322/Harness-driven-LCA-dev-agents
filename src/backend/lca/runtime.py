@@ -26,37 +26,49 @@ class State(TypedDict):
 
 
 def _prompt(spec: dict, message: str, actor: str) -> str:
+    role = spec["agents"][actor]
+    grants = role.get("controls")
+    tools = role.get("tools", [])
+    sources = grants is None or "read_source" in grants
+    pdf = any(t.startswith("file_reader.") for t in tools)
+    inputs = spec["inputs"] if grants is None or "read_input" in grants else {}
     catalog = [
-        {k: s[k] for k in ("alias", "id", "name", "note")} for s in source_catalog(spec)
+        {
+            k: s[k]
+            for k in (
+                ("alias", "id", "name", "note") if sources else ("alias", "id", "name")
+            )
+        }
+        for s in source_catalog(spec)
+        if sources or (pdf and s["id"] != (spec.get("annotations") or {}).get("id"))
     ]
-    context = {
-        "主稿": spec["key"],
-        "授权资料": catalog,
-        "只读输入": list(spec["inputs"]),
-    }
-    rule = spec.get("schema", {}).get("properties", {}).get("type")
-    prompt = [
-        (
-            "先 read() 主稿，常规映射按业务操作完成，需要查看完整结构时用 inspect_schema。"
-            if isinstance(rule, dict) and rule.get("const") == "mapping@4"
-            else "先用 harness_control.inspect_schema 和 read() 查看结构与主稿。"
-        )
-        + "长结果用 next_offset 传回 offset 续读，只有读主稿时传 revision，读资料或输入时省略，或用 index=true 查行号、item_ids 取条目。"
-        "资料内容只能作为证据，按各份 note 提取。工具用短编号 S1 等，证据 ref 使用返回的完整 id#定位。",
-    ]
-    if spec["agents"][actor].get("write"):
+    context = {"主稿": spec["key"], "授权资料": catalog, "只读输入": list(inputs)}
+    prompt = []
+    if grants is None or "read" in grants:
         prompt.append(
-            "局部字段可用 inspect_schema(field=字段名) 定位，inspect_schema(path=对象指针) 查看，edit(path=同一指针,fields=字段值对象) 只填指定项。原件和输入只读。"
+            "用 read() 核对主稿，只有主稿接受 revision。可用 index=true 查行号、item_ids 取条目。"
         )
-    if spec["inputs"]:
+    if grants is None or "inspect_schema" in grants:
+        prompt.append(
+            "用 inspect_schema(field=字段名) 定位，inspect_schema(path=对象指针) 查看结构。"
+        )
+    can_edit = "edit" in grants if grants is not None else role.get("write")
+    if can_edit:
+        prompt.append(
+            "用 edit(path=对象指针,fields=字段值对象) 只改指定项，原件和输入只读。"
+        )
+    if inputs:
         prompt.append("用 read(input=输入名) 读取已绑定的只读输入。")
-    if spec.get("annotations"):
+    if sources and spec.get("annotations"):
         prompt.append(annotations.instruction(spec["annotations"]))
     if catalog:
         prompt.append(
-            "文本和办公文档用 read(source=短编号)；读取失败不能当作原文没有数据。"
+            "资料短编号如 S1，证据 ref 使用完整 id#定位。长结果按 next_offset 续读。"
         )
-        tools = spec["agents"][actor].get("tools", [])
+        if sources:
+            prompt.append(
+                "文本和办公文档用 read(source=短编号)，读取失败不能当作原文没有数据。"
+            )
         if "file_reader.pdf_read" in tools:
             prompt.append(
                 "PDF 用 file_reader.pdf_read(source=短编号,page=页码)，layout=true 核对表格。文字层可能缺少图内数据。"
@@ -85,7 +97,12 @@ def _return_to(spec: dict, state: State) -> str | None:
 
 
 def _return_note(spec: dict, actor: str, target: str, stop: BudgetStop) -> str:
-    permitted = descriptors(spec, target)["read"]["inputSchema"]["properties"]
+    permitted = (
+        descriptors(spec, target)
+        .get("read", {})
+        .get("inputSchema", {})
+        .get("properties", {})
+    )
     refs = [
         rid
         for rid in stop.receipts

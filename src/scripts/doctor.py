@@ -18,10 +18,8 @@ def check(root: Path) -> bool:
         return False
     try:
         catalog = Catalog(root)
-        if not catalog.workflows:
-            raise ValueError("没有注册的工作流")
-        for name, flow in catalog.workflows.items():
-            print(f"✓ {name} → {flow.target}")
+        if not catalog.nodes:
+            raise ValueError("没有注册的节点")
         for node in catalog.nodes.values():
             if not node.delivery:
                 raise ValueError("缺少交卷人")

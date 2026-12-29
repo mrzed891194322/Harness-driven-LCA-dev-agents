@@ -1,0 +1,11 @@
+task: >-
+  核对用水量的单位、计量期间和产量分母。在原行补充换算式及来源，说明疑点。
+contacts: [editor]
+tools:
+  - read
+  - read_source
+  - inspect_schema
+  - validate
+  - edit
+  - send
+  - pause

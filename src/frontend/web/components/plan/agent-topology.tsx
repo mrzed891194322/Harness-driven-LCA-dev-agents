@@ -506,7 +506,7 @@ export function AgentTopology({ nodes, plan, defaultModel, selection, onSelect }
         </div>)}
 
       <svg className="agent-topology-external" width={width} height={height} viewBox={`0 0 ${width} ${height}`}
-        aria-label={t("工作流输入与输出连接", "Workflow input and output connections")}>
+        aria-label={t("节点输入与输出连接", "Node input and output connections")}>
         <defs>
           {["normal", "active"].map(kind => <marker key={kind} id={`${uid}-${kind}`} viewBox="0 0 10 10"
             refX="9" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto">

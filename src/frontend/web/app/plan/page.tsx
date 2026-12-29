@@ -11,7 +11,7 @@ import { DatabaseField, useOpenLcaDatabase } from "../../components/plan/databas
 import { PlanTemplateActions } from "../../components/plan/plan-template-actions";
 import { basePath, message, Notice, NodePath, request, Roles, send, useText, Workspace } from "../../components/workspace";
 import {
-  activePlan, canResume, draftKey, hasStandardInput, inputChoices, localTime, planNodes,
+  activePlan, canResume, draftKey, hasStandardInput, inputChoices, localTime, planNodes, planTitle,
   restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
@@ -37,15 +37,15 @@ function Setup({ project, catalog }: Context) {
     <Link href="/results">{t("查看历史版本", "View saved versions")} →</Link>
     <Link href="/plan">{t("新建任务", "Create a task")} →</Link>
   </div>;
-  if (!workflow) return <Notice error={t("当前没有可用的工作流。", "No workflows available.")} />;
+  if (!workflow) return <Notice error={t("当前没有可用的节点。", "No nodes available.")} />;
   const versions = project.history[workflow.output] || [];
   const id = draftKey(project.project_id, workflow.id, mode, base);
 
-  const settings = <aside className="lca-stack plan-settings" aria-label={t("工作流设置", "Workflow settings")}>
+  const settings = <aside className="lca-stack plan-settings" aria-label={t("任务设置", "Task settings")}>
       <fieldset className="lca-stack" disabled={busy}>
         <label className="lca-field"><span className="plan-task-label"><WorkflowIcon size={16} aria-hidden="true"/>{t("任务类型", "Task type")}</span>
           <select value={workflow.id} onChange={e => { setWorkflowId(e.target.value); setMode("new"); setBase(""); }}>
-            {catalog.workflows.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+            {catalog.workflows.map(item => <option key={item.id} value={item.id}>{planTitle(item)}</option>)}
           </select>
         </label>
         <p>{workflow.description}</p>
@@ -312,7 +312,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           {plan.notes && <><dt>{t("要求", "Instructions")}</dt><dd>{plan.notes}</dd></>}
         </dl>
         <p>{t("展开角色查看本次提示词、联系人和实际权限。", "Expand a role to inspect its prompt, contacts and permissions.")}</p>
-        {preview.nodes.map(node => <Roles node={node} key={node.id} />)}
+        {preview.nodes.map(node => <Roles node={node} key={node.id} preview />)}
       </>}
       </div>
       {step === 0 && <>

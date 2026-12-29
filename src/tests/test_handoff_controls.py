@@ -141,9 +141,7 @@ def test_dynamic_preview_does_not_grant_access_or_edit(roles):
 @pytest.mark.parametrize(
     "accessible,review", [(True, True), (False, True), (True, False)]
 )
-def test_review_is_optional_and_only_suggested_when_reachable(
-    tmp_path, accessible, review
-):
+def test_optional_review_guidance_never_grants_actions(tmp_path, accessible, review):
     from backend.lca.definitions import Node
     from backend.lca.planning import Plan, _assignment
 
@@ -151,12 +149,14 @@ def test_review_is_optional_and_only_suggested_when_reachable(
         dict(
             id="study",
             title="Study",
+            common_prompt="有合适的联系人时可送审，直至无新异议。",
             output="study",
             entry="author",
             delivery={"by": "author"},
             agents={
                 "author": dict(
                     task="Draft",
+                    write=["study"],
                     contacts=["checker"] if accessible else [],
                     model="local",
                 ),
@@ -166,6 +166,7 @@ def test_review_is_optional_and_only_suggested_when_reachable(
     )
     roles = _assignment(tmp_path, node, Plan(workflow="study"))["agents"]
     author = roles["author"]
-    assert ("直至无新异议" in author["prompt"]) == (accessible and review)
+    assert ("send" in author["actions"]) == accessible
+    assert ("review" in roles["checker"]["actions"]) == review
     assert "deliver" in author["actions"]
-    assert "直至无新异议" not in roles["checker"]["prompt"]
+    assert all(r["prompt"].count("直至无新异议") == 1 for r in roles.values())

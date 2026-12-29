@@ -1,0 +1,21 @@
+task: >-
+  阅读当前清单、计划与获准资料，构建或按用户要求修订各情景的投入、产出、直接排放和废物。
+  已有工作稿时保留行 ID，区分原始观测和交付量，核对各层汇总是否重复。
+  记录异议和缺口，自行决定何时提交。
+contacts: [calculator, reviewer]
+tools:
+  - read
+  - read_source
+  - inspect_schema
+  - validate
+  - edit
+  - shared_read
+  - shared_write
+  - send
+  - pause
+  - deliver
+  - file_reader.pdf_read
+  - file_reader.pdf_search
+  - file_reader.pdf_render
+  - calculation.evaluate
+  - calculation.convert

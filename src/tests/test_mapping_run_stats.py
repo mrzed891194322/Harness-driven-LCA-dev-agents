@@ -133,7 +133,7 @@ def test_pi_counts_and_private_csv(journal, tmp_path, monkeypatch, capsys):
     assert list(csv.DictReader(text.splitlines())) == [
         {k: str(v) for k, v in row.items()}
     ]
-    assert row["实际参与角色"] == "editor,search,其他"
+    assert row["实际参与角色"] == "editor,search,agent_1"
     assert row["协作回合数"] == 4
     assert row["预检调用数"] == 3
     assert row["预检失败数"] == row["预检调用故障数"] == 1
@@ -160,6 +160,98 @@ def test_unknown_results_do_not_turn_into_zero(journal, tmp_path):
     assert row["未授权工具拦截数"] == row["工具明确拒权数"] == "unknown"
     assert row["主稿自动读取数"] == row["自动单位换算数"] == "unknown"
     assert row["预检调用数"] == row["交卷调用数"] == 1
+
+
+def test_custom_mapping_node_keeps_roles_distinct_and_private(tmp_path):
+    folder = tmp_path / ".local" / "projects" / PROJECT / "runs" / RUN
+    folder.mkdir(parents=True)
+    j = Journal(folder, PROJECT, "custom_node")
+    j.append("run_start", schema_digests={"mapping": SECRET})
+    for turn, actor in enumerate((SECRET, PROJECT, SECRET), 1):
+        j.append("turn", agent=actor, turn_id=str(turn))
+    j.append("run_end", status="paused")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["实际参与角色"] == "agent_1,agent_2"
+    assert row["协作回合数"] == 3
+    assert SECRET not in str(row) and PROJECT not in str(row)
+
+
+def test_wrong_output_is_rejected_even_when_node_named_mapping(tmp_path):
+    folder = tmp_path / ".local" / "projects" / PROJECT / "runs" / RUN
+    folder.mkdir(parents=True)
+    j = Journal(folder, PROJECT, "mapping")
+    j.append("run_start", schema_digests={"foreground": SECRET})
+    j.append("run_end", status="paused")
+    with pytest.raises(ValueError):
+        stats.summarize(tmp_path, PROJECT, RUN)
+
+
+def test_review_verdict_and_validation_are_separate_from_tool_errors(journal, tmp_path):
+    for verdict in ("checked", "disputed", "uncertain"):
+        call(
+            journal,
+            verdict,
+            "review",
+            {"ok": True, "review": {"verdict": verdict, "note": SECRET}},
+            repeat=True,
+        )
+    call(journal, "4", "review", {"ok": False, "review": {"verdict": "checked"}})
+    call(journal, "5", "validate", {"ok": True, "valid": False})
+    journal.append("run_end", status="paused")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["复核调用数"] == 4 and row["复核成功数"] == 3
+    assert row["复核checked数"] == row["复核disputed数"] == row["复核uncertain数"] == 1
+    assert row["复核失败数"] == row["预检失败数"] == 1
+    assert row["预检调用故障数"] == row["映射已知失败数"] == 0
+    assert SECRET not in str(row)
+
+
+def test_missing_verdict_and_outcome_are_not_guessed_from_text(journal, tmp_path):
+    call(journal, "1", "review", {"ok": True, "review": {"note": "disputed"}})
+    call(journal, "2", "map_select", None)
+    call(journal, "3", "query_descriptors", {"ok": False}, server="control_openlca")
+    call(journal, "4", "get_flow_providers", [], server="control_openlca")
+    journal.append("run_end", status="paused")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["复核成功数"] == 1
+    assert (
+        row["复核checked数"]
+        == row["复核disputed数"]
+        == row["复核uncertain数"]
+        == "unknown"
+    )
+    assert row["map_select失败数"] == row["查库失败数"] == "unknown"
+    assert row["映射结果未知数"] == row["查库结果未知数"] == row["查库已知失败数"] == 1
+
+
+def test_historical_mapping_failures_partition_by_observed_signals(journal, tmp_path):
+    call(
+        journal,
+        "1",
+        "map_candidates",
+        "same_tool_limit_soft: ...",
+        ok=False,
+        repeat=True,
+    )
+    call(journal, "2", "map_candidates", "Operation aborted", ok=False)
+    call(journal, "3", "map_defer", SECRET, ok=False, blocked=True)
+    call(journal, "4", "map_select", {"ok": False, "code": "permission_denied"})
+    call(journal, "5", "map_record", {"ok": False, "error": "Operation aborted"})
+    call(journal, "6", "map_summary", SECRET, ok=False)
+    call(journal, "7", "map_item", {"ok": False})
+    call(journal, "8", "map_candidates", {"ok": True})
+    call(journal, "9", "map_candidates", {"ok": False, "code": "mapping_row_missing"})
+    call(journal, "10", "map_record", {"ok": False, "code": "invalid_arguments"})
+    journal.append("run_end", status="paused")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["map_candidates调用数"] == 4 and row["map_candidates失败数"] == 3
+    assert row["映射已知失败数"] == sum(row[f] for f in stats.MAP_FAILURES) == 8
+    assert row["映射参数不符数"] == row["映射行未找到数"] == 1
+    assert row["映射其他工具返回失败数"] == row["映射未分类失败数"] == 1
+    assert row["映射重复拦截数"] == row["映射取消数"] == 1
+    assert row["映射权限拦截数"] == 2 and row["映射结果未知数"] == 0
+    assert row["map_item失败数"] == 1
+    assert SECRET not in str(row)
 
 
 @pytest.mark.parametrize(

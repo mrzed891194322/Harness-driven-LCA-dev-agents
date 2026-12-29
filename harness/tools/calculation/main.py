@@ -44,6 +44,11 @@ _GROUPS = (
     {"s": "1", "min": "60", "h": "3600", "d": "86400"},
     {"mmol": "0.001", "mol": "1", "kmol": "1000"},
     {"mm": "0.001", "cm": "0.01", "m": "1", "km": "1000"},
+    {
+        f"{mass}{separator}km": factor
+        for mass, factor in (("kg", "1"), ("t", "1000"))
+        for separator in ("", "*", "·", "⋅", "×", " ")
+    },
     {"1": "1", "%": "0.01"},
 )
 _UNITS = {
@@ -274,9 +279,7 @@ def _calculate(name: str, args: dict, root: Path | None) -> dict:
         group, factor = _UNITS[source]
         target_group, divisor = _UNITS[unit]
         if group != target_group:
-            raise CalculationError(
-                "不能跨量纲换算。请核对单位，缺少密度或时长等依据时先补证。"
-            )
+            raise CalculationError("不能跨量纲换算，请核实单位与换算依据。")
         formula = f"value * {factor} / {divisor}"
         value = variables["value"] * Fraction(factor) / Fraction(divisor)
 

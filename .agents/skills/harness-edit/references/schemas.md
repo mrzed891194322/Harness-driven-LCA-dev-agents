@@ -23,4 +23,4 @@
 - 推算已知量用 `origin=derived`，记录 `ref`、`formula` 与 `inputs`。输入用 `observation` 指向本行读数字段，或用 `item_id` 指向本清单另一条 `known` 行。二者互斥，不允许自引或循环引用。沿用被引值和单位，取未舍入值时同时引用被引行采用的 `calculation_id`。
 - 采用[计算工具](tools.md#计算工具)的结果时，把最终回执 ID 填入 `trace.calculation_id`，照录回执公式和展开的输入，数量与单位保持一致。跨行优先按 `item_id` 计算，已采用的回执不能脱离行单独引用。手工推算可无 ID，仍需非空输入。科学判断由人或 Agent 负责。
 
-核签不得由作者填入 `trace.review`。岗位配置 `review: true` 后可读取主稿并用 `review` 记录意见。核对回执中的角色、修订号及 `same_revision`。
+核签不得由作者填入 `trace.review`。岗位挂载 `read` 和 `review` 后可读取主稿并用 `review` 记录意见。核对回执中的角色、修订号及 `same_revision`。

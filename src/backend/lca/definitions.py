@@ -23,30 +23,25 @@ class Definition(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-class Role(Definition):
+class AgentFile(Definition):
     task: str = Field(min_length=1)
     contacts: list[str] = []
+    tools: list[str]
+    model: str = ""
+
+
+class Role(AgentFile):
     tools: list[str] = []
+    # Compiled from tools. None identifies historical inline roles and frozen runs.
+    controls: list[str] | None = None
     write: list[str] = []
     shared_notes: list[Literal["read", "write"]] = []
     mapping_tools: Literal["legacy", "compact", "candidates"] = "legacy"
     review: bool = False
-    model: str = ""
 
 
 class Delivery(Definition):
     by: str
-
-
-class Node(Definition):
-    id: str
-    title: str
-    output: str
-    inputs: dict[str, str] = {}
-    entry: str
-    delivery: Delivery | None = None
-    agents: dict[str, Role]
-    budget: int = Field(default=30, ge=1, le=300)
 
 
 class PlanField(Definition):
@@ -57,7 +52,29 @@ class PlanField(Definition):
     options: dict[str, str] | None = Field(default=None, min_length=1)
 
 
-class Workflow(Definition):
+class Node(Definition):
+    id: str
+    title: str
+    description: str = ""
+    fields: list[PlanField] = []
+    common_prompt: str = ""
+    output: str
+    inputs: dict[str, str] = {}
+    entry: str
+    delivery: Delivery | None = None
+    agents: dict[str, Role]
+    budget: int = Field(default=30, ge=1, le=300)
+
+    def snapshot(self):
+        data = self.model_dump()
+        for role in data["agents"].values():
+            if role["controls"] is not None:
+                for key in ("write", "shared_notes", "mapping_tools", "review"):
+                    del role[key]
+        return data
+
+
+class PlanTemplate(Definition):
     id: str
     title: str
     description: str = ""
@@ -108,6 +125,80 @@ def load_schema(file: Path) -> dict:
     return schema
 
 
+_CONTROLS = frozenset(
+    """
+    read read_source read_input read_receipt inspect_schema validate edit review
+    shared_read shared_write send deliver pause
+    map_record map_candidates map_select map_defer map_summary
+""".split()
+)
+
+
+def _agent_file(folder: Path, name: str) -> Role:
+    file = folder / "agents" / (safe_id(name) + ".yaml")
+    if file.resolve() != file.absolute() or not file.is_file():
+        raise ValueError(f"请提供本节点的 agents/{name}.yaml，不能使用符号链接")
+    agent = AgentFile.model_validate(_definition(file))
+    controls = [tool for tool in agent.tools if "." not in tool]
+    unknown = set(controls) - _CONTROLS
+    if unknown or len(set(agent.tools)) != len(agent.tools):
+        raise ValueError(f"{name}: 未知或重复工具 {sorted(unknown)}")
+    if agent.contacts and "send" not in controls:
+        raise ValueError(f"{name}: 配置联系人需要挂载 send")
+    if "read" not in controls and any(
+        t.startswith("map_")
+        or t in {"inspect_schema", "edit", "validate", "review", "deliver"}
+        for t in controls
+    ):
+        raise ValueError(f"{name}: 主稿操作需要挂载 read")
+    return Role(
+        **agent.model_dump(exclude={"tools"}),
+        controls=controls,
+        tools=[t for t in agent.tools if "." in t],
+    )
+
+
+def _node(file: Path, shared: str) -> Node:
+    raw = _definition(file)
+    agents = raw.get("agents")
+    if isinstance(agents, list):
+        if "delivery" in raw:
+            raise ValueError("交卷权只在 Agent 的 tools 中配置 deliver")
+        compiled = {name: _agent_file(file.parent, name) for name in agents}
+        if len(compiled) != len(agents):
+            raise ValueError("Agent 名称重复")
+        owners = [
+            name
+            for name, agent in compiled.items()
+            if "deliver" in (agent.controls or [])
+        ]
+        if len(owners) != 1:
+            raise ValueError("需要唯一交卷人，恰好一个 Agent 挂载 deliver")
+        raw.update(agents=compiled, delivery={"by": owners[0]})
+    elif isinstance(agents, dict):
+        # Historical projects used inline roles or an explicit file reference.
+        for name, role in list(agents.items()):
+            if isinstance(role, dict) and set(role) == {"file"}:
+                ref = file.parent / "agents" / (safe_id(name) + ".yaml")
+                if (
+                    role["file"] != f"agents/{name}.yaml"
+                    or ref.absolute() != ref.resolve()
+                ):
+                    raise ValueError("角色引用必须为 agents/<id>.yaml")
+                agents[name] = role = _definition(ref)
+            if isinstance(role, dict) and "controls" in role:
+                raise ValueError("请通过 agents 列表和工具挂载声明权限")
+    raw["common_prompt"] = "\n".join(filter(None, (shared, _prompt_file(file.parent))))
+    return Node.model_validate(raw)
+
+
+def _prompt_file(folder: Path) -> str:
+    path = folder / "common.md"
+    if path.resolve() != path.absolute():
+        raise ValueError("公共提示词不能使用符号链接")
+    return path.read_text("utf8").strip() if path.exists() else ""
+
+
 def _check_node(node: Node, schemas: dict, root: Path):
     if node.output not in schemas or node.entry not in node.agents:
         raise ValueError(f"{node.id}: output 或 entry 无效")
@@ -121,6 +212,14 @@ def _check_node(node: Node, schemas: dict, root: Path):
 
     for key, agent in node.agents.items():
         safe_id(key)
+        if agent.controls is not None and any(
+            t.startswith("map_") for t in agent.controls
+        ):
+            if (
+                schemas[node.output].get("properties", {}).get("type", {}).get("const")
+                != "mapping@4"
+            ):
+                raise ValueError(f"{key}: 映射工具仅供 mapping@4")
         if agent.write not in ([], [node.output]):
             raise ValueError(f"{node.id}/{key}: 只能写当前声明的主稿")
         if agent.mapping_tools != "legacy" and (
@@ -150,7 +249,10 @@ def _check_node(node: Node, schemas: dict, root: Path):
         raise ValueError(f"{node.id}: 存在入口无法联系的角色")
     if any(node.delivery.by not in reach(k) for k in node.agents):
         raise ValueError(f"{node.id}: 存在无法回到交卷人的角色")
-    if not any(a.write for a in node.agents.values()):
+    if not any(
+        a.write or {"edit", "map_record"}.intersection(a.controls or [])
+        for a in node.agents.values()
+    ):
         raise ValueError(f"{node.id}: 没有获准编辑主稿的作者")
 
 
@@ -159,7 +261,7 @@ class Catalog:
         self.root = root
         self.schemas: dict[str, dict] = {}
         self.nodes: dict[str, Node] = {}
-        self.workflows: dict[str, Workflow] = {}
+        self.plans: dict[str, PlanTemplate] = {}
         self.origins: dict[str, str] = {}
         self.tools: list[str] = []
         roots = (root / "harness", root / ".local/harness")
@@ -182,36 +284,39 @@ class Catalog:
             self.tools.append(key)
         for key, file in discover("schemas", "*.json"):
             self.schemas[key] = load_schema(file)
+        shared = _prompt_file(roots[0])
         for key, file in discover("nodes", "*/node.yaml"):
-            raw = _definition(file)
-            agents = raw.get("agents")
-            if isinstance(agents, dict):
-                for name, role in list(agents.items()):
-                    if isinstance(role, dict) and set(role) == {"file"}:
-                        ref = file.parent / "agents" / (safe_id(name) + ".yaml")
-                        if (
-                            role["file"] != f"agents/{name}.yaml"
-                            or ref.absolute() != ref.resolve()
-                        ):
-                            raise ValueError("角色引用必须为 agents/<id>.yaml")
-                        agents[name] = _definition(ref)
-            node = Node.model_validate(raw)
+            node = _node(file, shared)
             if key != node.id:
                 raise ValueError(f"{file.name}: ID 与目录不一致")
             _check_node(node, self.schemas, root)
             self.nodes[key] = node
+            if len({safe_id(x.id) for x in node.fields}) != len(node.fields):
+                raise ValueError(f"{key}: 计划字段重复")
+            self.plans[key] = PlanTemplate(
+                id=key,
+                title=node.title,
+                description=node.description,
+                target=key,
+                fields=node.fields,
+            )
+        # Read legacy personal templates only. A new node needs no second registration.
         for key, file in discover("workflows", "*.yaml"):
+            if self.origins.get(f"nodes/{key}") == "builtin":
+                raise ValueError(f"扩展 ID 冲突 {key}")
             raw = _definition(file)
             # Projects created from the old bundled template may still reference
             # the retired normalizer. Never schedule it for a new request.
             if raw.get("prepare") in ({}, {"external": "normalize-foreground"}):
                 del raw["prepare"]
-            flow = Workflow.model_validate(raw)
+            flow = PlanTemplate.model_validate(raw)
+            if key in self.nodes and flow.target != key:
+                raise ValueError(f"旧计划与节点 ID 冲突 {key}")
             if key != flow.id or flow.target not in self.nodes:
-                raise ValueError(f"{key}: 工作流 ID 或目标无效")
+                raise ValueError(f"{key}: 旧计划 ID 或目标无效")
             if len({safe_id(x.id) for x in flow.fields}) != len(flow.fields):
                 raise ValueError(f"{key}: 计划字段重复")
-            self.workflows[key] = flow
+            self.plans[key] = flow
 
     def public(self):
         return {
@@ -223,9 +328,9 @@ class Catalog:
                     "inventory": bool(self.nodes[f.target].inputs),
                     "nodes": [f.target],
                 }
-                for f in self.workflows.values()
+                for f in self.plans.values()
             ],
-            "nodes": [n.model_dump() for n in self.nodes.values()],
+            "nodes": [n.snapshot() for n in self.nodes.values()],
             "schemas": list(self.schemas),
             "tools": self.tools,
             "origins": self.origins,

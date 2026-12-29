@@ -12,7 +12,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_ROOT = PROJECT_ROOT / "src" / "backend"
 FRONTEND_ROOT = PROJECT_ROOT / "src" / "frontend"
 WEB_ROOT = FRONTEND_ROOT / "web"
-WORKFLOWS = PROJECT_ROOT / "harness" / "workflows"
 
 # ---------------------------------------------------------------------------
 # 测试隔离：绝不碰真实 openLCA（8080 / config.toml 配置端口）和真实 workspace。

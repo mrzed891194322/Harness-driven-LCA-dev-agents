@@ -63,9 +63,23 @@ _CHANGE = {
 }
 
 
+_READ_TARGETS = {
+    "source": "read_source",
+    "input": "read_input",
+    "calculation_id": "read_receipt",
+    "provider_receipt_id": "read_receipt",
+}
+
+
 def descriptors(spec: dict, actor: str) -> dict:
     """One declaration for Pi permission policy, MCP discovery and tool enforcement."""
     role = spec["agents"][actor]
+    grants = role.get("controls")
+    explicit = grants is not None
+
+    def allowed(name: str, legacy=True) -> bool:
+        return name in grants if grants is not None else legacy
+
     aliases = [v for s in source_catalog(spec) for v in (s["alias"], s["id"])]
     type_rule = spec.get("schema", {}).get("properties", {}).get("type")
     is_mapping = isinstance(type_rule, dict) and type_rule.get("const") in (
@@ -74,14 +88,14 @@ def descriptors(spec: dict, actor: str) -> dict:
     )
     # Advertise only the read targets actually bound for this task.
     targets = {}
-    if aliases:
+    if aliases and allowed("read_source"):
         targets["source"] = {**_choice(aliases), "description": "原件编号，如 S1。"}
-    if spec.get("inputs"):
+    if spec.get("inputs") and allowed("read_input"):
         targets["input"] = {
             **_choice(list(spec["inputs"])),
             "description": "只读输入名。",
         }
-    if is_mapping:
+    if is_mapping and allowed("read_receipt"):
         targets["calculation_id"] = {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
         targets["provider_receipt_id"] = {
             "type": "string",
@@ -110,7 +124,16 @@ def descriptors(spec: dict, actor: str) -> dict:
             {**_object(reason=_MESSAGE), "required": ["reason"]},
         ),
     }
-    if role.get("review"):
+    if not allowed("read"):
+        if not targets:
+            del tools["read"]
+        else:
+            props = tools["read"][1]["properties"]
+            del props["revision"]
+            if "input" not in targets:
+                del props["index"], props["item_ids"]
+            tools["read"] = ("指定一个已授权读取目标。", tools["read"][1])
+    if allowed("review", role.get("review")):
         tools["review"] = (
             "登记所读版本的复核结论和依据，省略 item_ids 时针对整稿。",
             {
@@ -123,8 +146,8 @@ def descriptors(spec: dict, actor: str) -> dict:
             },
         )
     if is_mapping and type_rule["const"] == "mapping@4":
-        mode = role.get("mapping_tools", "legacy")
-        if mode == "candidates" or role.get("write"):
+        mode = "compact" if explicit else role.get("mapping_tools", "legacy")
+        if explicit or mode == "candidates" or role.get("write"):
             tools.update(
                 mapping_actions.descriptors(
                     aliases,
@@ -133,7 +156,11 @@ def descriptors(spec: dict, actor: str) -> dict:
                     bound="inventory" in spec.get("inputs", {}),
                 )
             )
-    if role.get("write"):
+            if not allowed("read_input" if spec.get("inputs") else "read_source"):
+                tools.pop("map_record", None)
+            if not allowed("read_source"):
+                tools["map_summary"][1]["properties"].pop("reference_flow", None)
+    if allowed("edit", role.get("write")):
         tools["edit"] = (
             "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。",
             _object(
@@ -144,12 +171,12 @@ def descriptors(spec: dict, actor: str) -> dict:
         )
     sharing = role.get("shared_notes", [])
     note_id = {"type": "string", "pattern": shared_notes.ID_PATTERN}
-    if "read" in sharing:
+    if allowed("shared_read", "read" in sharing):
         tools["shared_read"] = (
             "列出临时文件或按 note_id 读取。",
             _object(note_id=note_id, **_PAGE),
         )
-    if "write" in sharing:
+    if allowed("shared_write", "write" in sharing):
         tools["shared_write"] = (
             "新建共享临时文件并返回 note_id。",
             {
@@ -179,6 +206,7 @@ def descriptors(spec: dict, actor: str) -> dict:
     return {
         k: {"name": k, "description": desc, "inputSchema": schema}
         for k, (desc, schema) in tools.items()
+        if k == "read" or allowed(k)
     }
 
 
@@ -275,6 +303,13 @@ class Control:
         try:
             if name not in self.tools:
                 return self.denied()
+            if name == "read":
+                grants = self.spec["agents"][self.actor].get("controls")
+                required = {_READ_TARGETS[k] for k in args if k in _READ_TARGETS} or {
+                    "read"
+                }
+                if grants is not None and not required.issubset(grants):
+                    return self.denied()
             error = next(
                 Draft202012Validator(self.tools[name]["inputSchema"]).iter_errors(args),
                 None,
@@ -288,8 +323,13 @@ class Control:
                     )
                 if name == "read" and error.validator == "additionalProperties":
                     raise ValueError("read 参数未绑定，请按本轮工具定义选择读取目标。")
-                raise ValueError(f"{error.json_path} 参数不符合工具定义。")
-            result = self._invoke(name, args)
+                result = {
+                    "ok": False,
+                    "code": "invalid_arguments",
+                    "error": f"{error.json_path} 参数不符合工具定义。",
+                }
+            else:
+                result = self._invoke(name, args)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             result = {"ok": False, "error": str(exc)[:750]}
         if not fits(result):

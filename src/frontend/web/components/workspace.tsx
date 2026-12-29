@@ -4,7 +4,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, CheckCircle2, FolderPlus, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useLocale } from "../lib/i18n/locale-context";
-import type { Catalog, NodeSpec, Project } from "../lib/workspace";
+import { agentOperations, type Catalog, type NodeSpec, type Project } from "../lib/workspace";
 
 export function useText() {
   const { locale } = useLocale();
@@ -45,10 +45,11 @@ export function NodePath({ nodes }: { nodes: string[] }) {
   </div>;
 }
 
-export function Roles({ node }: { node: NodeSpec }) {
+export function Roles({ node, preview = false }: { node: NodeSpec; preview?: boolean }) {
   const t = useText();
   return <section className="lca-stack">
     <h3>{node.title || node.id}</h3>
+    {node.description && <p>{node.description}</p>}
     {Object.entries(node.agents).map(([id, role]) => <details className="lca-detail" key={id}>
       <summary>
         <strong>{id}</strong>
@@ -58,10 +59,9 @@ export function Roles({ node }: { node: NodeSpec }) {
       </summary>
       <dl className="lca-data">
         <dt>{t("可联系", "Contacts")}</dt><dd>{role.contacts?.join(" · ") || "—"}</dd>
-        <dt>{t("可写入", "Write access")}</dt><dd>{role.write?.join(" · ") || t("只读", "Read only")}</dd>
-        <dt>{t("工具", "Tools")}</dt><dd>{[...(role.actions || []), ...(role.tools || [])].join(" · ") || "—"}</dd>
+        <dt>{t("可用操作", "Available operations")}</dt><dd>{agentOperations(role, preview).join(" · ") || "—"}</dd>
       </dl>
-      <pre>{role.prompt || role.task}</pre>
+      {(role.prompt || role.task) && <pre>{role.prompt || role.task}</pre>}
     </details>)}
   </section>;
 }

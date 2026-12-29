@@ -31,7 +31,9 @@ npm run build
 python3 src/scripts/mapping_run_stats.py --project PROJECT_ID --run-id RUN_ID --csv run-counts.csv
 ```
 
-预检未通过、调用故障和正式拒收分别统计。读取、编辑、按行填报、汇总、查库、计算及角色出场按实际记录计数。若结果不可判定，保留 unknown。跨版本比较应固定同一计划、模型和库身份，按首次尝试记录，调试后的重跑单列。
+跨版本比较应固定计划、模型和库身份，按首次尝试记录，重跑单列。历史映射失败率取 `map_record`、`map_candidates`、`map_select`、`map_defer`、`map_summary` 五项失败数之和除以其调用数之和。每次重试单独计数，批量调用计一次。`map_item`、查库和计算另计。分母为零时记“未调用”。
+
+例如，三次补候选分别被权限拦截、返回错误、成功，计三次调用和两次失败。随后成功登记一条 `disputed` 意见，计一次复核成功和一次有异议，映射失败率仍为 2/3。若另一次映射调用缺少结果，则保留两次已知失败和一次结果未知，整体失败率记 `unknown`。详见[统计口径](../../docs/architecture/MCP_TOOLS.md#映射运行统计)。
 
 ## 工具、权限与恢复验证
 

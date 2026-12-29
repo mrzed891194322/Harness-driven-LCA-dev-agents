@@ -1,9 +1,0 @@
-id: foreground
-title: 前景清单
-description: 从原始资料提取或整理已有清单，逐项记录来源、推算和缺口。
-target: foreground
-fields:
-  - {id: product, label: 研究对象, required: true, placeholder: 产品、服务或过程}
-  - {id: basis, label: 功能单位或计量基准, required: true, placeholder: 如 每处理 1 m³ 进水}
-  - {id: scope, label: 系统边界, required: false, placeholder: 包括和排除哪些过程}
-  - {id: scenarios, label: 情景与假设, required: false, placeholder: 基准和备选情景}

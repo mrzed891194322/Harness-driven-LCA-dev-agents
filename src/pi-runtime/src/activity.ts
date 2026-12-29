@@ -134,16 +134,24 @@ export function modelDiagnostic(text: string): string {
   return validationDiagnostic(text);
 }
 
+// Keep a stable reason in the audit while the model still gets one sentence.
+function auditText(text: string, isError: boolean): unknown {
+  if (isError && text.startsWith("Validation failed for tool ")) {
+    return { ok: false, code: "invalid_arguments", error: validationDiagnostic(text) };
+  }
+  return parseAuditText(text);
+}
+
 /** Omit provider internals and binary attachments from the audit. */
 function auditResult(result: any, isError: boolean): unknown {
   if (!Array.isArray(result?.content)) {
     const value = typeof result === "string" ? result : result?.message ?? null;
-    return isError && typeof value === "string" ? validationDiagnostic(value) : value;
+    return isError && typeof value === "string" ? auditText(value, true) : value;
   }
   const parts = result.content.map((part: any) => {
     if (part?.type !== "text") return { type: part?.type ?? "unknown", omitted: true };
     const text = String(part.text ?? "");
-    return parseAuditText(isError ? validationDiagnostic(text) : text);
+    return auditText(text, isError);
   });
   return parts.length === 1 ? parts[0] : parts;
 }

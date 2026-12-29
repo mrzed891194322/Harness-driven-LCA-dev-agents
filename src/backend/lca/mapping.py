@@ -7,6 +7,40 @@ query, but this check does not access or authenticate a database.
 import math
 import re
 
+_RECEIPT_PLACEMENT = "主量回执仅用于 derived 的 quantity，供方折算回执写在 conversion。"
+
+
+def _misplaced_receipts(doc):
+    """Drafts can be incomplete. Only flag explicit contradictions."""
+    data = doc.get("data")
+    rows = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or not isinstance(row.get("trace"), list):
+            continue
+        for j, trace in enumerate(row["trace"]):
+            if not isinstance(trace, dict) or not trace.get("calculation_id"):
+                continue
+            fields = trace.get("fields")
+            if trace.get("origin") not in (None, "derived") or (
+                isinstance(fields, list) and fields and "quantity" not in fields
+            ):
+                yield i, j, row.get("id"), trace
+
+
+def check_receipt_placement(data, updated):
+    """Do not block unrelated edits while an existing draft is being repaired."""
+    if data.get("type") != "mapping@4":
+        return
+    prior = [(key, trace) for _, _, key, trace in _misplaced_receipts(data)]
+    for i, j, key, trace in _misplaced_receipts(updated):
+        if (key, trace) not in prior:
+            raise ValueError(
+                f"/data/items/{i}/trace/{j}/calculation_id (id={key}) {_RECEIPT_PLACEMENT}"
+            )
+        prior.remove((key, trace))
+
 
 def calculated_basis(data):
     """Only new mappings can bind the output basis to a calculation receipt."""
@@ -264,11 +298,7 @@ def _check_adoption(data, meta, error):
                         "推算原始采用量须附计算回执。供方折算请用 conversion.quantity。",
                     )
             elif trace.get("calculation_id"):
-                error(
-                    ptr,
-                    "calculation",
-                    "主量回执仅用于推算 quantity。供方折算回执写在 conversion。",
-                )
+                error(ptr, "calculation", _RECEIPT_PLACEMENT)
             if (
                 trace["origin"] == "derived"
                 and "conversion.quantity" in trace["fields"]

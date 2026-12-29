@@ -50,9 +50,7 @@ def build(sources: list[dict]) -> dict | None:
             continue
         link = f"[{_escape(source['name'])}](source:{sid})"
         quoted = "\n".join("> " + line if line else ">" for line in note.splitlines())
-        entries.append(
-            f"## {link}\n\n完整资料 ID：`{sid}`\n\n用户注释：\n\n{quoted}\n"
-        )
+        entries.append(f"## {link}\n\n完整资料 ID：`{sid}`\n\n用户注释：\n\n{quoted}\n")
     if not entries:
         return None
     content = (
@@ -99,7 +97,10 @@ def persist(p: Project, document: dict) -> dict:
         if folder.exists():
             if meta.exists():
                 existing = load_json(meta)
-                if not is_generated(existing) or existing.get("sha256") != info["sha256"]:
+                if (
+                    not is_generated(existing)
+                    or existing.get("sha256") != info["sha256"]
+                ):
                     raise ValueError("用户注释文档与已有资料冲突")
             if raw_path.exists() and raw_path.read_bytes() == raw and meta.exists():
                 return {**info, "path": str(raw_path)}
@@ -173,6 +174,8 @@ def apply_prompts(nodes: list[dict], document: dict | None) -> None:
                 for line in role.get("prompt", "").split("\n")
                 if not line.startswith(PROMPT_PREFIX)
             ]
-            if document:
+            if document and (
+                role.get("controls") is None or "read_source" in role["controls"]
+            ):
                 lines.append(instruction(document))
             role["prompt"] = "\n".join(lines)

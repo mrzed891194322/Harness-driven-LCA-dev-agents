@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bot, Boxes, ChevronRight, Cpu, FileText, Save, Shield, SlidersHorizontal, Wrench, X } from "lucide-react";
+import { Bot, Boxes, ChevronRight, Cpu, FileText, Save, SlidersHorizontal, Wrench, X } from "lucide-react";
 import "./agent-options.css";
 import { AgentTopology } from "./agent-topology";
 import { apiFetch } from "../../lib/api";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
-import type { NodeSpec, Plan } from "../../lib/workspace";
+import { agentOperations, type NodeSpec, type Plan } from "../../lib/workspace";
 import { useSettings } from "../settings/settings-context";
 import { message, Notice, request, send, useText } from "../workspace";
 
@@ -29,6 +29,7 @@ export function AgentOptions({ nodes, plan, update }: Props) {
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const selectedNode = selection ? nodes.find(node => node.id === selection.node) : undefined;
   const selectedAgent = selectedNode && selection?.agent ? selectedNode.agents[selection.agent] : undefined;
+  const operations = selectedAgent ? agentOperations(selectedAgent) : [];
   const roleId = selectedNode && selection?.agent ? selectedNode.id + "." + selection.agent : "";
   const extra = plan.prompts[roleId] || "";
   const setPrompt = (text: string) => update({ prompts: { ...plan.prompts, [roleId]: text } });
@@ -138,23 +139,15 @@ export function AgentOptions({ nodes, plan, update }: Props) {
           </div>
         </details>
         <details className="flow-block">
-          <summary><Shield className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("权限", "Permissions")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
+          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("操作与联系人", "Operations and contacts")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
           <div className="flow-block-body">
             <h4>{t("可联系", "Contacts")}</h4>
             <ul className="flow-path-list">{selectedAgent.contacts?.length ?
               selectedAgent.contacts.map(contact => <li key={contact}><code className="flow-path-chip">{contact}</code></li>) :
               <li className="flow-empty">{t("无", "None")}</li>}</ul>
-            <h4>{t("可写入", "Write access")}</h4>
-            <ul className="flow-path-list">{selectedAgent.write?.length ?
-              selectedAgent.write.map(item => <li key={item}><code className="flow-path-chip">{item}</code></li>) :
-              <li className="flow-empty">{t("只读", "Read only")}</li>}</ul>
-          </div>
-        </details>
-        <details className="flow-block">
-          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("工具", "Tools")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
-          <div className="flow-block-body">
-            <ul className="flow-path-list">{[...(selectedAgent.actions || []), ...(selectedAgent.tools || [])].length ?
-              [...(selectedAgent.actions || []), ...(selectedAgent.tools || [])].map((tool, index) => <li key={index}><code className="flow-path-chip">{tool}</code></li>) :
+            <h4>{t("可用操作", "Available operations")}</h4>
+            <ul className="flow-path-list">{operations.length ?
+              operations.map(tool => <li key={tool}><code className="flow-path-chip">{tool}</code></li>) :
               <li className="flow-empty">{t("无", "None")}</li>}</ul>
           </div>
         </details>

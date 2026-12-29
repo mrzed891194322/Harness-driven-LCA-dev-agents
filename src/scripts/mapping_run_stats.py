@@ -10,6 +10,7 @@ import sys
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[2]
 UNKNOWN = "unknown"
@@ -29,6 +30,18 @@ CONTROL = {
     "map_summary": "map_summary",
     "deliver": "交卷",
 }
+# Keep the historical denominator. map_item is reported separately.
+MAPPING = ("map_record", "map_candidates", "map_select", "map_defer", "map_summary")
+MAP_FAILURES = (
+    "映射参数不符数",
+    "映射行未找到数",
+    "映射其他工具返回失败数",
+    "映射权限拦截数",
+    "映射重复拦截数",
+    "映射取消数",
+    "映射未分类失败数",
+)
+VERDICTS = {v: f"复核{v}数" for v in ("checked", "disputed", "uncertain")}
 LOOKUP = {
     "health_check",
     "query_descriptors",
@@ -43,6 +56,8 @@ STATUS = {"committed", "needs_attention", "paused", "waiting_input", "setup_erro
 
 def _operation(name: str) -> str:
     match name.split("__"):
+        case ["mcp", "harness_control", "review"]:
+            return "复核"
         case ["mcp", "harness_control", action]:
             return CONTROL.get(action, "")
         case ["mcp", "control_openlca", action] if action in LOOKUP:
@@ -64,20 +79,56 @@ def _payload(event: dict) -> dict:
     return result if isinstance(result, dict) else {}
 
 
-def _outcome(
-    event: dict, obj: dict
-) -> tuple[bool | None, bool | None, bool | None, bool]:
+class Outcome(NamedTuple):
+    ok: bool | None = None
+    valid: bool | None = None
+    accepted: bool | None = None
+    receipt: bool = False
+    verdict: str = ""
+    failure: str = ""
+
+
+def _mapping_failure(event: dict, obj: dict) -> str:
+    # Only protocol identifiers and Pi's exact cancellation signal are trusted.
+    if event.get("blocked") is True or obj.get("code") == "permission_denied":
+        return "映射权限拦截数"
+    if obj.get("code") == "invalid_arguments":
+        return "映射参数不符数"
+    if obj.get("code") == "mapping_row_missing":
+        return "映射行未找到数"
+    raw = event.get("result")
+    if raw == "Operation aborted":
+        return "映射取消数"
+    if isinstance(raw, str) and raw.startswith(
+        ("same_tool_limit:", "same_tool_limit_soft:")
+    ):
+        return "映射重复拦截数"
+    return "映射其他工具返回失败数" if obj.get("ok") is False else "映射未分类失败数"
+
+
+def _outcome(event: dict, obj: dict) -> Outcome:
     """A successful MCP response can still contain valid=false or ok=false."""
     ok, valid, accepted = (
         obj.get(k) if isinstance(obj.get(k), bool) else None
         for k in ("ok", "valid", "accepted")
     )
-    if event.get("ok") is False or accepted is False:
+    if event.get("ok") is False or accepted is False or event.get("blocked") is True:
         ok = False
     receipt = bool(
         re.fullmatch(r"provider_[0-9a-f]{24}", str(obj.get("provider_receipt_id")))
     )
-    return ok, valid, accepted, receipt
+    review = obj.get("review")
+    verdict = review.get("verdict") if isinstance(review, dict) else None
+    return Outcome(
+        ok,
+        valid,
+        accepted,
+        receipt,
+        VERDICTS.get(verdict, "") if isinstance(verdict, str) else "",
+        _mapping_failure(event, obj)
+        if ok is False and _operation(event["tool"]) in MAPPING
+        else "",
+    )
 
 
 def _elapsed(start, end):
@@ -110,7 +161,8 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
         raise ValueError("未找到该运行的独立日志文件")
 
     # Store only the compact outcome of each call. The provider's own ID can repeat.
-    calls, outcomes, turns = {}, {}, {}
+    calls, outcomes, turns, aliases = {}, {}, {}, {}
+    workflow = None
     model_counts = {}
     hints = recoveries = 0
     marks = {
@@ -131,11 +183,21 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
             except ValueError:
                 complete = False
                 break
+            if n == 1 and isinstance(e, dict):
+                node = e.get("workflow")
+                schemas = e.get("schema_digests")
+                # Older journals can lack the frozen output schema.
+                if (schemas is None and node == "mapping") or (
+                    isinstance(schemas, dict) and list(schemas) == ["mapping"]
+                ):
+                    workflow = node
             if (
                 not isinstance(e, dict)
+                or not isinstance(workflow, str)
+                or not workflow
                 or e.get("project_id") != project
                 or e.get("run_id") != run_id
-                or e.get("workflow") != "mapping"
+                or e.get("workflow") != workflow
             ):
                 raise ValueError("日志不属于指定映射任务")
             kind = e.get("type")
@@ -155,11 +217,12 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                     status = e["status"]
             elif kind == "turn":
                 actor = e.get("agent")
-                if not turn or not actor:
+                if not turn or not isinstance(actor, str) or not actor:
                     complete = False
-                turns[turn] = (
-                    actor if actor in ("editor", "search", "reviewer") else "其他"
-                )
+                    continue
+                if actor not in ("editor", "search", "reviewer"):
+                    actor = aliases.setdefault(actor, f"agent_{len(aliases) + 1}")
+                turns[turn] = actor
             elif kind == "budget_hint":
                 hints += 1
             elif kind == "budget_handoff":
@@ -179,12 +242,12 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                 else:
                     payload = _payload(e)
                     result = _outcome(e, payload)
-                    if result[0] is False:
+                    if result.ok is False:
                         if e.get("blocked") is True:
                             marks["未授权工具拦截数"].add(key)
                         elif payload.get("code") == "permission_denied":
                             marks["工具明确拒权数"].add(key)
-                    elif result[0] and name.startswith("mcp__harness_control__map_"):
+                    elif result.ok and name.startswith("mcp__harness_control__map_"):
                         if payload.get("auto_read") is True:
                             marks["主稿自动读取数"].add(key)
                         if name == "mcp__harness_control__map_select" and payload.get(
@@ -211,24 +274,42 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
         if not label:
             continue
         counts[label + "调用数"] += 1
-        ok, valid, accepted, receipt = outcomes.get(key, (None, None, None, False))
+        result = outcomes.get(key, Outcome())
+        ok = result.ok
         if ok is False:
             counts[label + "失败数"] += 1
         elif ok is None:
             uncertain.add(label + "失败数")
+        if label in MAPPING or label == "查库":
+            group = "查库" if label == "查库" else "映射"
+            if ok is False:
+                counts[group + "已知失败数"] += 1
+                if result.failure:
+                    counts[result.failure] += 1
+            elif ok is None:
+                counts[group + "结果未知数"] += 1
+        if label == "复核" and ok is not False:
+            if ok:
+                counts["复核成功数"] += 1
+            else:
+                uncertain.add("复核成功数")
+            if ok and result.verdict:
+                counts[result.verdict] += 1
+            else:
+                uncertain.update(VERDICTS.values())
         if label == "预检":
-            if valid is False:
+            if result.valid is False:
                 counts["预检未通过数"] += 1
-            elif ok is not False and valid is None:
+            elif ok is not False and result.valid is None:
                 uncertain.add("预检未通过数")
         if label == "交卷":
-            if accepted is False:
+            if result.accepted is False:
                 counts["交卷拒收数"] += 1
-            elif accepted is None:
+            elif result.accepted is None:
                 uncertain.add("交卷拒收数")
         if name == "mcp__control_openlca__inspect_provider":
             counts["inspect_provider次数"] += 1
-            if ok and receipt:
+            if ok and result.receipt:
                 counts["成功供方回执数"] += 1
             elif ok is not False:
                 uncertain.add("成功供方回执数")
@@ -247,6 +328,17 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
     fields.extend(["回合提醒数", "预算回交数"])
     counts.update({k: len(v) for k, v in marks.items()})
     fields.extend(marks)
+    fields += [
+        "复核调用数",
+        "复核失败数",
+        "复核成功数",
+        *VERDICTS.values(),
+        "映射已知失败数",
+        *MAP_FAILURES,
+        "映射结果未知数",
+        "查库已知失败数",
+        "查库结果未知数",
+    ]
     if counts["缺少返回数"]:
         uncertain.update(marks)
     export = {
@@ -274,6 +366,9 @@ def main(argv=None) -> int:
         description="从完整运行日志导出单次映射统计。不导出项目名、原件、参数或回包。",
         epilog=(
             "预检失败数只计 validate 返回 valid=false，预检调用故障数仅计调用故障。"
+            "复核按成功登记的 verdict 分列，有异议也属登记成功。"
+            "映射分项沿用五项操作口径，不含 map_item。拦截和取消计入已知失败。"
+            "映射、查库已知失败不含结果未知的调用。自定义角色按本次出场顺序匿名。"
             "交卷拒收数只计 deliver 返回 accepted=false，包含在交卷失败数内。"
             "查库含角色发起的连接检查，批量调用只计一次。读取和编辑指 read 和 edit，"
             "各映射动作、主动交接与预算回交分别统计。缺失的结果按 unknown 处理。"

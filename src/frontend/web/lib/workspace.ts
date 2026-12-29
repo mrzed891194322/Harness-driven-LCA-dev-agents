@@ -1,6 +1,12 @@
 export type Source = { id: string; name: string; size: number; note: string };
-export type Role = { actions?: string[]; task?: string; prompt?: string; model?: string; contacts: string[]; write: string[]; tools: string[] };
-export type NodeSpec = { id: string; title: string; entry?: string; agents: Record<string, Role>; delivery: { by: string } };
+export type Role = {
+  controls?: string[] | null; actions?: string[]; tools: string[]; contacts: string[];
+  task?: string; prompt?: string; model?: string; write?: string[];
+};
+export type NodeSpec = {
+  id: string; title: string; description?: string; output?: string; entry?: string;
+  agents: Record<string, Role>; delivery: { by: string };
+};
 export type Workflow = {
   id: string; title: string; description: string; output: string; target: string;
   prepare?: string; inventory: boolean; nodes: string[];
@@ -64,6 +70,20 @@ export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string
     notes: saved?.notes ?? "", fields: saved?.fields ?? {},
     prompts: saved?.prompts ?? {}, models: saved?.models ?? {},
   };
+}
+
+// Older personal plans can have a different ID from their target node.
+export function plansForNode(catalog: Catalog, id: string) {
+  return catalog.workflows.filter(plan => plan.target === id);
+}
+
+export function planTitle(plan: Workflow) {
+  return plan.id === plan.target || !plan.title || plan.title === plan.id ? plan.title || plan.id : plan.title + " · " + plan.id;
+}
+
+export function agentOperations(role: Role, preview = false) {
+  const controls = preview ? role.actions ?? role.controls : role.controls ?? role.actions;
+  return [...new Set([...(controls ?? []), ...(role.tools ?? [])])];
 }
 
 export function planNodes(catalog: Catalog, workflow: Workflow): NodeSpec[] {

@@ -3,6 +3,7 @@
 import pytest
 
 from backend.lca import mapping_receipts
+from backend.lca.mapping import check_receipt_placement
 from backend.lca.storage import atomic_json, load_json
 from tests.test_mapping_actions import ALT, PRIMARY, make, ok
 
@@ -53,14 +54,16 @@ def test_offer_does_not_guess_or_create_rows(author, tmp_path):
     offer = dict(id="1", receipt=PRIMARY, reason="checked mass basis")
     empty = ok(search, "read")
     reply = search.call("map_candidates", **offer)
-    assert not reply["ok"] and reply["error"] == "找不到对应的映射行。"
+    assert not reply["ok"] and reply["error"] == "未找到映射行，请核对行 ID。"
     assert ok(search, "read") == empty
     record(author)
     before = ok(search, "read")
     for key in ("1", "jar contents", "plant"):
         reply = search.call("map_candidates", **{**offer, "id": key})
         assert reply["code"] == "mapping_row_missing"
-        assert reply["error"] == "找不到对应的映射行。" and "choices" not in reply
+        assert (
+            reply["error"] == "未找到映射行，请核对行 ID。" and "choices" not in reply
+        )
     assert ok(search, "read") == before
     offer["id"] = "filled"
     assert not search.call(
@@ -109,10 +112,12 @@ def test_unique_bound_row_by_actual_inventory_id_only(author, tmp_path):
 
 def test_citation_fields_and_status_from_verified_receipts(author):
     record(author)
-    assert ok(author, "map_select", **choose())["status"] == "ready"
+    result = ok(author, "map_select", **choose())
+    assert result["status"] == "ready" and result["candidate_count"] == 1
     before = ok(author, "read")
     assert before["data"]["context"]["database_status"] == "unknown"
     a = before["data"]["data"]["items"][0]["adoption"]
+    assert a["basis_reason"] == a["boundary_reason"] == choose()["reason"]
     assert a["basis_quote"] == "net output"
     assert a["scope_quote"] == "Includes final sorting."
     for status in ["unknown", "mismatch", "unavailable"]:
@@ -125,6 +130,91 @@ def test_citation_fields_and_status_from_verified_receipts(author):
     )
     assert ok(author, "read")["data"]["context"] == {"database_status": "available"}
     assert ok(author, "deliver")["receipt"]["accounting"][0]["quantity"] == 13
+
+
+@pytest.mark.parametrize(
+    "source,target,expected",
+    [
+        ("t·km", "t*km", 36),
+        ("tkm", "t·km", 36),
+        ("kg·km", "tkm", 0.036),
+        ("t*km", "kgkm", 36000),
+        ("tons", "t", None),
+        ("tons*km", "tkm", None),
+        ("km", "tkm", None),
+        ("t", "tkm", None),
+    ],
+)
+def test_auto_conversion_preserves_freight_dimension(author, source, target, expected):
+    path = mapping_receipts.directory(author.project, "trial") / (PRIMARY + ".json")
+    atomic_json(path, {**load_json(path), "unit": target})
+    ok(
+        author,
+        "map_record",
+        id="leg",
+        flow="freight",
+        observations=[dict(source="S2", cell="Utility!C4", unit=source)],
+        reason="recorded",
+    )
+    before = ok(author, "read")
+    result = author.call("map_select", **choose(id="leg"))
+    if expected is None:
+        assert not result["ok"] and "id=leg" in result["error"]
+        assert result["error"].count("。") == 1
+        assert ok(author, "read") == before
+        return
+    assert result["ok"], result
+    assert result["quantity"] == 36 and result["unit"] == source
+    ok(author, "map_summary")
+    receipt = ok(author, "deliver")["receipt"]
+    calc = receipt["calculations"][result["auto_conversion"]]
+    assert calc["inputs"][0]["unit"] == source
+    assert calc["quantity"] == expected and calc["unit"] == target
+    assert receipt["accounting"][0]["quantity"] == expected
+
+
+def test_row_validation_identifies_the_actual_target(author):
+    record(author)
+    ok(
+        author,
+        "map_record",
+        id="second",
+        flow="containers",
+        observations=[dict(source="S1", line=3, value=3, unit="kg")],
+        reason="weighed",
+    )
+    before = ok(author, "read")
+    bad = author.call("map_select", **choose(id="second", scope_quote="not in receipt"))
+    assert not bad["ok"] and "id=second" in bad["error"]
+    assert "/data/items/1/adoption/scope_quote" in bad["error"]
+    assert ok(author, "read") == before
+
+
+def test_misplaced_primary_receipt_rejected_before_writing(author):
+    record(author)
+    before = ok(author, "read")
+    path = "/data/items/0/trace/0/calculation_id"
+    bad = author.call(
+        "edit", changes=[dict(op="add", path=path, value="calc_" + "a" * 24)]
+    )
+    assert not bad["ok"] and "id=filled" in bad["error"] and path in bad["error"]
+    assert ok(author, "read") == before
+
+
+def test_receipt_guard_allows_incomplete_traces_and_repairs():
+    def doc(**trace):
+        row = dict(id="item", trace=[dict(calculation_id="calc_" + "b" * 24, **trace)])
+        return {"type": "mapping@4", "data": {"items": [row]}}
+
+    before = doc()
+    incomplete = doc(origin="derived")
+    wrong = doc(origin="derived", fields=["conversion.quantity"])
+    fixed = doc(origin="derived", fields=["quantity"])
+    check_receipt_placement(before, incomplete)
+    with pytest.raises(ValueError, match="conversion"):
+        check_receipt_placement(incomplete, wrong)
+    check_receipt_placement(wrong, dict(wrong, gaps=["still investigating"]))
+    check_receipt_placement(wrong, fixed)
 
 
 @pytest.mark.parametrize("status", ["mismatch", "unavailable"])

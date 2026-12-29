@@ -337,6 +337,10 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
+            if data.get("type") == "mapping@4":
+                from .mapping import check_receipt_placement
+
+                check_receipt_placement(data, updated)
             if data.get("type") in ("foreground@3", "foreground@4", "foreground@5"):
                 before = _observations(data)
                 for key_ref, raw in _observations(updated).items():

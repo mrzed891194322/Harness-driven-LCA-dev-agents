@@ -6,9 +6,11 @@
 |---|---|
 | 启停面板、设置、服务诊断 | [.agents/skills/proj-ops/SKILL.md](.agents/skills/proj-ops/SKILL.md) |
 | 修改界面、HTTP、共享稿、运行器、Pi 或控制工具 | [.agents/skills/code-dev/SKILL.md](.agents/skills/code-dev/SKILL.md) |
-| 把一句话、提示、论文中的做法等变成工作流、节点、Schema 或 MCP | [.agents/skills/harness-edit/SKILL.md](.agents/skills/harness-edit/SKILL.md) |
+| 把一句话、提示、论文中的做法等变成节点、Agent、Schema 或 MCP | [.agents/skills/harness-edit/SKILL.md](.agents/skills/harness-edit/SKILL.md) |
 
 ## 当前边界
+
+- 一个节点目录定义一次任务。计划字段与成员放在 `node.yaml`，任务、模型、联系人和挂载操作放在 `agents/<id>.yaml`。公共提示按全局、节点两级加载。新配置只通过 `tools` 授权，不按岗位名授予权限或推荐收件人。
 
 - 每次选一个目标，直接读取所选资料并按本节点的 Schema 交付。个人文件不经过内置整理节点。标准清单可显式复用。不要依文件格式、数量或校验结果擅自调度其他节点。
 - LangGraph 落实节点配置的联系人范围，由 Agent 决定下一步。多人可以共写主文件，每个节点只有一位授权交卷人。拒权只给一句提示，不猜操作名、不推荐接手人。自愿交接优先，角色耗尽时的有限回交按节点授权处理，不能代替正式提交。
@@ -37,4 +39,4 @@
 - `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。前景跨行直接传 `item_id`，未入稿的中间结果可只引 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
 - 图表小字用 `file_reader.pdf_render` 的 `region` 局部放大，引用 `region_ref`。工具按岗位授权，协作、交卷及送审由 Agent 决定。
 - 主稿与输入的大结果按返回的 `next_offset` 续读，使用 `index` 或 `item_ids` 定位。禁止为读取超长结果开放临时目录。
-- `review: true` 只授权记录意见。复核绑定修订与摘要，是否邀请复核由 Agent 决定。用户诊断包用 `--collect` 生成，分享前核查成果内容。
+- 挂载 `review` 只授权记录意见。复核绑定修订与摘要，是否邀请复核由 Agent 决定。用户诊断包用 `--collect` 生成，分享前核查成果内容。

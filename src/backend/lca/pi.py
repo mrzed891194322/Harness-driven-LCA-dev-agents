@@ -129,7 +129,11 @@ def launch_spec(
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         calc = bindings["calculation"]
         env = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder), "LCA_CALC_DRAFT": ""}
-        if spec.get("workspace") and spec.get("output") == "foreground":
+        if (
+            spec.get("workspace")
+            and spec.get("output") == "foreground"
+            and (cfg.get("controls") is None or "read" in cfg["controls"])
+        ):
             env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(root)])
             env["LCA_CALC_DRAFT"] = json.dumps(
                 dict(

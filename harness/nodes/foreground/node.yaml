@@ -1,27 +1,11 @@
 id: foreground
 title: 前景清单
+description: 从原始资料提取或整理已有清单，逐项记录来源、推算和缺口。
 output: foreground
 entry: editor
-delivery: {by: editor}
-agents:
-  editor:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
-    shared_notes: [read, write]
-    task: >-
-      阅读当前清单、计划与获准资料，构建或按用户要求修订各情景的投入、产出、直接排放和废物。
-      已有工作稿时保留行 ID，区分原始观测和交付量，核对各层汇总是否重复。
-      记录异议和缺口，自行决定何时提交。
-    write: [foreground]
-    contacts: [calculator, reviewer]
-  calculator:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
-    shared_notes: [read, write]
-    task: 核对计量基准和单位，在同一清单中补充换算式、输入引用及结果，缺少参数时标记未知。
-    write: [foreground]
-    contacts: [editor, reviewer]
-  reviewer:
-    tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
-    review: true
-    shared_notes: [read, write]
-    task: 独立对照证据，指出具体行、漏项、重复、换算及边界问题。向相关作者说明理由和建议。
-    contacts: [editor, calculator]
+agents: [editor, calculator, reviewer]
+fields:
+  - {id: product, label: 研究对象, required: true, placeholder: 产品、服务或过程}
+  - {id: basis, label: 功能单位或计量基准, required: true, placeholder: 如 每处理 1 m³ 进水}
+  - {id: scope, label: 系统边界, required: false, placeholder: 包括和排除哪些过程}
+  - {id: scenarios, label: 情景与假设, required: false, placeholder: 基准和备选情景}

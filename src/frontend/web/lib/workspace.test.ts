@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, draftKey, hasStandardInput, initialPlan, inputChoices, planNodes,
+  activePlan, agentOperations, draftKey, hasStandardInput, initialPlan, inputChoices, planNodes, plansForNode, planTitle,
   restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
 } from "./workspace.ts";
@@ -18,6 +18,27 @@ const catalog: Catalog = {
     agents: { editor: { write: ["foreground"], tools: [], contacts: [] } },
   })),
 };
+
+test("node cards keep all matching personal plans and their original IDs", () => {
+  const alias = { ...flow, id: "my-study" };
+  const data = { ...catalog, workflows: [flow, alias, { ...flow, id: "x", target: "other" }] };
+  const plans = plansForNode(data, "study");
+  assert.deepEqual(plans.map(plan => plan.id), ["study", "my-study"]);
+  assert.deepEqual(plans.map(planTitle), ["Study", "Study · my-study"]);
+  assert.deepEqual(plansForNode(data, "normalize"), []);
+  assert.equal(initialPlan(plans[1], "new", "").workflow, "my-study");
+  assert.deepEqual(planNodes(data, plans[1]).map(node => node.id), ["study"]);
+});
+
+test("agent operations reflect mounted controls and the final preview without write flags", () => {
+  const role = { contacts: [], tools: ["lookup"], controls: ["read", "send", "edit"], actions: ["read", "edit"] };
+  assert.deepEqual(agentOperations(role), ["read", "send", "edit", "lookup"]);
+  assert.deepEqual(agentOperations(role, true), ["read", "edit", "lookup"]);
+  assert.deepEqual(agentOperations({ ...role, controls: [] }), ["lookup"]);
+  assert.deepEqual(agentOperations({ ...role, controls: null }), ["read", "edit", "lookup"]);
+  assert.deepEqual(agentOperations({ ...role, actions: [] }, true), ["lookup"]);
+  assert.deepEqual(agentOperations({ contacts: ["another"], tools: [], write: ["draft"] }), []);
+});
 
 test("a workflow, mode, project or baseline change gets a separate draft", () => {
   const keys = [

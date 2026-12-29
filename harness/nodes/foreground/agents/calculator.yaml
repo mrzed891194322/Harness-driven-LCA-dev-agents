@@ -1,0 +1,18 @@
+task: >-
+  核对计量基准和单位，在同一清单中补充换算式、输入引用及结果，缺少参数时标记未知。
+contacts: [editor, reviewer]
+tools:
+  - read
+  - read_source
+  - inspect_schema
+  - validate
+  - edit
+  - shared_read
+  - shared_write
+  - send
+  - pause
+  - file_reader.pdf_read
+  - file_reader.pdf_search
+  - file_reader.pdf_render
+  - calculation.evaluate
+  - calculation.convert

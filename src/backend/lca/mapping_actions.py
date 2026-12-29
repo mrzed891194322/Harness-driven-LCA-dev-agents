@@ -47,10 +47,10 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
     observation = dict(
         _object(
             source=_choices(*aliases) if aliases else _TEXT,
-            cell={**_TEXT, "description": "工作表!单元格，自动读取原值。"},
+            cell={**_TEXT, "description": "工作表!单元格，自动取值，省略 value。"},
             quote={
                 **_TEXT,
-                "description": "给定 line 时可省略。否则摘录唯一原句，必须包含所报读数。",
+                "description": "给定 line 时可省略，否则摘录含读数的唯一原句。",
             },
             line=_LINE,
             end_line=_LINE,
@@ -58,7 +58,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             unit=_TEXT,
             field={
                 **_TEXT,
-                "description": "直接用量为 quantity。其他观察用有意义的字段名。",
+                "description": "直接用量为 quantity，其他观察用有意义的字段名。",
             },
         ),
         required=["source"],
@@ -133,7 +133,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
         if bound:
             form["properties"]["inventory_id"] = {
                 **_TEXT,
-                "description": "复用输入可改传唯一的原清单行 ID。与 id 二选一。",
+                "description": "原清单行 ID，与 id 二选一。",
             }
         else:
             form["required"].append("id")
@@ -141,7 +141,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
 
     tools: dict[str, tuple[str, dict]] = {
         "map_candidates": (
-            "给已有行补候选，单个用 receipt 和 reason，多个用 alternatives。",
+            "只补备选，单个用 receipt 和 reason，多个用 alternatives。",
             existing("alternatives", "reason", receipt=_PROVIDER, required=[]),
         )
     }
@@ -175,18 +175,24 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
         ),
     )
     tools["map_select"] = (
-        "按回执选择供方，依据填原文短句或 @字段名，改选用 replace=true。",
+        "按回执选定供方并自动登记候选，改选用 replace=true。",
         existing(
-            "reason",
             "fulfillment",
             "covered_by",
             "boundary",
             "transport_review",
             "related_ids",
-            "conversion_id",
             "hold",
             "replace",
             receipt=_PROVIDER,
+            reason={
+                **_TEXT,
+                "description": "说明计量与边界，自动填入 basis_reason 和 boundary_reason。",
+            },
+            conversion_id={
+                **_CALC,
+                "description": "同口径可自动换算单位，口径不同须给出具名计算回执。",
+            },
             basis_quote={
                 **_TEXT,
                 "description": "计量原文或 @" + "、@".join(_BASIS_FIELDS),
@@ -412,6 +418,16 @@ def _choose(control, row, args):
     )
 
 
+def _validation_error(problem, rows, index=None):
+    path = problem["path"]
+    part, sep, tail = path.removeprefix("/data/items/").partition("/")
+    if path.startswith("/data/items/") and part.isdigit():
+        i = int(part) if index is None else index
+        if i < len(rows):
+            path = f"/data/items/{i}{sep}{tail} (id={rows[i].get('id', '?')})"
+    return ValueError(f"{path} {problem['message']}")
+
+
 def _item(control, doc, args):
     rows = doc["data"]["items"]
     index = next((i for i, r in enumerate(rows) if r["id"] == args["id"]), None)
@@ -471,6 +487,7 @@ def _item(control, doc, args):
     if row["state"] == "unmatched" and not row["candidates"]:
         raise ValueError("查无合适候选请用 edit 补全检索依据，尚未检索请保留 pending。")
     if index is None:
+        index = len(rows)
         rows.append(row)
     else:
         rows[index] = row
@@ -479,7 +496,7 @@ def _item(control, doc, args):
     # Check this row immediately. Scope links may point to rows the writer will add next.
     trial = dict(doc, data={"items": [row]}, coverage="partial", gaps=["draft"])
     for error in control.validate(trial, draft_row=True):
-        raise ValueError(f"{error['path']} {error['message']}")
+        raise _validation_error(error, rows, index)
     if row.get("adoption", {}).get("status") != "ready" and row["state"] != "excluded":
         doc["coverage"] = "partial"
     return {
@@ -495,7 +512,8 @@ def _item(control, doc, args):
 
 def _summary(control, doc, args):
     rows = doc["data"]["items"]
-    compact = control.spec["agents"][control.actor].get("mapping_tools") == "compact"
+    role = control.spec["agents"][control.actor]
+    compact = role.get("controls") is not None or role.get("mapping_tools") == "compact"
     if compact and "gaps" not in args:
         for r in rows:
             if (
@@ -571,16 +589,7 @@ def _summary(control, doc, args):
         doc["coverage"] = "partial" if doc["gaps"] else "complete"
     problems = control.validate(doc)
     if problems:
-        problem = problems[0]
-        path = problem["path"]
-        index = path.removeprefix("/data/items/").partition("/")[0]
-        if (
-            path.startswith("/data/items/")
-            and index.isdigit()
-            and int(index) < len(rows)
-        ):
-            path += f" (id={rows[int(index)].get('id', '?')})"
-        raise ValueError(f"{path} {problem['message']}")
+        raise _validation_error(problems[0], rows)
     result: dict = dict(coverage=doc["coverage"], rows=len(rows), ready=ready)
     if compact:
         result["database_status"] = context.get("database_status", "unknown")
@@ -644,7 +653,7 @@ def _compact(control, doc, name, args):
         return {
             "ok": False,
             "code": "mapping_row_missing",
-            "error": "找不到对应的映射行。",
+            "error": "未找到映射行，请核对行 ID。",
         }
     row = found[0]
     if len(found) != 1 or sum(r.get("id") == row.get("id") for r in rows) != 1:
@@ -723,10 +732,7 @@ def _compact(control, doc, name, args):
         try:
             auto = convert_record(root, units)["calculation_id"]
         except ValueError as exc:
-            raise ValueError(
-                f"{exc} 原量 {row['quantity']} {row['unit']}，供方单位 {unit}。"
-                "口径或量纲不同须用具名 inputs 保留原量和原单位，给出 conversion_id，或先 hold=true。"
-            ) from exc
+            raise ValueError(f"id={row['id']} ({row['unit']} → {unit}) {exc}") from exc
         choice["conversion_id"] = auto
     result = _item(control, doc, choice)
     if auto:
@@ -738,10 +744,12 @@ def write(control, name, args):
     """Use the ordinary last-read revision and atomic writer lock, including for a summary."""
     spec = control.spec
     implicit = control.revision is None
-    compact = spec["agents"][control.actor].get("mapping_tools") in {
-        "compact",
-        "candidates",
-    }
+    role = spec["agents"][control.actor]
+    compact = (
+        name != "map_item"
+        if role.get("controls") is not None
+        else role.get("mapping_tools") in {"compact", "candidates"}
+    )
     if (implicit and not compact) or (
         args.get("replace") and (implicit or control.implicit_read)
     ):
