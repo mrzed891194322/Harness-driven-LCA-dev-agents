@@ -72,29 +72,29 @@ def descriptors(spec: dict, actor: str) -> dict:
         "mapping@3",
         "mapping@4",
     )
-    receipt_arg = (
-        {
-            "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"},
-            "provider_receipt_id": {
-                "type": "string",
-                "pattern": "^provider_[0-9a-f]{24}$",
-            },
+    # Advertise only the read targets actually bound for this task.
+    targets = {}
+    if aliases:
+        targets["source"] = {**_choice(aliases), "description": "原件编号，如 S1。"}
+    if spec.get("inputs"):
+        targets["input"] = {
+            **_choice(list(spec["inputs"])),
+            "description": "只读输入名。",
         }
-        if is_mapping
-        else {}
-    )
+    if is_mapping:
+        targets["calculation_id"] = {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
+        targets["provider_receipt_id"] = {
+            "type": "string",
+            "pattern": "^provider_[0-9a-f]{24}$",
+        }
     tools = {
         "read": (
-            "读取主稿、输入或资料，支持按行和分页读取。"
-            if not is_mapping
-            else "读取主稿、输入、资料或本轮回执，支持按行和分页读取。",
+            "read() 读主稿，其他目标每次只指定一个，index 或 item_ids 仅用于主稿及清单。",
             _object(
-                source=_choice(aliases),
-                input=_choice(list(spec.get("inputs", {}))),
+                **targets,
                 item_ids=_IDS,
                 index={"type": "boolean"},
                 revision={"type": "integer", "minimum": 0},
-                **receipt_arg,
                 **_PAGE,
             ),
         ),
@@ -258,7 +258,7 @@ class Control:
 
                 return check_calculation_inputs(self.project, metadata, used)
             return errors
-        if errors or data.get("type") != "foreground@4":
+        if errors or data.get("type") not in ("foreground@4", "foreground@5"):
             return errors
         folder = calculations.directory(self.project, self.spec["run_id"])
         return calculations.collect(
@@ -286,6 +286,8 @@ class Control:
                     raise ValueError(
                         f"{error.json_path} 未绑定，可选 {error.validator_value[:12]}。"
                     )
+                if name == "read" and error.validator == "additionalProperties":
+                    raise ValueError("read 参数未绑定，请按本轮工具定义选择读取目标。")
                 raise ValueError(f"{error.json_path} 参数不符合工具定义。")
             result = self._invoke(name, args)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
@@ -361,7 +363,12 @@ class Control:
         if "input" in args:
             if args["input"] not in self.spec["inputs"]:
                 raise ValueError("只读输入无需 revision，请使用本轮已绑定的输入名。")
-            return document(self.spec["inputs"][args["input"]], args)
+            result = document(self.spec["inputs"][args["input"]], args)
+            if args["input"] == "inventory" and args.get("index"):
+                ids = self.spec["metadata"].get("mapping_ids")
+                if ids is not None and fits({**result, "mapping_ids": ids}):
+                    result["mapping_ids"] = ids
+            return result
         current = self.project.read(self.spec["key"])
         revision = current["revision"]
         if "revision" in args and args["revision"] != revision:

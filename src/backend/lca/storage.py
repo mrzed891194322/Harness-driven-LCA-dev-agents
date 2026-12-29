@@ -337,7 +337,7 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
-            if data.get("type") in ("foreground@3", "foreground@4"):
+            if data.get("type") in ("foreground@3", "foreground@4", "foreground@5"):
                 before = _observations(data)
                 for key_ref, raw in _observations(updated).items():
                     if key_ref in before and before[key_ref] != raw:

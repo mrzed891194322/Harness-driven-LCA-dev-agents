@@ -175,12 +175,10 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
         ),
     )
     tools["map_select"] = (
-        "按回执选择供方，计量依据用 basis_quote 或 basis_field，改选用 replace=true。",
+        "按回执选择供方，依据填原文短句或 @字段名，改选用 replace=true。",
         existing(
             "reason",
-            "basis_quote",
             "fulfillment",
-            "scope_quote",
             "covered_by",
             "boundary",
             "transport_review",
@@ -189,8 +187,14 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             "hold",
             "replace",
             receipt=_PROVIDER,
-            basis_field=_choices(*_BASIS_FIELDS),
-            scope_field=_choices(*_SCOPE_FIELDS),
+            basis_quote={
+                **_TEXT,
+                "description": "计量原文或 @" + "、@".join(_BASIS_FIELDS),
+            },
+            scope_quote={
+                **_TEXT,
+                "description": "仅 included，覆盖原文或 @" + "、@".join(_SCOPE_FIELDS),
+            },
             state=_choices("matched", "proxy"),
             required=["receipt", "state", "reason", "boundary", "fulfillment"],
         ),
@@ -588,13 +592,16 @@ def _summary(control, doc, args):
 
 def _receipt_quotes(choice, provider):
     """Only quote the specific field the author explicitly identified."""
-    for prefix in ("basis", "scope"):
-        cited = choice.pop(prefix + "_field", None)
-        field = prefix + "_quote"
-        if not cited:
+    for field, allowed in (
+        ("basis_quote", _BASIS_FIELDS),
+        ("scope_quote", _SCOPE_FIELDS),
+    ):
+        quote = choice.get(field, "")
+        if not quote.startswith("@"):
             continue
-        if field in choice:
-            raise ValueError(f"{field} 和 {prefix}_field 只能二选一。")
+        cited = quote[1:]
+        if cited not in allowed:
+            raise ValueError(f"{field} 引用了不支持的回执字段。")
         value = provider.get(cited)
         if (
             not isinstance(value, str)
@@ -606,9 +613,7 @@ def _receipt_quotes(choice, provider):
             )
         choice[field] = value
     if (choice["fulfillment"] == "included") != ("scope_quote" in choice):
-        raise ValueError(
-            "仅 fulfillment=included 时必须传 scope_field 或 scope_quote。"
-        )
+        raise ValueError("仅 fulfillment=included 时必须传 scope_quote。")
     if (choice["fulfillment"] == "separate") != ("covered_by" in choice):
         raise ValueError(
             "仅 fulfillment=separate 时必须用 covered_by 指定负责补足服务的映射行 ID。"

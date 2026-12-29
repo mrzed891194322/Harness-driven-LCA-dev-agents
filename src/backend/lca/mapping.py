@@ -97,13 +97,13 @@ def _check_inventory(row, source, scope, path, error):
     if "selected" in row and (
         row["inventory_id"] not in scope
         or source.get("state", "known") != "known"
-        or source.get("role") == "parameter"
+        or source.get("role") in ("parameter", "observation")
         or source.get("exchange") == "internal"
     ):
         error(
             path + "/inventory_id",
             "mapping",
-            "限选已知量且在所选口径内的对外交换，参数与内部流不计入。",
+            "限选已知量且在所选口径内的对外交换，参数、原始观测与内部流不计入。",
         )
     for field in ("quantity", "unit"):
         if field in source and row[field] != source[field]:
@@ -197,8 +197,11 @@ def _check_candidates(row, path, error, *, allow_held):
         candidates[candidate["id"]] = candidate
     if "selected" not in row:
         return
-    if row.get("role") == "parameter" or row.get("exchange") == "internal":
-        error(path + "/state", "mapping", "参数与内部流不能重复映射为外购。")
+    if (
+        row.get("role") in ("parameter", "observation")
+        or row.get("exchange") == "internal"
+    ):
+        error(path + "/state", "mapping", "参数、原始观测与内部流不可映射为外购。")
     selected = candidates.get(row["selected"])
     if not selected:
         error(path + "/selected", "reference", "选定项不在本行候选中。")

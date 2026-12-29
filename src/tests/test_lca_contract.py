@@ -18,7 +18,7 @@ SCHEMA = load_json(HARNESS / "schemas/foreground.json")
 def inventory():
     return {
         "id": "inventory",
-        "type": "foreground@4",
+        "type": "foreground@5",
         "context": {"product": "试验件"},
         "coverage": "complete",
         "gaps": [],
@@ -153,7 +153,7 @@ def test_legacy_history_stays_immutable_on_mapping_and_revision(tmp_path, invent
         ),
     )
     draft = change["baseline"]
-    assert draft["type"] == "foreground@4"
+    assert draft["type"] == "foreground@5"
     assert draft["data"]["items"][0]["trace"][0]["review"] == "pending"
     assert validate(draft, SCHEMA)  # Cannot claim completion by changing only the tag.
     assert p.version("foreground", "v1") == inventory
@@ -481,7 +481,7 @@ def test_v2_mapping_is_read_only_and_revision_requires_source_recheck(
             fields={"product": "示例", "basis": "批次"},
         ),
     )
-    assert revise["baseline"]["type"] == "foreground@4"
+    assert revise["baseline"]["type"] == "foreground@5"
     assert validate(revise["baseline"], SCHEMA)
     assert project.version("foreground", "v1") == inventory
     editor = revise["nodes"][0]["agents"]["editor"]

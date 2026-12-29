@@ -4,7 +4,7 @@ export type NodeSpec = { id: string; title: string; entry?: string; agents: Reco
 export type Workflow = {
   id: string; title: string; description: string; output: string; target: string;
   prepare?: string; inventory: boolean; nodes: string[];
-  fields: { id: string; label: string; required: boolean; placeholder: string }[];
+  fields: { id: string; label: string; required: boolean; placeholder: string; options?: Record<string, string> | null }[];
 };
 export type Catalog = { origins: Record<string, string>; projects: string[]; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
 export type Plan = {

@@ -1,6 +1,6 @@
 # 复用或增加 Schema
 
-可用定义见 `harness/schemas/`。文件名 `<id>.json` 的名称部分用于节点 `output`。例如 `foreground` 对应 `foreground.json`，其数据内的 `type` 为 `foreground@4`。旧版 @1、@2、@3 冻结在 `legacy/`，只用于读取已有输入。
+可用定义见 `harness/schemas/`。文件名 `<id>.json` 的名称部分用于节点 `output`。例如 `foreground` 对应 `foreground.json`，其数据内的 `type` 为 `foreground@5`。旧版 @1、@2、@3、@4 冻结在 `legacy/`，只用于读取已有输入。
 
 - 使用 JSON Schema Draft 2020-12。复用片段放在同一文件的 `$defs`，通过 `#/$defs/...` 引用。避免外部引用。
 - 先核对现有类型是否已能表达目标。研究假设、分工和角色写入范围分别属于计划和节点配置。改变交付格式才需要新的数据类型。
@@ -16,11 +16,11 @@
 
 ## 前景清单
 
-非空交付需给出 `reference_flow` 的名称、数量和单位。每行声明 `role`。独立流 `flow`、汇总 `total` 和分项 `component` 写 `direction`、`exchange` 和交付基准下的量。参数 `parameter` 可用速率，不填方向与交换类别。
+非空交付需给出 `reference_flow` 的名称、数量和单位。每行声明 `role`。独立流 `flow`、汇总 `total` 和分项 `component` 写 `direction`、`exchange` 和交付基准下的量。其他基准的流用 `observation`，保留方向、交换类别和原单位，不参与映射。参数 `parameter` 可用速率，不填方向与交换类别。
 
-- 汇总行必填 `map_as=total` 或 `components`，后者至少要有一条 `parent_id` 指向它的分项。映射只能将独立流和选中口径的行标为 `matched` 或 `proxy`。分组不代表计算依赖。
+- 汇总行必填 `map_as=total` 或 `components`，后者至少要有一条 `parent_id` 指向它的分项或小计。小计仍是汇总，任何上级选总量均排除下级。映射只能将独立流和选中口径的行标为 `matched` 或 `proxy`。分组不代表计算依赖。
 - 每个原件读数单列一条 `origin=source`，用单项 `fields`、完整 `ref` 和 `raw={value,unit}`。另用 `correction={value,actor,reason,decision}` 记录同单位修正，仅 `adopted` 才取修正值。参见[读数示例](../../../../docs/architecture/ARTIFACTS.md#原件读数和修正)。
 - 推算已知量用 `origin=derived`，记录 `ref`、`formula` 与 `inputs`。输入用 `observation` 指向本行读数字段，或用 `item_id` 指向本清单另一条 `known` 行。二者互斥，不允许自引或循环引用。沿用被引值和单位，取未舍入值时同时引用被引行采用的 `calculation_id`。
-- 采用[计算工具](tools.md#计算工具)的结果时，把最终回执 ID 填入 `trace.calculation_id`，照录回执公式和展开的输入，数量与单位保持一致。手工推算可无 ID，仍需非空输入。科学判断由人或 Agent 负责。
+- 采用[计算工具](tools.md#计算工具)的结果时，把最终回执 ID 填入 `trace.calculation_id`，照录回执公式和展开的输入，数量与单位保持一致。跨行优先按 `item_id` 计算，已采用的回执不能脱离行单独引用。手工推算可无 ID，仍需非空输入。科学判断由人或 Agent 负责。
 
 核签不得由作者填入 `trace.review`。岗位配置 `review: true` 后可读取主稿并用 `review` 记录意见。核对回执中的角色、修订号及 `same_revision`。

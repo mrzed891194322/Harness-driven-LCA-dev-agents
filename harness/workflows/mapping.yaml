@@ -3,6 +3,12 @@ title: 背景映射
 description: 直接使用原始资料，或复用已确认的前景清单。保留来源、数量、候选、选择理由和证据缺口。
 target: mapping
 fields:
-  - {id: database, label: 数据库及版本, required: true, placeholder: 如 ecoinvent 3.11 Cut-off U}
+  - {id: database, label: 数据库及版本, required: true, placeholder: 如 ecoinvent 3.11 Cut-off}
+  - id: process_type
+    label: 允许的过程类型
+    placeholder: 不限制过程类型
+    options:
+      UNIT_PROCESS: 单元过程（U）
+      LCI_RESULT: 系统过程（S）
   - {id: geography, label: 地域与时间, required: false, placeholder: 优先选取的市场和代表年份}
   - {id: proxies, label: 代理过程选择, required: false, placeholder: 无完全匹配时的要求}

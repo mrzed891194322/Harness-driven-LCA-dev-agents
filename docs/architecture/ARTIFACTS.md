@@ -46,25 +46,27 @@
 
 ## 清单行与映射
 
-`foreground@4` 的非空清单用 `reference_flow` 给出交付基准。每行用稳定的 `id` 标识，`role` 指明它在清单中的用途。下表列出分组条件。还需核对行状态、交换类别及选择依据。
+`foreground@5` 的非空清单用 `reference_flow` 给出交付基准。每行用稳定的 `id` 标识，`role` 指明它在清单中的用途。下表列出分组条件。还需核对行状态、交换类别及选择依据。
 
 | `role` | 填写要求 | 允许标为 `matched` 或 `proxy` 的条件 |
 |---|---|---|
 | `flow` 独立流 | 填写方向与交换类别 | 不受汇总口径限制 |
-| `total` 汇总 | 必填 `map_as`，选 `components` 时至少有一条分项 | 本行选 `map_as=total` |
-| `component` 分项 | `parent_id` 指向同一清单的汇总行 | 父行选 `map_as=components` |
+| `total` 汇总或小计 | 小计用 `parent_id` 指向直接上级。选 `components` 时至少有一个直接子项 | 本行选 `map_as=total` 且所有上级选 `components` |
+| `component` 分项 | `parent_id` 指向同一清单的汇总行 | 所有上级均选 `map_as=components` |
+| `observation` 原始流 | 保留原基准的量、单位、方向及交换类别，换算后另列交付基准流 | 不参与映射 |
 | `parameter` 参数 | 用 `flow` 命名，可保留速率，不填 `direction` 和 `exchange` | 不参与映射 |
 
-除参数外，各行都要填 `direction` 和 `exchange`，已知数量按交付基准给出总量。分组只决定允许匹配的范围。总量是否等于分项之和、某一流是否应当映射，由研究者或 Agent 判断。
+独立流、汇总和分项均按交付基准计量。台账覆盖的整年若就是交付基准，可直接用年度流。按件交付时，原年度流可作为 `observation` 参与计算。汇总关系与计算依赖分别检查循环。分组只决定允许匹配的范围。总量是否等于分项之和、某一流是否应当映射，由研究者或 Agent 判断。
 
-旧版 @1、@2、@3 的定义冻结在 [legacy](../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
+旧版 @1、@2、@3、@4 的定义冻结在 [legacy](../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
 
 ## 背景映射交付
 
 新建背景映射使用 [mapping@4](../../harness/schemas/mapping.json)。历史 [mapping@3](../../harness/schemas/legacy/mapping-v3.json)、[mapping@2](../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。
 
+- 计划可选 `process_type`。从冻结的计划写入 `manifest.metadata.process_type`。限定时对每条 `ready` 的本轮供方回执核对 `UNIT_PROCESS` 或 `LCI_RESULT`。缺失或冲突时保留候选或暂缓，其他独立行可照常计入。未指定时不限制，不从任意数据库名称推断类型。类型一致不代表数据库版本、计量或服务范围正确。
 - 直接使用资料时，每行至少有一条 `origin=source`、`ref=完整资料ID#定位` 及 `raw`。已知数量用 `fields` 指明 quantity 的读数或推算。换算至供方参考单位时另记 `conversion` 的量、单位、公式和依据。按相同位置、流名、数量和单位检查明显重复，无法自动判断用不同写法描述的同一笔采购。
-- 复用标准清单时，每行绑定唯一的 `inventory_id`，原量与单位须与绑定行一致，附加原件可作为佐证。版本清单记录 `inventory_version` 和 `inventory_digest`。分组后的待处置范围包含未知、内部和排除项，完整交付须说明各项去向。参数、内部流、非已知量及未选口径不能选定供应过程。不同用量可选同一供方。
+- 复用标准清单时，每行绑定唯一的 `inventory_id`，原量与单位须与绑定行一致，附加原件可作为佐证。版本清单记录 `inventory_version` 和 `inventory_digest`。分组后的待处置范围包含未知、内部和排除项，完整交付须说明各项去向。参数、原始观测、内部流、非已知量及未选口径不能选定供应过程。不同用量可选同一供方。
 - `matched` 与 `proxy` 需要已知量、单位、选中候选及检索依据。只读检索员可用 `validate_providers_batch` 核对过程及参考流。候选未核实时用 `pending`，实际检索无合适项才用 `unmatched`。库不可达或不符时分别记录 `context.database_status=unavailable` 或 `mismatch`。IPC 连通与活动库身份分开记录，库名和版本不能核实时由本机研究者核实。
 - 有未决项时交 `partial` 并填 `gaps`。查证后没有条目可交时填 `no_data`、空 items、非空 gaps 与 evidence。直接使用原件时至少给出一条“完整资料ID#查证范围及结果”。不可读文件应先处理读取故障，不能据此断言没有数据。
 
@@ -126,6 +128,8 @@
 - 跨行输入用 `item_id` 指向本清单另一条 `known` 行，沿用该行的数量和单位。需要该行未舍入的值时，再附上它采用的 `calculation_id`。同一输入不能同时用 `observation` 与 `item_id`。行顺序不限，禁止自引或循环引用。`parent_id` 仅表达分组。
 
 ## 计算回执
+
+前景工作稿可按 `item_id` 取值。计算回执中的 `source_revision` 标明读取的工作稿修订号。上游已采用计算结果时，输入同时绑定行和回执，使用未舍入量。预检按实际依赖核对，不因无关编辑要求整稿重算。@5 也沿中间回执核对行引用。修改上游后，按提示从直接依赖往下游逐层重算，更新稿中采用的回执。工具不会自行改写任何行。
 
 1. 采用[计算工具](MCP_TOOLS.md#计算服务)的结果时，将返回的 `quantity`、`unit` 写入清单行。在 `fields` 含 `quantity` 的 `derived` 记录中保留依据 `ref`，照录 `calculation_id`、`formula` 和展开后的 `inputs`。纯数字公式的回执允许 `inputs=[]`。手工推算可不填 ID，仍须给出依据、公式和非空输入。
 2. 预检和交卷会核对显式引用的回执。行数量、单位、公式和输入必须一致。输入中引用的上游回执按其未舍入值和单位核对。缺失或不一致时返回字段错误，由交卷人决定如何修订。校验器不执行稿件中的公式，原件解读和量纲由研究者或 Agent 核实。

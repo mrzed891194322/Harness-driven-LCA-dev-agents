@@ -76,7 +76,7 @@ def record(ref):
 def doc(ref):
     return dict(
         id="foreground",
-        type="foreground@4",
+        type="foreground@5",
         reference_flow={"name": "污水处理", "quantity": 1, "unit": "m³"},
         context={"basis": "per m³"},
         coverage="complete",
@@ -122,7 +122,7 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
         visits.append(name)
         draft = call("read")["data"]
         assert name == "editor"
-        if draft["type"] == "foreground@4":
+        if draft["type"] == "foreground@5":
             if len(visits) == 1:
                 assert "C17" in call("read", source=ids[0])["text"]
                 assert "20 kg" in call("read", source=ids[1])["text"]
@@ -481,7 +481,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
         visits.append(name)
         draft = call("read")["data"]
         if len(visits) == 1:
-            assert draft["type"] == "foreground@4"
+            assert draft["type"] == "foreground@5"
             revise(call, doc(sid))
             assert not call("review", verdict="checked", note="编辑自签")["ok"]
             assert call("send", to="reviewer", message="核对计量依据")["ok"]
@@ -647,8 +647,10 @@ def test_mapping_uses_declared_roles_in_inventory(root):
         )
         draft["data"]["items"] = [row]
         draft["gaps"] = ["核实范围"]
-        revise(call, draft)
-        assert call("deliver")["errors"][0]["code"] == "mapping"
+        for hidden in ("param", "raw", "sub", "group"):
+            row["inventory_id"] = hidden
+            revise(call, draft)
+            assert call("deliver")["errors"][0]["code"] == "mapping"
         row["inventory_id"] = "I17"
         revise(call, draft)
         assert call("deliver")["errors"][0]["code"] == "provider"
@@ -675,7 +677,17 @@ def test_mapping_uses_declared_roles_in_inventory(root):
     inventory = doc("external")
     parameter = dict(record("external"), id="param", role="parameter")
     del parameter["direction"], parameter["exchange"]
-    inventory["data"]["items"].append(parameter)
+    rows = inventory["data"]["items"]
+    rows[0].update(role="component", parent_id="sub")
+    total = dict(record("external"), role="total", map_as="components")
+    rows.extend(
+        [
+            parameter,
+            dict(record("external"), id="raw", role="observation", basis="台账"),
+            dict(total, id="sub", parent_id="group"),
+            dict(total, id="group"),
+        ]
+    )
     sid = upload(api, json.dumps(inventory).encode(), "inventory.json")
     request = dict(
         workflow="mapping",
@@ -686,7 +698,7 @@ def test_mapping_uses_declared_roles_in_inventory(root):
     result = execute(api, request)
     assert result["status"] == "committed", result
     meta = api.get(URL).json()["history"]["mapping"][0]["metadata"]
-    assert meta["inventory_ids"] == ["I17", "param"]
+    assert meta["inventory_ids"] == ["I17", "param", "raw", "sub", "group"]
     assert meta["mapping_ids"] == ["I17"]
     with ZipFile(
         BytesIO(api.get(URL + "/history/mapping/v1/archive").content)

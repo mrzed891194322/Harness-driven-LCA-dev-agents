@@ -423,8 +423,16 @@ def test_custom_schema_switch_survives_form_edit(editor, tmp_path):
     )
 
 
-def test_bound_input_read_never_sets_the_edit_revision(editor):
-    editor.spec["inputs"]["inventory"] = {"data": {"items": []}}
+def test_bound_input_read_never_sets_the_edit_revision(editor, tmp_path):
+    assert "input" not in editor.tools["read"]["inputSchema"]["properties"]
+    assert not editor.call("read", input="inventory")["ok"]
+    spec = {**editor.spec, "inputs": {"inventory": {"data": {"items": []}}}}
+    editor = make(editor.project, spec, tmp_path, "editor")
+    spec["metadata"]["mapping_ids"] = []
+    assert ok(editor, "read", input="inventory", index=True)["mapping_ids"] == []
+    assert editor.tools["read"]["inputSchema"]["properties"]["input"]["enum"] == [
+        "inventory"
+    ]
     assert (
         ok(editor, "read", input="inventory", revision=8)["data"]["data"]["items"] == []
     )

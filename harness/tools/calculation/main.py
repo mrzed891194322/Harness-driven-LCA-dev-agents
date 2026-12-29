@@ -198,13 +198,26 @@ def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
         ) from None
 
 
-def _arguments(args: dict, root: Path | None) -> tuple[list[dict], dict[str, Fraction]]:
+def _arguments(
+    args: dict, root: Path | None
+) -> tuple[list[dict], dict[str, Fraction], int | None]:
     if "values" in args and "inputs" in args:
         raise CalculationError("values 和 inputs 只选一种。")
     items = args.get("inputs", []) or [
         {"name": k, "quantity": v, "unit": "1"}
         for k, v in args.get("values", {}).items()
     ]
+    revision = None
+    binding = os.environ.get("LCA_CALC_DRAFT")
+    if root and binding and any("item_id" in i or "calculation_id" in i for i in items):
+        from backend.lca.calculations import bind_inputs
+
+        try:
+            items, revision = bind_inputs(root, binding, items)
+        except ValueError as exc:
+            raise CalculationError(str(exc)) from None
+        except (OSError, KeyError, TypeError):
+            raise CalculationError("本轮引用行或计算回执不可用。") from None
     variables = {}
     inputs = []
     for item in items:
@@ -221,37 +234,51 @@ def _arguments(args: dict, root: Path | None) -> tuple[list[dict], dict[str, Fra
                 )
             item = {**item, **actual}
         else:
+            if "quantity" not in item or "unit" not in item:
+                raise CalculationError("按行取值需要本轮前景主稿。")
             value = _number(item["quantity"])
         variables[name] = value
         inputs.append(item)
-    return inputs, variables
+    return inputs, variables, revision
 
 
 def _calculate(name: str, args: dict, root: Path | None) -> dict:
     warning = None
     if name == "evaluate":
         formula = args["expression"].strip()
-        inputs, variables = _arguments(args, root)
+        inputs, variables, revision = _arguments(args, root)
         unit = args["unit"].strip()
         value, named = _evaluate(formula, variables)
         if not named and inputs:
             warning = "纯数字公式仅计算式内数字，未采用附带变量。需保留输入出处时，请在公式中使用变量名。"
             inputs = []
     else:
-        source, unit = args["from_unit"], args["to_unit"]
+        if (
+            not {"item_id", "calculation_id"}.intersection(args)
+            and not {"quantity", "from_unit"} <= args.keys()
+        ):
+            raise CalculationError(
+                "请传原数量和单位、前景行 item_id 或中间回执 calculation_id。"
+            )
+        item = {
+            k: v for k, v in args.items() if k not in ("to_unit", "places", "from_unit")
+        }
+        if "from_unit" in args:
+            item["unit"] = args["from_unit"]
+        inputs, variables, revision = _arguments(
+            {"inputs": [{"name": "value", **item}]}, root
+        )
+        source, unit = inputs[0]["unit"], args["to_unit"]
+        if source not in _UNITS:
+            raise CalculationError("不支持引用行的单位。")
         group, factor = _UNITS[source]
         target_group, divisor = _UNITS[unit]
         if group != target_group:
             raise CalculationError(
                 "不能跨量纲换算。请核对单位，缺少密度或时长等依据时先补证。"
             )
-        item = {"name": "value", "quantity": args["quantity"], "unit": source}
-        for key in ("ref", "observation", "item_id"):
-            if key in args:
-                item[key] = args[key]
-        inputs = [item]
         formula = f"value * {factor} / {divisor}"
-        value = _number(args["quantity"]) * Fraction(factor) / Fraction(divisor)
+        value = variables["value"] * Fraction(factor) / Fraction(divisor)
 
     if any("observation" in item and "item_id" in item for item in inputs):
         raise CalculationError("同行读数 observation 和跨行引用 item_id 只选一种。")
@@ -264,6 +291,7 @@ def _calculate(name: str, args: dict, root: Path | None) -> dict:
         "formula": formula,
         "inputs": inputs,
         "unit": unit,
+        **({"source_revision": revision} if revision is not None and inputs else {}),
         **_precision(value, places),
         **({"warning": warning} if warning else {}),
     }
@@ -285,7 +313,11 @@ _INPUT = {
         "observation": _REF,
     },
     "required": ["name"],
-    "anyOf": [{"required": ["quantity", "unit"]}, {"required": ["calculation_id"]}],
+    "anyOf": [
+        {"required": ["quantity", "unit"]},
+        {"required": ["calculation_id"]},
+        {"required": ["item_id"]},
+    ],
     "additionalProperties": False,
 }
 
@@ -317,7 +349,7 @@ def _tool(name: str, description: str, required: list[str], **properties) -> typ
 TOOLS = {
     "evaluate": _tool(
         "evaluate",
-        "用 + - * / 和括号计算，unit 是结果单位，需自行核对量纲。直接算数字可省略变量。具名公式如 a*b，可用 values={a:2,b:3}（输入单位默认 1），或用 inputs 列出 name、quantity、unit、可选出处 ref、observation 或 item_id。连续计算传 {name,calculation_id,item_id?} 使用前次精确值。保留 calculation_id。",
+        "用 + - * / 和括号计算，变量用 values 或 inputs，前景跨行传 {name,item_id}，中间步骤传 {name,calculation_id}，直接取值传 {name,quantity,unit}。",
         ["expression", "unit"],
         expression={"type": "string", "minLength": 1, "maxLength": 512},
         inputs={"type": "array", "items": _INPUT, "maxItems": 32},
@@ -331,14 +363,15 @@ TOOLS = {
     ),
     "convert": _tool(
         "convert",
-        "同量纲单位换算，如 kWh 转 GJ。可附出处 ref、同行读数字段名 observation 或跨行 item_id。保留 calculation_id。单位区分大小写，功率转换为能量需要时长，请另用 evaluate。",
-        ["quantity", "from_unit", "to_unit"],
+        "同量纲换算到 to_unit，传 quantity 和 from_unit，前景行 item_id 或中间回执 calculation_id。",
+        ["to_unit"],
         quantity={"type": "number"},
         from_unit=_KNOWN,
         to_unit=_KNOWN,
         ref=_REF,
         observation=_REF,
         item_id=_REF,
+        calculation_id={"type": "string", "pattern": f"^{_ID}$"},
     ),
 }
 

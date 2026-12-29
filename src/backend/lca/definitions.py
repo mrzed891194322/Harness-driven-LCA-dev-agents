@@ -54,6 +54,7 @@ class PlanField(Definition):
     label: str
     required: bool = False
     placeholder: str = ""
+    options: dict[str, str] | None = Field(default=None, min_length=1)
 
 
 class Workflow(Definition):
@@ -231,22 +232,30 @@ class Catalog:
         }
 
 
-_AMOUNT_CONTRACTS = ("foreground@2", "foreground@3", "foreground@4")
+_GROUP_CONTRACTS = ("foreground@4", "foreground@5")
+_RAW_CONTRACTS = ("foreground@3", *_GROUP_CONTRACTS)
+_AMOUNT_CONTRACTS = ("foreground@2", *_RAW_CONTRACTS)
 
 
 def mapping_eligible(data: dict) -> list[str]:
     """Project the declared mapping choice of a validated inventory, in row order."""
     rows = data["data"]["items"]
-    if data["type"] != "foreground@4":
+    if data["type"] not in _GROUP_CONTRACTS:
         return [row["id"] for row in rows]
-    split = {row["id"] for row in rows if row.get("map_as") == "components"}
-    return [
-        row["id"]
-        for row in rows
-        if row["role"] == "flow"
-        or row.get("map_as") == "total"
-        or row.get("parent_id") in split
-    ]
+    # Walk only the branches opened by their ancestors. Keep document order
+    # for the result even when a child appears before its parent.
+    children: dict[str | None, list[dict]] = {}
+    for row in rows:
+        children.setdefault(row.get("parent_id"), []).append(row)
+    pending = children.pop(None, [])
+    selected = set()
+    while pending:
+        row = pending.pop()
+        if row.get("map_as") == "components":
+            pending.extend(children.pop(row["id"], []))
+        elif row["role"] in ("flow", "total", "component"):
+            selected.add(row["id"])
+    return [row["id"] for row in rows if row["id"] in selected]
 
 
 def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict]:
@@ -304,13 +313,6 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
     seen = set()
     if contract in _AMOUNT_CONTRACTS and "reference_flow" in data:
         finite(data["reference_flow"]["quantity"], "/reference_flow/quantity")
-    if meta.get("conversion") and (
-        not rows
-        or (contract == "foreground@4" and all(r["role"] == "parameter" for r in rows))
-    ):
-        error(
-            "/data/items", "empty_input", "转换交接至少需要一个非参数条目，请补充资料"
-        )
     for i, row in enumerate(rows):
         path = f"/data/items/{i}"
         if row["id"] in seen:
@@ -332,13 +334,13 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(
                     path + "/inventory_id",
                     "mapping",
-                    "参数或未选用的汇总口径不能标为 matched 或 proxy。",
+                    "参数、原始观测或未选用的汇总口径不能标为 matched 或 proxy。",
                 )
             if "selected" in row and row["selected"] not in {
                 c["id"] for c in row["candidates"]
             }:
                 error(path + "/selected", "reference", "选定项不在候选中")
-        if contract in ("foreground@3", "foreground@4"):
+        if contract in _RAW_CONTRACTS:
             _check_observations(row, path, error, finite)
         for j, t in enumerate(row["trace"]):
             if contract in _AMOUNT_CONTRACTS:
@@ -356,26 +358,30 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             break
     if contract in ("mapping@2", "mapping@3", "mapping@4"):
         validate_mapping(data, meta, error)
-    if contract == "foreground@4" and not out:
+    if contract in _GROUP_CONTRACTS and not out:
         _check_relations(rows, error)
+    if meta.get("conversion") and not out and not mapping_eligible(data):
+        error("/data/items", "empty_input", "转换交接至少需要一条交付基准下的清单流。")
     return out
 
 
 def _check_relations(rows, error):
     """Check links by ID, independent of row order. Grouping is not a calculation."""
     by_id = {row["id"]: row for row in rows}
-    parents = {row["parent_id"] for row in rows if row["role"] == "component"}
+    parents = {row["parent_id"] for row in rows if "parent_id" in row}
+    groups = TopologicalSorter()
     dependencies = TopologicalSorter()
     for i, row in enumerate(rows):
         path = f"/data/items/{i}"
-        if (
-            row["role"] == "component"
-            and by_id.get(row["parent_id"], {}).get("role") != "total"
-        ):
-            error(path + "/parent_id", "reference", "分项须指向本清单中的 total 行。")
+        if parent := row.get("parent_id"):
+            if by_id.get(parent, {}).get("role") != "total":
+                error(path + "/parent_id", "reference", "上级须为本清单中的 total 行。")
+            groups.add(row["id"], parent)
         if row.get("map_as") == "components" and row["id"] not in parents:
             error(
-                path + "/map_as", "reference", "选择分项映射时至少需要一个 component。"
+                path + "/map_as",
+                "reference",
+                "选择分项映射时至少需要一个直属分项或小计。",
             )
         for j, trace in enumerate(row["trace"]):
             for k, item in enumerate(trace.get("inputs", [])):
@@ -410,14 +416,15 @@ def _check_relations(rows, error):
                         "adoption",
                         "跨行输入须与引用行 quantity 一致，引用未舍入值请附该行的 calculation_id。",
                     )
-    try:
-        dependencies.prepare()
-    except CycleError as exc:
-        error(
-            "/data/items",
-            "cycle",
-            "条目不能自引或循环引用：" + " → ".join(exc.args[1])[:300],
-        )
+    for graph, label in ((groups, "汇总"), (dependencies, "计算")):
+        try:
+            graph.prepare()
+        except CycleError as exc:
+            error(
+                "/data/items",
+                "cycle",
+                label + "不能自引或循环引用：" + " → ".join(exc.args[1])[:300],
+            )
 
 
 def _check_observations(row, path, error, finite):

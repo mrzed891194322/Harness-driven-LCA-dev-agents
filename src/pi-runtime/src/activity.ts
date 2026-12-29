@@ -120,7 +120,9 @@ function safeJson(value: unknown): string {
 /** Pi's argument validator repeats the entire patch on errors. Keep the diagnostic only. */
 function validationDiagnostic(text: string): string {
   if (!text.startsWith("Validation failed for tool ")) return text;
-  return "参数不符合工具定义。";
+  // Keep one field path only, never echo a submitted value or the argument block.
+  const field = /^\s*- ([a-zA-Z_][\w.]{0,79}):/m.exec(text.split("\n\n", 1)[0])?.[1];
+  return field ? `${field} 参数不符合工具定义。` : "参数不符合工具定义。";
 }
 
 /** Show the error sentence to the model, keeping the original code in the audit. */

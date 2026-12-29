@@ -43,20 +43,22 @@ tools: [calculation.evaluate, calculation.convert]
 
 ## 连续计算
 
-每次成功调用都返回唯一的 `calculation_id` 和精确的分数或整数文本 `exact`。后续 `evaluate` 的输入可引用本轮回执。将下例中的示意 ID 替换为上例实际返回的 ID。
+每次成功调用都返回唯一的 `calculation_id` 和精确的分数或整数文本 `exact`。如果前景主稿中的 `energy-per-batch` 行已采用上例的计算结果，后续直接引用该行。
 
 ```json
 {
   "expression": "energy * count",
   "inputs": [
-    {"name": "energy", "calculation_id": "calc_0123456789abcdef01234567", "item_id": "energy-per-batch"},
+    {"name": "energy", "item_id": "energy-per-batch"},
     {"name": "count", "quantity": 10000, "unit": "1"}
   ],
   "unit": "GJ"
 }
 ```
 
-工具从回执读取精确的 279/1250，得到 2232 GJ。返回的 `inputs` 会自动补齐 `energy` 的未按 `places` 舍入的数值和单位。循环小数以 JSON 数字近似展示，后续引用始终按 `exact` 继续运算。仅当来源是某一清单行时才传 `item_id`。
+工具按同一版主稿中 `known` 行的采用值计算。已采用回执时自动读取 `exact`，本例用 279/1250 算出 2232 GJ。返回的 `inputs` 保留行号，补齐数量、单位及适用的回执号。循环小数以 JSON 数字近似展示，后续始终按 `exact` 连算。`source_revision` 标记本次读取的主稿版本。变更来源行数量、单位或采用回执后，需重算受影响的结果。
+
+没有清单行的中间步骤可用 `{"name":"energy","calculation_id":"上一步回执号"}`。前景主稿中已有行采用该回执时请用行号，工具不会按回执号猜行。
 
 宿主通过环境变量 `LCA_CALC_DIR` 指定已建好的本轮可信目录，使用解析后的绝对路径。成功回执以 `<calculation_id>.json` 原子写入，文件内容与返回结果相同，禁止覆盖。工具不接受路径参数。独立运行未设置该变量时仍可计算，但不会存档，也无法引用旧回执。
 
@@ -68,7 +70,7 @@ tools: [calculation.evaluate, calculation.convert]
 {"quantity": 62, "from_unit": "kWh", "to_unit": "GJ", "ref": "s-meter#row1"}
 ```
 
-返回 `quantity` 为 0.2232，附带换算公式、输入和回执 ID。可附带 `item_id` 或 `observation`。单位符号区分大小写，以下每行可互换。
+返回 `quantity` 为 0.2232，附带换算公式、输入和回执 ID。前景主稿也可直接传 `{"item_id":"energy-per-batch","to_unit":"kWh"}`。未入稿的中间结果可用 `calculation_id` 和 `to_unit` 直接换算，保留原计算依据。单位符号区分大小写，以下每行可互换。
 
 | 量 | 支持的符号 |
 |---|---|

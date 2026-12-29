@@ -194,6 +194,7 @@ def test_different_flow_names_can_share_a_table_but_not_double_count_a_reading()
     "changes",
     [
         {"role": "parameter"},
+        {"role": "observation"},
         {"exchange": "internal"},
         {"state": "unknown"},
         {"state": "not_applicable"},

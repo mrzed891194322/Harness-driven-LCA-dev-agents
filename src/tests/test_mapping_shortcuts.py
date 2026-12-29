@@ -39,10 +39,10 @@ def choose(**extra):
             receipt=PRIMARY,
             reason="net mass after sorting",
             state="proxy",
-            basis_field="flow_description",
+            basis_quote="@flow_description",
             fulfillment="included",
             boundary="clear",
-            scope_field="process_description",
+            scope_quote="@process_description",
         ),
         **extra,
     )
@@ -163,12 +163,12 @@ def test_missing_duplicate_or_irrelevant_quote_does_not_decide_for_author(author
     record(author)
     before = ok(author, "read")
     for invalid in [
-        dict(basis_quote="net output"),
-        dict(scope_quote="sorting"),
+        dict(basis_field="flow_description"),
+        dict(scope_field="process_description"),
         dict(fulfillment="separate"),
         dict(fulfillment="not_required"),
-        dict(scope_field="flow_name"),
-        dict(basis_field="reference_description"),
+        dict(scope_quote="@flow_name"),
+        dict(basis_quote="@reference_description"),
         dict(covered_by="x"),
     ]:
         assert not author.call("map_select", **choose(**invalid))["ok"]
@@ -177,8 +177,7 @@ def test_missing_duplicate_or_irrelevant_quote_does_not_decide_for_author(author
     assert not author.call("map_select", **choose())["ok"]
     assert ok(author, "read") == before
     choice = choose()
-    del choice["basis_field"]
-    del choice["scope_field"]
+    del choice["basis_quote"]
     choice.update(scope_quote="final sorting")
     assert ok(author, "map_select", **choice)["status"] == "held"
     assert ok(author, "map_summary")["database_status"] == "unknown"
@@ -187,8 +186,8 @@ def test_missing_duplicate_or_irrelevant_quote_does_not_decide_for_author(author
 
 def test_unresolved_scope_cannot_trigger_unnecessary_conversion(author):
     record(author)
-    args = choose(receipt=ALT, basis_field="flow_name", fulfillment="unknown")
-    del args["scope_field"]
+    args = choose(receipt=ALT, basis_quote="@flow_name", fulfillment="unknown")
+    del args["scope_quote"]
     result = ok(author, "map_select", **args)
     assert result["status"] == "held" and not result["conversion"]
     ok(author, "map_summary")

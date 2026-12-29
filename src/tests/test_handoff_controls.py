@@ -136,3 +136,36 @@ def test_dynamic_preview_does_not_grant_access_or_edit(roles):
     assert ok(roles["sourcing"], "inspect_schema", field="quantity")["schema"][
         "matches"
     ]
+
+
+@pytest.mark.parametrize(
+    "accessible,review", [(True, True), (False, True), (True, False)]
+)
+def test_review_is_optional_and_only_suggested_when_reachable(
+    tmp_path, accessible, review
+):
+    from backend.lca.definitions import Node
+    from backend.lca.planning import Plan, _assignment
+
+    node = Node.model_validate(
+        dict(
+            id="study",
+            title="Study",
+            output="study",
+            entry="author",
+            delivery={"by": "author"},
+            agents={
+                "author": dict(
+                    task="Draft",
+                    contacts=["checker"] if accessible else [],
+                    model="local",
+                ),
+                "checker": dict(task="Check", review=review, model="local"),
+            },
+        )
+    )
+    roles = _assignment(tmp_path, node, Plan(workflow="study"))["agents"]
+    author = roles["author"]
+    assert ("直至无新异议" in author["prompt"]) == (accessible and review)
+    assert "deliver" in author["actions"]
+    assert "直至无新异议" not in roles["checker"]["prompt"]

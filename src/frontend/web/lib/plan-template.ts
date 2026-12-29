@@ -12,8 +12,10 @@ export function planTemplate(workflow: Workflow, mode: Plan["mode"], t: Text = c
     "> 请在各章节下填写内容，保存为 UTF-8 编码的 .md 文件后上传。带 * 的字段为必填项。",
     "> Fill in the sections below and upload the file as UTF-8 Markdown (.md). Fields marked * are required.",
   );
-  const sections = workflow.fields.map(field =>
-    `## ${singleLine(field.label)}${field.required ? " *" : ""}\n\n<!-- lca-plan-field: ${JSON.stringify(field.id)} -->\n\n`);
+  const sections = workflow.fields.map(field => {
+    const choices = field.options ? " (" + Object.keys(field.options).map(singleLine).join(" / ") + ")" : "";
+    return `## ${singleLine(field.label)}${choices}${field.required ? " *" : ""}\n\n<!-- lca-plan-field: ${JSON.stringify(field.id)} -->\n\n`;
+  });
   const notes = mode === "revise" ? t("本次修改与保留范围", "Revision goals and scope")
     : t("研究计划与补充要求", "Study plan and instructions");
   sections.push(`## ${notes}\n\n<!-- lca-plan-notes -->\n\n`);
@@ -46,6 +48,8 @@ export function parsePlanFile(filename: string, content: string, workflow: Workf
     if (fields.has(id)) fail(`字段「${field.label}」重复。`, `Duplicate field "${field.label}".`);
     if (typeof value !== "string") return fail(`字段「${field.label}」必须是文本。`, `Field "${field.label}" must be text.`);
     const normalized = value.trim().replace(/\n\s*/g, " ");
+    if (normalized && field.options && !Object.hasOwn(field.options, normalized))
+      fail(`字段「${field.label}」取值无效。`, `Invalid choice for "${field.label}".`);
     fields.set(id, normalized);
   };
 

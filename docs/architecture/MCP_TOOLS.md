@@ -16,6 +16,8 @@
 
 ## 读取大清单
 
+`read()` 读主稿。仅在绑定后提供 `source` 和 `input`，每次只选一个读取目标。只读清单用 `read(input="inventory",index=true)` 看全部行号，回复长度允许时另给 `mapping_ids` 指明应处置范围。
+
 小稿件以 `data` 返回。大稿件改为 JSON 字符串分页。用 `read(index=true)` 查行 ID，再用 `read(item_ids=["I1"])` 取条目。已绑定输入可在相同调用中加 `input="inventory"`。清单索引和指定行也可能需要续读。
 
 保留读取参数，按返回的 `next_offset` 续读并拼接 `text`，直到 `has_more=false`。偏移量按 Unicode 字符计算，序列化后每次回复最多 16 KiB。主稿续读时传回首段的 `revision`，稿件变化后从头重读。无需访问临时路径。
@@ -35,11 +37,11 @@
 [calculation](../../harness/tools/calculation/README.md) 对资料和工作稿只读。默认供前景清单三个岗位、映射编辑者与复核员使用。两项操作可以独立授权。
 
 - `evaluate` 只要求 `expression` 和结果 `unit`。纯数字直接列式。具名变量可用 `values` 字典简写，输入单位默认 `"1"`。需要单位、来源或前次结果时改用 `inputs` 数组，不能同时传两者。
-- `convert` 要求 `quantity`、`from_unit`、`to_unit`，仅换算同量纲单位。可附 `ref`、`observation` 或 `item_id`。
+- `convert` 限同量纲，传 `quantity`、`from_unit`、`to_unit`，也可传前景工作稿的 `item_id` 与 `to_unit`。未入稿的中间结果可用 `calculation_id` 和 `to_unit` 直接换算，保留原计算依据。
 
-成功调用返回 `calculation_id`，`exact` 保存精确分数或整数。`places` 仅舍入返回的 `quantity`。例如计算 `20 / 3` 时指定 `places=1`，得到 6.7。下一步 `evaluate` 的 `inputs` 用 `name` 和上一步的 `calculation_id` 引用 20/3，再乘 3 得 20。若引用清单行，再附 `item_id`。
+成功调用返回 `calculation_id`，`exact` 保存精确分数或整数。`places` 仅舍入返回的 `quantity`。例如计算 `20 / 3` 时指定 `places=1`，得到 6.7。下一步 `evaluate` 的 `inputs` 用 `name` 和上一步的 `calculation_id` 引用 20/3，再乘 3 得 20。这是未写入清单的中间结果。前景跨行只传 `inputs=[{"name":"x","item_id":"I1"}]`，工具从同一版工作稿读取采用值并关联适用回执。
 
-宿主只向计算服务注入本轮回执目录 `LCA_CALC_DIR`。工具将成功结果保存为 `<calculation_id>.json`。调用仅表示试算，清单通过显式 ID 采用结果。详见[计算回执与归档](ARTIFACTS.md#计算回执)。
+宿主提供本轮回执目录 `LCA_CALC_DIR`。前景工作区另以 `LCA_CALC_DRAFT` 绑定当前任务，Agent 不能指定项目、文件路径或修订号。工具将成功结果保存为 `<calculation_id>.json`。调用仅表示试算，清单通过显式 ID 采用结果。详见[计算回执与归档](ARTIFACTS.md#计算回执)。
 
 ## Schema Editor 与映射工具
 
@@ -88,7 +90,7 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 `inspect_schema(field="...")` 从当前 Schema 查找声明位置，列出条件分支和数组模板。对数组使用路径、`[]` 或 `[*]` 可预览新增项。修改已有项仍需明确位置。紧凑映射首次操作可自动取得主稿修订，不会跳过并发检查。替换已有内容、通用编辑、正式复核或交付前需显式读取主稿。
 
-已有行按明确 ID 或唯一绑定的 `inventory_id` 定位。无行时可直接回交回执。单个候选用 `map_candidates(id,receipt,reason)`。选择时可用 `basis_field`、`scope_field` 指向回执内适当的短原文，长文本仍应准确摘录。引用是否支持采用由作者负责。省略数据库状态时，仅对当前状态未知且通过本轮供方和计入检查的可用行推断服务可用。活动库身份另核。无数据应保留查证位置和缺口。
+已有行按明确 ID 或唯一绑定的 `inventory_id` 定位。无行时可直接回交回执。单个候选用 `map_candidates(id,receipt,reason)`。选择供方时用 `basis_quote` 引用计量依据，只有 `included` 用 `scope_quote` 引用覆盖依据。两者填原文短句，或用 `@flow_description`、`@process_description` 等相应字段引用完整短原文。长文本自行摘录。旧工具入参 `basis_field`、`scope_field` 已移除，历史稿仍按原结构读取。引用是否支持采用由作者负责。省略数据库状态时，仅对当前状态未知且通过本轮供方和计入检查的可用行推断服务可用。活动库身份另核。无数据应保留查证位置和缺口。
 
 工具核对可精确定位、紧跟读数的常见单位，未指明制式时保留原写法。明确的情景系数应以具名输入和出处另列。推算主量可通过其原始计算编号参与供方折算。预检和交付的可选 `mapping_warnings` 用于提示多个计入项复用直接读数或由该读数推算附带量的风险。是否重复、是否覆盖所需服务仍须结合计划与供方范围判断，不因共享定额自动排除。
 

@@ -50,6 +50,10 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
             {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
         ],
     }
+    # The frozen plan, never the editable draft or database label, sets this limit.
+    process_type = plan.get("fields", {}).get("process_type")
+    if out == "mapping" and process_type:
+        metadata["process_type"] = process_type
     # Only explicit standard reuse binds an inventory in new plans. The
     # checkpoint path remains readable for runs frozen before this release.
     if node["inputs"]:

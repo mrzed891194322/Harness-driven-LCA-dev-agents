@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from fractions import Fraction
 from pathlib import Path
@@ -25,6 +26,81 @@ def read_record(folder: Path, key: str) -> dict:
     return record
 
 
+def _index(data: dict) -> tuple[dict, dict, set]:
+    rows = {}
+    adopted = {}
+    for row in data["data"]["items"]:
+        ref = row["id"]
+        if ref in rows:
+            raise ValueError("前景清单行编号重复。")
+        rows[ref] = row
+        for trace in row.get("trace", []):
+            if "calculation_id" in trace:
+                key = trace["calculation_id"]
+                if ref in adopted or not isinstance(key, str) or not _ID.fullmatch(key):
+                    raise ValueError("同一行只能采用一份有效计算回执。")
+                adopted[ref] = key
+    return rows, adopted, set(adopted.values())
+
+
+def bind_inputs(
+    folder: Path, binding: str, inputs: list[dict]
+) -> tuple[list[dict], int]:
+    """Resolve all cross-row operands from one host-selected working revision."""
+    try:
+        ctx = json.loads(binding)
+        project = Project(Path(ctx["root"]), ctx["project"], workspace=True)
+        if directory(project, ctx["run"]) != folder:
+            raise ValueError
+        with project._locked():
+            data, state = project._current(ctx["key"])
+            if (
+                state["owner"] != ctx["owner"]
+                or load_json(project._file(".run.json"))["run_id"] != ctx["run"]
+                or project.receipt(ctx["owner"])
+                or data["type"] not in ("foreground@4", "foreground@5")
+            ):
+                raise ValueError
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        raise ValueError("本轮前景主稿暂不可读取。") from None
+    by_id, adopted, used = _index(data)
+    resolved = []
+    for item in inputs:
+        ref = item.get("item_id")
+        if not ref:
+            if data["type"] == "foreground@5" and item.get("calculation_id") in used:
+                raise ValueError("引用已被清单采用的回执时请指定 item_id。")
+            resolved.append(item)
+            continue
+        row = by_id.get(ref)
+        if (
+            not row
+            or row.get("state") != "known"
+            or type(row.get("quantity")) not in (int, float)
+            or not isinstance(row.get("unit"), str)
+            or not row["unit"].strip()
+        ):
+            raise ValueError("item_id 须指向本稿有数量和单位的 known 行。")
+        key = adopted.get(ref)
+        if "calculation_id" in item and item["calculation_id"] != key:
+            raise ValueError("所引计算回执与当前行不符。")
+        expected = {"unit": row["unit"]}
+        if key:
+            try:
+                record = read_record(folder, key)
+            except (OSError, ValueError, KeyError, TypeError):
+                raise ValueError("引用行的计算回执不可用，请核对或重算。") from None
+            if (record["quantity"], record["unit"]) != (row["quantity"], row["unit"]):
+                raise ValueError("引用行的数量或单位与采用回执不符。")
+            expected["calculation_id"] = key  # The tool reads the exact fraction.
+        else:
+            expected["quantity"] = row["quantity"]
+        if any(k in item and item[k] != v for k, v in expected.items()):
+            raise ValueError("输入值或单位与当前行不符。")
+        resolved.append({**item, **expected})
+    return resolved, state["revision"]
+
+
 def collect(folder: Path, data: dict, records: dict) -> list[dict]:
     """Check a schema-valid document. Follow receipt links, never evaluate formula text."""
     errors = []
@@ -45,6 +121,26 @@ def collect(folder: Path, data: dict, records: dict) -> list[dict]:
                 return None
         return records[key]
 
+    rows, adopted, used = _index(data)
+
+    def check_link(item, path):
+        if data["type"] != "foreground@5":
+            return
+        key = item.get("calculation_id")
+        if ref := item.get("item_id"):
+            row = rows.get(ref)
+            if (
+                not row
+                or row["state"] != "known"
+                or row["unit"] != item["unit"]
+                or adopted.get(ref) != key
+                or (not key and row["quantity"] != item["quantity"])
+            ):
+                error(path, f"请按 {ref} 行的当前采用值重新计算。")
+        elif key in used:
+            error(path, "已采用的清单回执缺少行引用，请按 item_id 重新计算。")
+
+    pending = []
     for i, row in enumerate(data["data"]["items"]):
         for j, trace in enumerate(row["trace"]):
             path = f"/data/items/{i}/trace/{j}"
@@ -60,20 +156,29 @@ def collect(folder: Path, data: dict, records: dict) -> list[dict]:
                                 f"{field} 与采用的计算回执不一致，请照录返回值。",
                             )
             for k, item in enumerate(trace.get("inputs", [])):
+                location = f"{path}/inputs/{k}"
+                check_link(item, location)
                 if key := item.get("calculation_id"):
-                    location = f"{path}/inputs/{k}"
                     source = lookup(key, location)
                     if source:
+                        if key not in used:
+                            pending.append((source, location))
                         value = Fraction(source["exact"])
                         amount = int(value) if value.denominator == 1 else float(value)
                         if item["quantity"] != amount or item["unit"] != source["unit"]:
                             error(location, "请采用上一步的未舍入输入值及单位。")
 
-    # Intermediate steps need not have their own inventory rows.
-    pending = list(records.values())
+    # Report missing or stale intermediate inputs at the consuming trace.
+    seen = set()
     while pending:
-        for item in pending.pop()["inputs"]:
-            if (key := item.get("calculation_id")) and key not in records:
-                if record := lookup(key, "/data/items"):
-                    pending.append(record)
+        record, location = pending.pop()
+        key = record["calculation_id"]
+        if (key, location) in seen:
+            continue
+        seen.add((key, location))
+        for item in record["inputs"]:
+            check_link(item, location)
+            if (key := item.get("calculation_id")) and key not in used:
+                if source := lookup(key, location):
+                    pending.append((source, location))
     return errors

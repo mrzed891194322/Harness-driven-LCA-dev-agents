@@ -25,7 +25,8 @@ npm run doctor
 
 - [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面、原页图像和局部放大。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
 - [计算工具](harness/tools/calculation/README.md)支持直接输入算式、传变量或换算同量纲单位。连续运算可凭回执使用上一步的精确值。核对正式交付时，查看版本清单 `manifest.json` 中的 [calculations](docs/architecture/ARTIFACTS.md#计算回执)，区分试算与实际采用的结果。
-- 新前景清单使用 [foreground@4](harness/schemas/foreground.json)。[原件读数与修正](docs/architecture/ARTIFACTS.md#原件读数和修正)分开保存。独立流、汇总和分项按交付基准计量，参数可保留速率。映射时总量与分项二选一，参数不参与。旧版 @1、@2、@3 仍可只读映射。
+- 新前景清单使用 [foreground@5](harness/schemas/foreground.json)。[原件读数与修正](docs/architecture/ARTIFACTS.md#原件读数和修正)分开保存。独立流、汇总和分项按交付基准计量，参数可保留速率。逐级选总量或分项。原始台账流和参数只供核算。跨行计算可直接传行 ID。旧版 @1、@2、@3、@4 仍可只读映射。
+- 映射计划可选单元过程（U）、系统过程（S）或不限。若限定类型，只有供方回执类型相符才可计入。库名与版本仍需人工核实。
 - Schema Editor 按授权读写主稿。遇到权限限制时，由 Agent 决定是否请同事协助。[映射工具](docs/architecture/MCP_TOOLS.md)区分记录、补候选、选择、暂缓和汇总。复核按需发起。[交接与预算](docs/architecture/WORKFLOW_DESIGN.md)说明未收到交接回执时的处理。
 - 新映射按 [mapping@4](harness/schemas/mapping.json) 交付。保留原量与供方计量口径，按过程和流核对查库回执，按公式和结果核对计算回执。可通过 [按行填报工具](docs/architecture/MCP_TOOLS.md) 直接选择原件读数与本轮回执。结果页区分可计入量、边界覆盖、暂缓及排除项。服务不可达时保留待核。见[映射规则](docs/architecture/ARTIFACTS.md#背景映射交付)。
 - [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。复核意见另存于回执，按修订核对。模型无法读到资料时应纠正参数或说明缺口。

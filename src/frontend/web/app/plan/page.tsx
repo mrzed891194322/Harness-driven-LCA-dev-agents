@@ -238,8 +238,14 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
               }}/> :
             <label className="lca-field" key={field.id}>
               {field.label}{field.required ? " *" : ""}
-              <input type="text" placeholder={field.placeholder} required={field.required} value={plan.fields[field.id] ?? ""}
-                onChange={e => update({ fields: { ...plan.fields, [field.id]: e.target.value } })}/>
+              {field.options ?
+                <select required={field.required} value={plan.fields[field.id] ?? ""}
+                  onChange={e => update({ fields: { ...plan.fields, [field.id]: e.target.value } })}>
+                  <option value="">{field.placeholder || "—"}</option>
+                  {Object.entries(field.options).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select> :
+                <input type="text" placeholder={field.placeholder} required={field.required} value={plan.fields[field.id] ?? ""}
+                  onChange={e => update({ fields: { ...plan.fields, [field.id]: e.target.value } })}/>}
             </label>)}
         </div>
         <label className="lca-field">{mode === "revise" ? t("本次修改与保留范围", "Revision goals and scope") : t("研究计划与补充要求", "Study plan and instructions")}
@@ -300,7 +306,9 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
             const file = project.sources.find(source => source.id === id);
             return <div key={id}>{file?.name} <small>{id}</small>{file?.note && <p>{file.note}</p>}</div>;
           }) : "—"}</dd>
-          {workflow.fields.map(({ id, label }) => <div className="lca-pair" key={id}><dt>{label}</dt><dd>{plan.fields[id] || "—"}</dd></div>)}
+          {workflow.fields.map(({ id, label, options, placeholder }) => <div className="lca-pair" key={id}>
+            <dt>{label}</dt><dd>{options ? options[plan.fields[id]] || placeholder || "—" : plan.fields[id] || "—"}</dd>
+          </div>)}
           {plan.notes && <><dt>{t("要求", "Instructions")}</dt><dd>{plan.notes}</dd></>}
         </dl>
         <p>{t("展开角色查看本次提示词、联系人和实际权限。", "Expand a role to inspect its prompt, contacts and permissions.")}</p>

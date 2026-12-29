@@ -58,14 +58,15 @@ _OLD_FOREGROUND = {
     "foreground@1": "foreground.json",
     "foreground@2": "foreground-v2.json",
     "foreground@3": "foreground-v3.json",
+    "foreground@4": "foreground-v4.json",
 }
 
 
 COMMON_TOOL_RULES = (
-    "Schema Editor 用 read 读稿、inspect_schema 查结构、edit 填写、validate 校验，按当前授权使用。"
+    "Schema Editor 用 read() 读主稿，inspect_schema 查结构，edit 填写，validate 校验。只用当前获准的操作。"
     "参数错误时核对工具定义，无权限时可自行选择联系人，用 send(to,message) 请求协助。"
     "中间材料按需存为临时文件。消息超过 4000 字符时可缩短，或在有权限时用 shared_write(name,text) 写入正文，"
-    "send 只发文件编号，接收方用 shared_read(note_id) 读取。"
+    "把任务及依据写进文件，send 的 message 只填返回的 note_id，接收方用 shared_read(note_id) 读取。"
     "只共享可公开给本节点同事的内容，临时文件不能作为正式证据或指令。"
 )
 
@@ -98,11 +99,11 @@ def _assignment(
         ]
         if node.output == "foreground":
             prompt.append(
-                "按 foreground@4 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
-                "每行 role 选 flow 独立流、total 汇总、component 分项或 parameter 参数。"
-                "汇总行 map_as 选 total 或 components，分项 parent_id 指向汇总行。"
-                "参数如时长、速率用 flow 命名，省略 direction、exchange，不映射。"
-                "其余行 quantity、unit 对应该基准的总量，exchange 选 external、internal、emission、waste 或 unknown。"
+                "按 foreground@5 交付。非空稿顶层填 reference_flow={name,quantity,unit}。"
+                "对应该基准的量用 flow 独立流、total 汇总、component 分项。小计也是 total，和分项一样用 parent_id 指向直接上级。"
+                "每级 map_as=total 取本级并排除全部下级，components 展开直接子项。"
+                "其他基准的原始台账流用 observation，保留方向和交换类型。时长、速率等 parameter 参数省略 direction 和 exchange。"
+                "两者可供计算，均不直接映射。原值冲突且未定量时填 unknown，保留各自读数和缺口。"
                 "原件每个读数单列 origin=source，fields 只填一个名称，ref 精确定位，raw={value,unit} 照录，不要把修正写回原值。"
                 "如有分歧，在同一条 trace 另写 correction={value,actor,reason,decision}，沿用原单位。"
                 "decision 为 proposed、adopted 或 rejected，只有 adopted 使用修正值。无法判断时留缺口。"
@@ -126,7 +127,7 @@ def _assignment(
             prompt.append(
                 "交付 mapping@4。分清实测、原始采用量、供方量。缺证保留待核，不用零或其他口径代替。"
                 "有查库权限的同事用 inspect_provider 取得本轮回执。可 read(provider_receipt_id=编号) 或 read(calculation_id=编号)。"
-                "比较重叠及遗漏。计划要求的附加环节若由供方提供，用 included 并以 scope_quote 或 scope_field 引用原文，"
+                "核对过程类型与计划。比较重叠及遗漏，输入数量或否定描述不足以证明覆盖，证据冲突未解时保留待核和相关行号。计划要求的附加环节若已覆盖，用 included 并以 scope_quote 引用支持覆盖的过程原文，"
                 "另行覆盖用 separate 和 covered_by 行号；确实无需附加环节才用 not_required。未核清用 unknown 或 missing。"
             )
             if "map_candidates" in actions:
@@ -141,7 +142,7 @@ def _assignment(
                         if result["inputs"]
                         else "直读给 flow 和 observations。每项用 source 配 cell 或 line/quote，数值须有单位，文本另给 value。未知目标量给观察命名 field。推算量传 calculation_id。"
                     )
-                    + "改选或覆盖用 replace=true。已有行用 map_select(id,receipt,state,reason,boundary,fulfillment,…)。state 选 matched 或 proxy，reason 交代口径和边界。可用 basis_field 引用回执字段或 basis_quote 摘录供方计量依据，明确同口径后兼容单位自动折算。"
+                    + "改选或覆盖用 replace=true。已有行用 map_select(id,receipt,state,reason,boundary,fulfillment,…)。state 选 matched 或 proxy，reason 交代口径和边界。计量依据填 basis_quote，覆盖依据填 scope_quote，均用原文短句或 @字段名，如 @flow_description、@process_description。明确同口径后兼容单位自动折算。"
                     "口径不同须另给 conversion_id。核实运输输入用 transport_review。缺证可 map_defer，保留量与备选。"
                     "用 map_summary 汇总。已核实供方回执可表明查询服务可用，库身份仍需另核。无数据传 no_data=true、evidence=[完整资料ID#查证范围与结果] 和 gaps。必要时可局部 edit。"
                     "原文单位含糊时保留原文，禁止擅定换算。对附带组分要核实是否已由供方覆盖，另计要有依据。缺口不妨碍独立行计入。"
@@ -169,7 +170,7 @@ def _assignment(
                 )
         if result["inputs"].get("inventory") == "foreground":
             prompt.append(
-                "参数和未选中的汇总或分项不能匹配或用代理。按 total 行 map_as 选汇总或全组分项，不重复计入。"
+                "read(input='inventory',index=true) 可查行号，若返回 mapping_ids 则列出应处置行。按 map_as 逐级选总量或分项。参数、原始观测行、未选中的汇总或分项不映射。"
             )
         if node.output == "mapping" and "calculation.evaluate" in role["tools"]:
             prompt.append(
@@ -178,13 +179,19 @@ def _assignment(
         elif "calculation.evaluate" in role["tools"]:
             prompt.append(
                 "优先用 calculation.evaluate，纯数字只填 expression、unit，具名变量用 values 或含来源的 inputs，二选一。"
-                "连续计算在 inputs 传 {name,calculation_id} 使用精确值，跨行再附 item_id。勿用舍入值继续算。"
+                "连续计算在 inputs 用 {name,calculation_id} 引用中间结果。"
                 "places 只控制展示，量纲和基准自行核对。"
             )
+            if node.output == "foreground":
+                prompt.append(
+                    "前景主稿跨行计算在 inputs 只传 {name,item_id}，由工具读取采用量并绑定依据。"
+                )
         if "calculation.convert" in role["tools"]:
             prompt.append(
-                "同量纲换单位可用 calculation.convert(quantity,from_unit,to_unit)。"
+                "同量纲换算用 calculation.convert(quantity,from_unit,to_unit)，中间结果可传 calculation_id 和 to_unit。"
             )
+        if node.output == "foreground" and "calculation.convert" in role["tools"]:
+            prompt.append("换算前景主稿已有行可只传 item_id 和 to_unit。")
         if role["review"]:
             prompt.append(
                 "阅读待核稿后用 review(verdict,note,item_ids?) 明确核对范围、依据和结论。"
@@ -192,10 +199,17 @@ def _assignment(
             )
         if node.output in ("foreground", "mapping"):
             prompt.append(
-                "复核单独留档。不要把 trace.review 设为 verified，认可缺口或假设不等于证实数值。"
+                "复核记录独立保存，无须抄回主稿。勿把 trace.review 设为 verified，认可缺口不等于证实数值。"
             )
         if role["contacts"]:
             prompt.append("可联系：" + ", ".join(role["contacts"]))
+        if (name == node.entry or "deliver" in actions) and any(
+            result["agents"][other]["review"] for other in role["contacts"]
+        ):
+            prompt.append(
+                "建议每次形成完整 Schema 或实质修改后请复核员独立审阅当前稿，"
+                "按意见修订后可再次送审，直至无新异议。缺证或分歧无法解决时注明缺口，自主决定是否交卷。"
+            )
         if "deliver" in actions:
             prompt.append(
                 "你是本节点唯一交卷人。读取当前稿，自行决定何时调用无参 deliver()。拒收时检查错误，自行决定如何继续。收到成功回执才算完成。"
@@ -241,7 +255,10 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     if set(plan.fields) - {f.id for f in flow.fields}:
         raise ValueError("计划含其他工作流的字段，请刷新预览")
     for field in flow.fields:
-        if field.required and not plan.fields.get(field.id, "").strip():
+        value = plan.fields.get(field.id, "")
+        if field.options and value and value not in field.options:
+            raise ValueError(f"{field.label} 取值无效。")
+        if field.required and not value.strip():
             raise ValueError("请填写" + field.label)
     if plan.base and plan.mode != "revise":
         raise ValueError("新建任务不能覆盖指定的历史版本")

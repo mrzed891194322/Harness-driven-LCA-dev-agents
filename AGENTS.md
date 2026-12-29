@@ -30,11 +30,11 @@
 
 ## 当前数据约定
 
-- 新映射按 [mapping@4](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2、@3 保持只读。只有通过本轮供方、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。GUI 修订入口暂时锁定，不将修订请求改作新建。
+- 新映射按 [mapping@4](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2、@3 保持只读。只有通过本轮供方、计划指定的过程类型、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。GUI 修订入口暂时锁定，不将修订请求改作新建。
 
-- 前景清单按 [foreground@4](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3 冻结供读取，修订另存新版。按 `role` 区分独立流、汇总、分项与参数。汇总行声明 `map_as`，映射只选总量或分项，参数不映射。
+- 前景清单按 [foreground@5](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3、@4 冻结供读取，修订另存新版。汇总和小计声明 `map_as`，逐级选择本行或其子项。`observation` 保留其他基准的原始流，和参数一样不直接映射。
 - 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。
-- `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。连续运算引用上一步的 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
+- `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。前景跨行直接传 `item_id`，未入稿的中间结果可只引 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
 - 图表小字用 `file_reader.pdf_render` 的 `region` 局部放大，引用 `region_ref`。工具按岗位授权，协作、交卷及送审由 Agent 决定。
 - 主稿与输入的大结果按返回的 `next_offset` 续读，使用 `index` 或 `item_ids` 定位。禁止为读取超长结果开放临时目录。
 - `review: true` 只授权记录意见。复核绑定修订与摘要，是否邀请复核由 Agent 决定。用户诊断包用 `--collect` 生成，分享前核查成果内容。

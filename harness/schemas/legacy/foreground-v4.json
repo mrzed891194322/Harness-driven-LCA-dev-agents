@@ -1,0 +1,252 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["type", "id", "context", "coverage", "gaps", "data"],
+  "properties": {
+    "type": {"const": "foreground@4"},
+    "id": {"$ref": "#/$defs/text"},
+    "context": {"type": "object"},
+    "reference_flow": {
+      "description": "本清单的计量基准。除 parameter 外，每项 quantity 均为这一次交付所需的总量。",
+      "type": "object",
+      "required": ["name", "quantity", "unit"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "quantity": {"type": "number", "exclusiveMinimum": 0},
+        "unit": {"$ref": "#/$defs/amountUnit"}
+      }
+    },
+    "coverage": {"enum": ["complete", "partial", "no_data"]},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "evidence": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+    "data": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {"type": "array", "items": {"$ref": "#/$defs/row"}}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"coverage": {"const": "no_data"}}},
+      "then": {
+        "required": ["evidence"],
+        "properties": {"data": {"properties": {"items": {"maxItems": 0}}}}
+      },
+      "else": {
+        "required": ["reference_flow"],
+        "properties": {"data": {"properties": {"items": {"minItems": 1}}}}
+      }
+    },
+    {
+      "if": {"properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"gaps": {"maxItems": 0}}},
+      "else": {"properties": {"gaps": {"minItems": 1}}}
+    }
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "amountUnit": {
+      "description": "基准量单位，如 kg、m³、kWh、GJ。将原始日耗、小时流量及功率保留在 trace.inputs 或参数行。",
+      "$ref": "#/$defs/text",
+      "not": {
+        "pattern": "(?:[/／]\\s*(?:s|min|h|hr|d|a|yr|sec|hour|day|month|year|秒|分|分钟|时|小时|日|天|月|年)|(?:[·⋅* ]|^)(?:s|min|h|hr|d|a|yr|秒|分|时|小时|日|天|月|年)\\s*(?:⁻¹|\\^?[-−]1))\\s*$"
+      }
+    },
+    "calculationID": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$", "maxLength": 29},
+    "input": {
+      "description": "公式实际使用的数值。同行读数用 observation 指向字段名，跨行用 item_id 指向已知 quantity。使用未舍入结果时附 calculation_id，与 item_id 并用须指向该行采用的回执。",
+      "type": "object",
+      "required": ["name", "quantity", "unit"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "quantity": {"type": "number"},
+        "unit": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/text"},
+        "observation": {"$ref": "#/$defs/text"},
+        "item_id": {"$ref": "#/$defs/text"},
+        "calculation_id": {"$ref": "#/$defs/calculationID"}
+      },
+      "not": {"required": ["observation", "item_id"]},
+      "additionalProperties": false
+    },
+    "value": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/text"}]},
+    "raw": {
+      "description": "一项原件读数。照录数值和原单位，无量纲用 1。文字照录，不得在此写入推算或修正。",
+      "type": "object",
+      "required": ["value"],
+      "properties": {
+        "value": {"$ref": "#/$defs/value"},
+        "unit": {"$ref": "#/$defs/text"}
+      },
+      "if": {"properties": {"value": {"type": "number"}}},
+      "then": {"required": ["unit"]},
+      "additionalProperties": false
+    },
+    "correction": {
+      "description": "Agent 的独立建议，沿用原值单位。只有 adopted 用于计算。proposed 待定，rejected 保留原值。采用不代表复核通过。",
+      "type": "object",
+      "required": ["value", "actor", "reason", "decision"],
+      "properties": {
+        "value": {"$ref": "#/$defs/value"},
+        "actor": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "decision": {"enum": ["proposed", "adopted", "rejected"]}
+      },
+      "additionalProperties": false
+    },
+    "trace": {
+      "type": "object",
+      "required": ["fields", "origin", "actor"],
+      "additionalProperties": false,
+      "properties": {
+        "fields": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "origin": {"enum": ["source", "tool", "derived", "inference", "assumption", "unsupported"]},
+        "actor": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/text"},
+        "reason": {"$ref": "#/$defs/text"},
+        "imported_ref": {"$ref": "#/$defs/text"},
+        "raw": {"$ref": "#/$defs/raw"},
+        "correction": {"$ref": "#/$defs/correction"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "calculation_id": {
+          "description": "quantity 采用的计算回执。照录该回执的 formula 和 inputs，纯常数公式可用空数组。",
+          "$ref": "#/$defs/calculationID"
+        },
+        "formula": {"$ref": "#/$defs/text"},
+        "review": {
+          "description": "独立复核记录保存在项目回执中，编辑者不能为条目自行核签。",
+          "enum": ["pending", "disputed"]
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"origin": {"const": "source"}}},
+          "then": {
+            "required": ["ref", "raw"],
+            "properties": {
+              "ref": {"description": "完整资料ID#原文定位", "pattern": "^[^#\\s]+#\\s*\\S"},
+              "fields": {"maxItems": 1, "description": "每条原文记录只对应一个字段。直接采用的行总量写 quantity，待换算的读数用独立名称，如 daily_water。"},
+              "inputs": false, "formula": false
+            }
+          },
+          "else": {"properties": {"raw": false, "correction": false}}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "tool"}}},
+          "then": {"required": ["ref"]}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "derived"}}},
+          "then": {"required": ["ref", "formula"]}
+        },
+        {
+          "if": {"required": ["calculation_id"]},
+          "then": {
+            "required": ["inputs"],
+            "properties": {
+              "origin": {"const": "derived"},
+              "fields": {"contains": {"const": "quantity"}}
+            }
+          },
+          "else": {"properties": {"inputs": {"minItems": 1}}}
+        },
+        {
+          "if": {"properties": {"origin": {"const": "inference"}}},
+          "then": {"required": ["ref", "reason"]}
+        },
+        {
+          "if": {"properties": {"origin": {"enum": ["assumption", "unsupported"]}}},
+          "then": {"required": ["reason"]}
+        }
+      ]
+    },
+    "row": {
+      "type": "object",
+      "required": [
+        "id", "role", "flow", "process", "scenario", "kind",
+        "quantity", "unit", "basis", "state", "trace"
+      ],
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "role": {
+          "description": "flow 独立流，total 汇总行，component 分项，parameter 计算参数。参数用 flow 命名，允许速率单位，不填 direction、exchange，不参与映射。",
+          "enum": ["flow", "total", "component", "parameter"]
+        },
+        "map_as": {"description": "仅汇总行填写，选择映射总量或分项。", "enum": ["total", "components"]},
+        "parent_id": {"description": "仅分项填写，指向本清单的汇总行 ID。", "$ref": "#/$defs/text"},
+        "flow": {"$ref": "#/$defs/text"},
+        "process": {"$ref": "#/$defs/text"},
+        "scenario": {"$ref": "#/$defs/text"},
+        "direction": {"enum": ["input", "output"]},
+        "exchange": {
+          "description": "按研究边界分类。external 对外交换，internal 内部传递或回收，emission 直接排放，waste 废物，unknown 边界未明。",
+          "enum": ["external", "internal", "emission", "waste", "unknown"]
+        },
+        "kind": {"$ref": "#/$defs/text"},
+        "quantity": {"type": ["number", "null"]},
+        "unit": {"type": ["string", "null"]},
+        "basis": {"$ref": "#/$defs/text"},
+        "state": {"enum": ["known", "unknown", "excluded", "not_applicable"]},
+        "trace": {
+          "description": "每行 quantity 最多采用一条计算回执。其他试算保留在计算档案中。",
+          "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"},
+          "contains": {"required": ["calculation_id"]}, "minContains": 0, "maxContains": 1
+        },
+        "reason": {"$ref": "#/$defs/text"}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "parameter"}}},
+          "then": {"properties": {"direction": false, "exchange": false}},
+          "else": {"required": ["direction", "exchange"]}
+        },
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "total"}}},
+          "then": {"required": ["map_as"]},
+          "else": {"properties": {"map_as": false}}
+        },
+        {
+          "if": {"required": ["role"], "properties": {"role": {"const": "component"}}},
+          "then": {"required": ["parent_id"]},
+          "else": {"properties": {"parent_id": false}}
+        }
+      ],
+      "if": {"properties": {"state": {"const": "known"}}},
+      "then": {
+        "if": {"properties": {"role": {"const": "parameter"}}},
+        "then": {"properties": {"unit": {"$ref": "#/$defs/text"}}},
+        "else": {"properties": {"unit": {"$ref": "#/$defs/amountUnit"}}},
+        "properties": {
+          "quantity": {"type": "number"},
+          "trace": {
+            "description": "quantity 需单独给出依据。直接摘录用 raw，推算用 inputs 和 formula。",
+            "contains": {
+              "properties": {
+                "fields": {"contains": {"const": "quantity"}},
+                "origin": {"not": {"const": "unsupported"}}
+              }
+            },
+            "items": {
+              "if": {
+                "properties": {
+                  "fields": {"contains": {"const": "quantity"}},
+                  "origin": {"const": "derived"}
+                }
+              },
+              "then": {"required": ["inputs"]}
+            }
+          }
+        }
+      },
+      "else": {
+        "required": ["reason"],
+        "properties": {
+          "quantity": {"type": "null"},
+          "trace": {"items": {"properties": {"calculation_id": false}}}
+        }
+      }
+    }
+  }
+}

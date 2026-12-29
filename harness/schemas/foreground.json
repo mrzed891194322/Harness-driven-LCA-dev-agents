@@ -3,11 +3,11 @@
   "type": "object",
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {
-    "type": {"const": "foreground@4"},
+    "type": {"const": "foreground@5"},
     "id": {"$ref": "#/$defs/text"},
     "context": {"type": "object"},
     "reference_flow": {
-      "description": "本清单的计量基准。除 parameter 外，每项 quantity 均为这一次交付所需的总量。",
+      "description": "本清单的计量基准。flow、total 和 component 按这次交付计量，未折算的台账读数用 observation。",
       "type": "object",
       "required": ["name", "quantity", "unit"],
       "properties": {
@@ -48,7 +48,7 @@
   "$defs": {
     "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
     "amountUnit": {
-      "description": "基准量单位，如 kg、m³、kWh、GJ。将原始日耗、小时流量及功率保留在 trace.inputs 或参数行。",
+      "description": "基准量单位，如 kg、m³、kWh、GJ。原始速率可保留在观测、参数或 trace.inputs 中。",
       "$ref": "#/$defs/text",
       "not": {
         "pattern": "(?:[/／]\\s*(?:s|min|h|hr|d|a|yr|sec|hour|day|month|year|秒|分|分钟|时|小时|日|天|月|年)|(?:[·⋅* ]|^)(?:s|min|h|hr|d|a|yr|秒|分|时|小时|日|天|月|年)\\s*(?:⁻¹|\\^?[-−]1))\\s*$"
@@ -171,11 +171,11 @@
       "properties": {
         "id": {"$ref": "#/$defs/text"},
         "role": {
-          "description": "flow 独立流，total 汇总行，component 分项，parameter 计算参数。参数用 flow 命名，允许速率单位，不填 direction、exchange，不参与映射。",
-          "enum": ["flow", "total", "component", "parameter"]
+          "description": "flow 独立流，total 汇总或小计，component 末级分项。observation 保留不同基准的原始流量和方向，parameter 记录无流向的参数，两者可被计算引用但不映射。",
+          "enum": ["flow", "total", "component", "parameter", "observation"]
         },
-        "map_as": {"description": "仅汇总行填写，选择映射总量或分项。", "enum": ["total", "components"]},
-        "parent_id": {"description": "仅分项填写，指向本清单的汇总行 ID。", "$ref": "#/$defs/text"},
+        "map_as": {"description": "仅 total 填写。选 total 映射本行并排除所有下级，选 components 按下一级各自的选择展开。", "enum": ["total", "components"]},
+        "parent_id": {"description": "分项和小计指向直属 total 行的 ID，最上层汇总省略。", "$ref": "#/$defs/text"},
         "flow": {"$ref": "#/$defs/text"},
         "process": {"$ref": "#/$defs/text"},
         "scenario": {"$ref": "#/$defs/text"},
@@ -209,13 +209,16 @@
         },
         {
           "if": {"required": ["role"], "properties": {"role": {"const": "component"}}},
-          "then": {"required": ["parent_id"]},
-          "else": {"properties": {"parent_id": false}}
+          "then": {"required": ["parent_id"]}
+        },
+        {
+          "if": {"required": ["role"], "properties": {"role": {"enum": ["flow", "parameter", "observation"]}}},
+          "then": {"properties": {"parent_id": false}}
         }
       ],
       "if": {"properties": {"state": {"const": "known"}}},
       "then": {
-        "if": {"properties": {"role": {"const": "parameter"}}},
+        "if": {"properties": {"role": {"enum": ["parameter", "observation"]}}},
         "then": {"properties": {"unit": {"$ref": "#/$defs/text"}}},
         "else": {"properties": {"unit": {"$ref": "#/$defs/amountUnit"}}},
         "properties": {

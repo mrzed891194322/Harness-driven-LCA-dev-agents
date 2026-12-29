@@ -173,7 +173,7 @@
         "flow": {"$ref": "#/$defs/text"},
         "quantity": {"type": ["number", "null"], "minimum": 0},
         "unit": {"type": ["string", "null"], "pattern": "\\S"},
-        "role": {"enum": ["flow", "total", "component", "parameter"]},
+        "role": {"enum": ["flow", "total", "component", "parameter", "observation"]},
         "exchange": {"enum": ["external", "internal", "emission", "waste", "unknown"]},
         "state": {
           "description": "matched 或 proxy 需要已知量、单位、selected 和 fields 含 selected 的 tool 依据。确已检索仍无合适项用 unmatched，并提供 state 或 candidates 的 tool 引用。缺证据或未能检索用 pending。范围外用 excluded。",

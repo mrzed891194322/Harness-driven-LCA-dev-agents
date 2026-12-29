@@ -47,6 +47,6 @@ test("schema failures give one fixed response without echoing the patch", () => 
   const text = 'Validation failed for tool "mcp__harness_control__edit":\n  - changes.3.value2: unknown field\n\nReceived arguments:\n' + "private-data".repeat(6000);
   relay.handle({ type: "tool_execution_end", toolName: "mcp__harness_control__edit",
     toolCallId: "call_2", result: { content: [{ type: "text", text }] }, isError: true });
-  assert.equal(events[0].result, "参数不符合工具定义。");
+  assert.equal(events[0].result, "changes.3.value2 参数不符合工具定义。");
   assert.doesNotMatch(JSON.stringify(events), /private-data/);
 });

@@ -240,6 +240,7 @@ def collect(project, run, data, metadata, calculations_used, export):
     providers = {}
     accounting = []
     inventory = metadata.get("inventory_rows", {})
+    required_type = metadata.get("process_type")
     if basis := calculated_basis(data):
         _check_calculation(
             calculations.directory(project, run),
@@ -320,6 +321,13 @@ def collect(project, run, data, metadata, calculations_used, export):
                 conversion=True,
             )
         if adoption["status"] != "ready":
+            continue
+        if required_type and record.get("process_type") != required_type:
+            error(
+                path + "/adoption/provider_receipt_id",
+                "process_type",
+                f"供方回执须确认过程类型为 {required_type} 才可计入。",
+            )
             continue
         transport = record.get("transport_inputs") or {}
         if transport.get("status") != "none_detected" and adoption.get(

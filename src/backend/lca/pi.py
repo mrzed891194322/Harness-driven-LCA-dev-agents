@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import sys
@@ -127,7 +128,19 @@ def launch_spec(
         folder = calculations.directory(control.project, spec["run_id"])
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         calc = bindings["calculation"]
-        calc["env"] = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder)}
+        env = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder), "LCA_CALC_DRAFT": ""}
+        if spec.get("workspace") and spec.get("output") == "foreground":
+            env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(root)])
+            env["LCA_CALC_DRAFT"] = json.dumps(
+                dict(
+                    root=str(root),
+                    project=control.project.path.name,
+                    run=spec["run_id"],
+                    key=spec["key"],
+                    owner=spec["owner"],
+                )
+            )
+        calc["env"] = env
     if "control_openlca.inspect_provider" in cfg.get("tools", []):
         provider_dir = mapping_receipts.directory(control.project, spec["run_id"])
         provider_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
