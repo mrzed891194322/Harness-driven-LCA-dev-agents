@@ -17,7 +17,7 @@
       }
     },
     "reference_flow": {
-      "type": "object", "description": "原件或绑定清单明确给出的产出基准，ref 指向资料 ID#位置或 inventory#/reference_flow。",
+      "type": "object", "description": "本次全部用量对应的交付基准。单件定额与整批产出须分开。直接读数的 ref 用资料 ID#位置，推算基准引用本轮 calculation_id，具名输入关联原件。已绑定清单时沿用 inventory#/reference_flow。",
       "required": ["name", "quantity", "unit", "ref"],
       "properties": {
         "name": {"$ref": "#/$defs/text"}, "quantity": {"type": "number", "exclusiveMinimum": 0},

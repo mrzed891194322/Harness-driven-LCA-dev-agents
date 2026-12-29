@@ -193,3 +193,34 @@ def test_rejects_linked_journal(journal, tmp_path):
     journal.path.symlink_to(target)
     with pytest.raises(ValueError):
         stats.summarize(tmp_path, PROJECT, RUN)
+
+
+def test_mapping_action_and_return_are_counted_once(journal, tmp_path):
+    call(
+        journal,
+        "a",
+        "check_access",
+        {"ok": True, "allowed": False, "code": "permission_denied"},
+    )
+    call(journal, "b", "map_candidates", {"ok": True})
+    call(
+        journal, "c", "map_select", {"ok": False, "code": "permission_denied"}, ok=False
+    )
+    call(
+        journal,
+        "d",
+        "map_select",
+        {"ok": True, "auto_conversion": "calc_" + "2" * 24},
+        repeat=True,
+    )
+    call(journal, "e", "send", {"ok": True, "accepted": True})
+    journal.append("budget_hint", turn_id="a", reason="low_budget")
+    journal.append("budget_handoff", turn_id="a", reason="max_turns")
+    journal.append("run_end", status="needs_attention")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["回合提醒数"] == row["预算回交数"] == row["主动交接调用数"] == 1
+    assert (
+        row["自动单位换算数"] == row["工具明确拒权数"] == row["map_select失败数"] == 1
+    )
+    assert row["map_candidates调用数"] == row["check_access调用数"] == 1
+    assert row["map_select调用数"] == 2

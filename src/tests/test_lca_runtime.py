@@ -180,7 +180,14 @@ def test_launch_scope_and_business_tools(tmp_path, task):
     assert launch.permission_policy.allowed_write_globs == []
     assert set(launch.permission_policy.allowed_tools) == {
         "mcp__harness_control__" + action
-        for action in ["inspect_schema", "read", "validate", "pause", "send"]
+        for action in [
+            "inspect_schema",
+            "read",
+            "validate",
+            "pause",
+            "send",
+            "check_access",
+        ]
     }
     assert "deliver" not in launch.turn_context["settle"]["nudge_text"]
     assert business_bindings(tmp_path, []) == {}
@@ -580,7 +587,15 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     common = {
         *(
             ctl + t
-            for t in ("read", "edit", "send", "inspect_schema", "validate", "pause")
+            for t in (
+                "read",
+                "edit",
+                "send",
+                "inspect_schema",
+                "validate",
+                "pause",
+                "check_access",
+            )
         ),
     }
     for i, body in enumerate(turns):

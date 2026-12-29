@@ -77,7 +77,13 @@ def _assignment(
             + ", ".join(actions)
             + "。先读当前稿，修改同一份数据，保留来源和已有有效值。"
             if role["write"]
-            else "你只读。控制操作：" + ", ".join(actions),
+            else (
+                "主稿仅能补充已有行的候选。"
+                if "map_candidates" in actions
+                else "你只读。"
+            )
+            + "控制操作："
+            + ", ".join(actions),
         ]
         if node.output == "foreground":
             prompt.append(
@@ -108,10 +114,26 @@ def _assignment(
         if node.output == "mapping":
             prompt.append(
                 "交付 mapping@4。分清实测、原始采用量、供方量。缺证保留待核，不用零或其他口径代替。"
-                "只有 search 可用 inspect_provider 取得本轮回执。长回执可 read(provider_receipt_id=编号)。"
+                "有查库权限的同事用 inspect_provider 取得本轮回执。可 read(provider_receipt_id=编号) 或 read(calculation_id=编号)。"
                 "比较重叠及遗漏。计划要求的附加环节若由供方提供，用 included 并摘录其过程原文；"
                 "另行覆盖用 separate 和 covered_by 行号；确实无需附加环节才用 not_required。未核清用 unknown 或 missing。"
             )
+            if "map_candidates" in actions:
+                prompt.append(
+                    "补候选仅用 map_candidates(id,alternatives=[{receipt,reason}])，也可直接把回执及未决事项发给联系人。无权限时用 check_access 查询，不自行补造编号。"
+                )
+            if "map_record" in actions:
+                prompt.append(
+                    "map_record(id,reason,…) 记录来源，默认 pending；排除用 excluded。"
+                    + (
+                        "复用清单给 inventory_id。"
+                        if result["inputs"]
+                        else "直读给 flow 和 observations。每项用 source 配 cell 或 line/quote，数值须有单位，文本另给 value。未知目标量给观察命名 field。推算量传 calculation_id。"
+                    )
+                    + "已有行用 map_select(id,receipt,state,reason,boundary,fulfillment,…)。state 选 matched 或 proxy，reason 交代口径和边界。basis_quote 摘录供方计量依据，明确同口径后兼容单位自动折算。"
+                    "口径不同须另给 conversion_id。核实运输输入用 transport_review。缺证可 map_defer，保留量与备选。"
+                    "用 map_summary(database_status,gaps) 汇总，缺口可由未决行理由补充。必要时仍可局部 edit。"
+                )
             if "map_item" in actions:
                 prompt.append(
                     "优先 map_item，宿主写入 actor、出处、候选、公式、数量及单位，复杂结构才用 edit。"
@@ -131,7 +153,7 @@ def _assignment(
                 )
             else:
                 prompt.append(
-                    "直接阅读原件，不生成前景清单。已知产出基准可用 map_summary 的 reference_flow 填写名称和观察。"
+                    "直接阅读原件，不生成前景清单。交付基准应与计划及所有投入的数量基准一致。单件定额与整批产出区分。可用 map_summary 的 reference_flow 填 name，另给 observation 或有原件定位的 calculation_id。"
                 )
         if result["inputs"].get("inventory") == "foreground":
             prompt.append(

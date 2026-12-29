@@ -9,6 +9,7 @@ import sys
 import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from dataclasses import dataclass
 from pathlib import Path
 
 from backend.core.agents.assignment_models import (
@@ -26,7 +27,7 @@ from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 
-from . import calculations, mapping_receipts
+from . import access, calculations, mapping_receipts
 from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
@@ -161,6 +162,11 @@ def launch_spec(
         "exposure": "direct",
     }
     handoffs = "、".join(k for k in ("send", "deliver", "pause") if k in actions)
+    hint = (
+        "已有结果或缺少权限时，可用 send 转交证据编号和待核问题。"
+        if "send" in actions
+        else ""
+    )
     policy = {
         "node": spec["node_id"],
         "agent": actor,
@@ -172,6 +178,7 @@ def launch_spec(
         "max_rejections": 6,
         "require_submit": True,
         "nudge_text": f"本轮尚无接收回执。请检查当前进展，决定如何继续。结束动作仅限 {handoffs}。",
+        "budget_hint": f"{hint}请保留必要的收尾时间，可用的结束操作为 {handoffs}。",
         "same_tool_limit": 4,
     }
     prompt = cfg["prompt"]
@@ -193,6 +200,7 @@ def launch_spec(
         ],
         turn_context={
             "engine": "lca",
+            "access_denials": access.denial_catalog(spec, actor),
             "settle": policy,
             "workspace_root": str(control.project.path),
         },
@@ -217,6 +225,57 @@ def launch_spec(
     )
 
 
+@dataclass(frozen=True)
+class BudgetStop:
+    """Only a structured Pi guard result can signal an exhausted role segment."""
+
+    reason: str
+    receipts: tuple[str, ...] = ()
+
+
+def _verified_receipt(control: Control, tool: str, result: object) -> str | None:
+    """Share only a verified handle from a successful, authorized call in this run."""
+    if not isinstance(result, dict) or result.get("ok") is not True:
+        return None
+    if tool not in {
+        "mcp__control_openlca__inspect_provider",
+        "mcp__calculation__evaluate",
+        "mcp__calculation__convert",
+    }:
+        return None
+    if access.normalize(tool) not in control.spec["agents"][control.actor].get(
+        "tools", []
+    ):
+        return None
+    project, run = control.project, control.spec["run_id"]
+    try:
+        if tool == "mcp__control_openlca__inspect_provider":
+            rid = result["provider_receipt_id"]
+            mapping_receipts.read_provider(
+                mapping_receipts.directory(project, run), rid
+            )
+        else:
+            rid = result["calculation_id"]
+            calculations.read_record(calculations.directory(project, run), rid)
+    except (KeyError, TypeError, ValueError, OSError):
+        return None
+    return rid
+
+
+def _exhausted(response: dict) -> bool:
+    """A diagnostic string, cancellation or network failure is not a budget signal."""
+    settle = response.get("settle") or {}
+    outcome = response.get("outcome") or {}
+    return (
+        response.get("status") == "ok"
+        and settle.get("abort_reason") in ("max_turns", "same_tool_limit")
+        and settle.get("submitted") is False
+        and not outcome.get("model_connection_failure")
+        and not outcome.get("connection_signal")
+        and outcome.get("stop_reason") != "error"
+    )
+
+
 def run_pi(
     root: Path,
     control: Control,
@@ -226,7 +285,7 @@ def run_pi(
     emit,
     audit,
     stopped,
-) -> str:
+) -> str | BudgetStop:
     """Restore only this role's transcript. Bind a new protected tool context per turn."""
     runtime = shared_runtime(root)
     with tempfile.TemporaryDirectory(prefix="lca-pi-", dir=control.turn) as temp:
@@ -235,7 +294,8 @@ def run_pi(
 
         # Provider IDs may repeat across assistant messages and across sessions.
         # A fresh host ID identifies each pair unambiguously in a run archive.
-        pending: dict[str, str] = {}
+        pending: dict[str, tuple[str, str]] = {}
+        receipts: dict[str, None] = {}
 
         def observe(name, event):
             if name != "turn.event" or event.get("session_key") != launch.session_key:
@@ -243,7 +303,8 @@ def run_pi(
             kind, tool = event.get("kind"), event.get("tool", "")
             provider_id = event.get("tool_call_id", "")
             if kind == "tool_call":
-                pending[provider_id] = call_id = uuid.uuid4().hex
+                call_id = uuid.uuid4().hex
+                pending[provider_id] = call_id, tool
                 audit(
                     "tool_call",
                     call_id=call_id,
@@ -261,9 +322,13 @@ def run_pi(
                     }
                 )
             elif kind == "tool_result":
+                pair = pending.pop(provider_id, None)
+                if pair and pair[1] == tool and not event.get("is_error"):
+                    if rid := _verified_receipt(control, tool, event.get("result")):
+                        receipts[rid] = None
                 audit(
                     "tool_result",
-                    call_id=pending.pop(provider_id, None),
+                    call_id=pair[0] if pair else None,
                     provider_call_id=provider_id,
                     tool=tool,
                     ok=not event.get("is_error"),
@@ -271,6 +336,8 @@ def run_pi(
                     result=event.get("result", event.get("summary")),
                     source_time=event.get("ts"),
                 )
+            elif kind == "settle" and event.get("settle_kind") == "budget_hint":
+                audit("budget_hint", reason=event.get("detail"))
 
         model = launch.model_profile
         audit(
@@ -305,12 +372,15 @@ def run_pi(
                 response = future.result()
             # Never archive model prose, private reasoning or the provider request.
             outcome = response.get("outcome") or {}
+            settle = response.get("settle") or {}
+            abort_reason = settle.get("abort_reason")
             audit(
                 "model_end",
                 status=response.get("status"),
                 started_at=response.get("started_at"),
                 ended_at=response.get("ended_at"),
-                pending_calls=list(pending.values()),
+                pending_calls=[call_id for call_id, _ in pending.values()],
+                abort_reason=abort_reason,
                 **{
                     name: outcome[name]
                     for name in (
@@ -325,8 +395,10 @@ def run_pi(
                     if name in outcome
                 },
             )
+            if _exhausted(response) and not stopped():
+                return BudgetStop(str(abort_reason), tuple(receipts)[-32:])
             return str(
-                (response.get("settle") or {}).get("abort_reason")
+                abort_reason
                 or response.get("message")
                 or (response.get("outcome") or {}).get("error_message")
                 or "未收到回合回执。"
@@ -336,7 +408,7 @@ def run_pi(
                 "model_end",
                 status="error",
                 error_kind=type(exc).__name__,
-                pending_calls=list(pending.values()),
+                pending_calls=[call_id for call_id, _ in pending.values()],
             )
             raise
         finally:

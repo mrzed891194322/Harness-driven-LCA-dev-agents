@@ -47,18 +47,29 @@
 
 | 操作 | 用法 |
 |---|---|
-| `inspect_schema(path, values?)` | 按 JSON Pointer 查看当前对象可填写字段、必填项和缺项。空路径查根，末尾 `/-` 查待追加行。试填值只用于查看条件约束。无路径仍返回完整 Schema。 |
+| `inspect_schema(path, values?)` | 按 JSON Pointer 或点分路径（如 `data.items[0]`、`data.items[]`）查看当前对象可填写字段、必填项和缺项。空路径查根，末尾 `/-` 查待追加行。试填值只用于查看条件约束。无路径仍返回完整 Schema。 |
 | `edit(path, fields)` | 填写指定的对象字段，保留未提交的值。完整检查用 `validate()`。复杂结构及删除仍可单独用 `edit(changes)`。 |
-| `map_item` | 仅适用于有映射写权限的 @4 角色。按行 ID 建立来源、记录候选或作出选择。返回的是工作稿，跨行依赖在汇总和提交时检查。 |
+| `check_access(operation)` | 返回 `allowed` 与能协助的直接联系人。可查控制操作、业务操作及完整 MCP 名。查询不授予权限。 |
+| `map_record` | 从绑定的清单或原件建立一行。根据输入类型仅显示相应参数。 |
+| `map_candidates` | 为已有行补充候选与真实供方回执。没有行也可直接通过消息提供回执编号。 |
+| `map_select` | 选择候选或直接提交本轮供方回执。可自动处理同口径的兼容单位。 |
+| `map_defer` | 保留观察量及候选，说明暂缓、排除或未匹配的原因。 |
+| `map_item` | 原有自定义作者默认保留组合入口。内置映射角色只看获准的简化操作。 |
 | `map_summary` | 由作者确认缺口、交付基准与查库状态。根据行决定及缺口整理完成情况。无数据须显式声明并提交证据。 |
 
 ### 从已有原件到供方量
 
 下列参数仅示范工具调用。实际 ID、单元格和判断取自本次原件及计划。
 
-1. 直接使用表格可调用 `map_item(id="a", flow="辅料", observations=[{"source":"S1","cell":"领用!B3","unit":"kg"}], reason="待查供方")`。纯文本用 `quote` 加 `value` 与 `unit`，重句另给 `line`。仅为背景信息的观察需写 `field`。已绑定清单则传 `inventory_id`，不抄量、单位、名称。
+1. 直接使用表格可调用 `map_record(id="a", flow="辅料", observations=[{"source":"S1","cell":"领用!B3","unit":"kg"}], reason="待查供方")`。纯文本用 `quote` 加 `value` 与 `unit`，重句另给 `line`。仅为背景信息的观察需写 `field`。已绑定清单则传 `inventory_id`，不抄量、单位、名称。
 2. 主量经计算得到时传 `calculation_id` 并附关键原始观察。供方折算另传 `conversion_id`。使用计算工具返回的本次编号，原量、单位和公式由宿主绑定。
-3. 检索员可对已有行提交 `map_item(id="a", alternatives=[{"receipt":"本轮回执编号","reason":"适用性待核"}])`。选择时传同一行 ID、`state`、`provider_receipt_id`、`reason`、`basis_quote`、`boundary`、`boundary_reason` 和 `fulfillment`。按需再传覆盖引文、相关行、运输复核和折算回执。工具带入供方信息，未证实的决定会暂缓或被拒。更换来源或已选项须 `replace=true`。无足够依据可用 `hold=true` 或只保留候选。
+3. 检索员可对已有行提交 `map_candidates(id="a", alternatives=[{"receipt":"本轮回执编号","reason":"适用性待核"}])`。选择时调用 `map_select`，传同一行 ID、`state`、`receipt`、`reason`、`basis_quote`、`boundary` 和 `fulfillment`。用 reason 一并说明口径和边界。按需再传覆盖引文、相关行、运输复核和折算回执。工具带入供方信息，未证实的决定会暂缓或被拒。更换来源或已选项须 `replace=true`。无足够依据可用 `hold=true` 或只保留候选。
 4. 用 `map_summary(database_status="available", gaps=[])` 举例，仅在确认可用且缺口已解决时传这组值。缺口非空时记为部分交付。无可用数据用 `no_data=true` 加 `evidence` 和 `gaps`。用 `validate()` 复查再由授权人 `deliver()`。复杂输入可直接按交付定义写稿，全部入口共用同一最终检查。
 
 任意角色均不能凭调用这些操作扩大文件或数据库权限。字段查询和写入支持常用对象定义和条件，复杂组合以完整校验为准。参见[版本和计入规则](ARTIFACTS.md#核对服务是否齐全)。
+
+### 操作权限和证据
+
+`check_access(operation="calculation.convert")` 可在执行前只读查询。看 `allowed` 判断授权，`ok` 只表示查询成功。控制服务直接拒绝越权操作并提供有该权限的直接联系人。Pi 也会对未注册的 MCP 调用给出提示，保留原始审计事件。联系人来自该次冻结配置。缺少合法联系人时请核对操作名或说明阻碍。不能借查询执行其他人的操作。
+
+同口径、不同单位且未给折算回执时，`map_select` 按本角色换算权限调用统一换算实现，回传 `auto_conversion`。工具只接受支持且量纲兼容的单位。密度、浓度、配比、货运或计量定义的差异由作者明确计算并传 `conversion_id`。可用 `read(calculation_id=...)` 复核本次回执。缺证时可以仅保存候选。省略 gaps 时汇总会依据未决行原因补充缺口，不清空已记录的缺口。

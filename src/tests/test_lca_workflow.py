@@ -771,7 +771,15 @@ def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
     assert [node["id"] for node in result["nodes"]] == ["mapping"]
     node = result["nodes"][0]
     assert node["inputs"] == {}
-    assert "inventory_id" in node["agents"]["editor"]["prompt"]
+    # The direct-input editor should only see direct-input instructions.
+    prompt = node["agents"]["editor"]["prompt"]
+    assert "inventory_id" not in prompt and "observations" in prompt
+    assert "map_record" in node["agents"]["editor"]["actions"]
+    assert "map_item" not in node["agents"]["editor"]["actions"]
+    assert "map_candidates" in node["agents"]["search"]["actions"]
+    assert not {"edit", "map_select", "deliver"} & set(
+        node["agents"]["search"]["actions"]
+    )
     assert (
         "control_openlca.validate_providers_batch" in node["agents"]["search"]["tools"]
     )

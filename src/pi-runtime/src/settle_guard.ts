@@ -18,6 +18,8 @@ export interface SettlePolicy {
   /** Rejected submits on this node before it fails with too_many_rejections. */
   max_rejections: number;
   nudge_text?: string;
+  /** Optional early reminder. It never blocks tools or extends the turn budget. */
+  budget_hint?: string;
   /** Provider errors (stopReason "error", e.g. "Connection error.") retried per host turn, with these waits (s). */
   model_retry_delays_s: number[];
   node?: string;
@@ -61,6 +63,7 @@ export function settlePolicyOf(turnContext: Record<string, unknown> | undefined)
     rejections_file: typeof raw.rejections_file === "string" ? raw.rejections_file : undefined,
     max_rejections: Number(raw.max_rejections ?? 5),
     nudge_text: raw.nudge_text,
+    budget_hint: typeof raw.budget_hint === "string" ? raw.budget_hint : undefined,
     node: typeof raw.node === "string" ? raw.node : undefined,
     agent: typeof raw.agent === "string" ? raw.agent : undefined,
     model_retry_delays_s: Array.isArray(raw.model_retry_delays_s) ? raw.model_retry_delays_s.map(Number) : [10, 30, 60],
@@ -80,6 +83,9 @@ export class SettleGuard {
   private modelErrors = 0;
   private lastToolFp = "";
   private sameToolStreak = 0;
+  private failedTools = 0;
+  private warnedFailures = false;
+  private warnedBudget = false;
   /** Live listener for each log entry (I-31): pi-runtime streams it to the host as it happens. */
   notify: ((entry: { ts: string; kind: string; detail?: string; phase?: "soft" | "hard" }) => void) | null = null;
   private lastError = "";
@@ -130,6 +136,9 @@ export class SettleGuard {
     this.handoffRequested = false;
     this.lastToolFp = "";
     this.sameToolStreak = 0;
+    this.failedTools = 0;
+    this.warnedFailures = false;
+    this.warnedBudget = false;
     this.seenRejections = this.rejections();
     this.clear();
     const ms = this.policy.timeout_min * 60_000;
@@ -233,6 +242,23 @@ export class SettleGuard {
 
   submitted(): boolean {
     return this.exists(this.policy.submit_file);
+  }
+
+  /** Called after turn_end, with the SDK's finalized results including validation failures.
+   * Only add context to an already active segment. No continue, retry or dispatch. */
+  earlyHint(results: ReadonlyArray<{ isError: boolean }>): string | undefined {
+    if (!this.policy.budget_hint || !results.length || this.abortReason || this.submitted()) return;
+    for (const result of results) this.failedTools = result.isError ? this.failedTools + 1 : 0;
+    const remaining = this.policy.max_turns - this.turns;
+    if (remaining <= 0) return;
+    const nearEnd = !this.warnedBudget && remaining <= Math.ceil(this.policy.max_turns / 5);
+    const stalled = !this.warnedFailures && this.failedTools >= 3;
+    if (!nearEnd && !stalled) return;
+    this.warnedBudget ||= nearEnd;
+    this.warnedFailures ||= stalled;
+    this.note("budget_hint", nearEnd ? "low_budget" : "tool_errors", { phase: "soft" });
+    const why = stalled ? "工具连续多次失败，请核对权限和参数，避免重复尝试。" : "";
+    return `${why}当前角色本回合最多还可请求模型 ${remaining} 次。${this.policy.budget_hint}`;
   }
 
   /** agent_before_settle handler body. */

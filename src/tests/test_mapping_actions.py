@@ -107,7 +107,7 @@ def make(project, spec, tmp, actor):
     return Control(project, spec, actor, turn)
 
 
-def ok(c, operation, **kw):
+def ok(c, operation, /, **kw):
     result = c.call(operation, **kw)
     assert result["ok"], result
     return result

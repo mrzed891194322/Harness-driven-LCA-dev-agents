@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from . import calculations, mapping_actions, mapping_receipts
+from . import access, calculations, mapping_actions, mapping_receipts
 from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -69,19 +69,31 @@ def descriptors(spec: dict, actor: str) -> dict:
     )
     receipt_arg = (
         {
+            "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"},
             "provider_receipt_id": {
                 "type": "string",
                 "pattern": "^provider_[0-9a-f]{24}$",
-            }
+            },
         }
         if is_mapping
         else {}
     )
     tools = {
+        "check_access": (
+            "只查询操作权限与有权限的直接联系人，不执行。operation 如 deliver、edit、calculation.convert。",
+            {
+                **_object(operation={**_TEXT, "maxLength": 160}),
+                "required": ["operation"],
+            },
+        ),
         "read": (
             "read() 读当前稿。input 选只读输入，source 选非 PDF 资料。"
             "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。仅主稿可传 revision，读 input、source 时省略。"
-            + ("使用 provider_receipt_id 只读本轮供方回执。" if is_mapping else ""),
+            + (
+                "用 provider_receipt_id 或 calculation_id 只读本轮对应回执。"
+                if is_mapping
+                else ""
+            ),
             _object(
                 source=_choice(aliases),
                 input=_choice(list(spec.get("inputs", {}))),
@@ -93,7 +105,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             ),
         ),
         "inspect_schema": (
-            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。长结果用 next_offset 续读。",
+            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。也可传点分路径，用 [] 预览新增行。长结果用 next_offset 续读。",
             _object(path={"type": "string"}, values={"type": "object"}, **_PAGE),
         ),
         "validate": ("检查当前稿格式和引用，不交卷。", _object()),
@@ -114,9 +126,18 @@ def descriptors(spec: dict, actor: str) -> dict:
                 "required": ["verdict", "note"],
             },
         )
+    if is_mapping and type_rule["const"] == "mapping@4":
+        mode = role.get("mapping_tools", "legacy")
+        if mode == "candidates" or role.get("write"):
+            tools.update(
+                mapping_actions.descriptors(
+                    aliases,
+                    spec["schema"],
+                    mode,
+                    bound="inventory" in spec.get("inputs", {}),
+                )
+            )
     if role.get("write"):
-        if is_mapping and type_rule["const"] == "mapping@4":
-            tools.update(mapping_actions.descriptors(aliases, spec["schema"]))
         tools["edit"] = (
             "先 read() 当前稿。可传 path 与 fields 局部填写对象，字段由 inspect_schema(path) 查看。"
             "或只传 changes 执行 JSON Patch (add、replace、remove)，不混用。保留已有记录和依据。",
@@ -234,7 +255,11 @@ class Control:
             return {"ok": False, "error": "当前回合已结束。"}
         try:
             if name not in self.tools:
-                raise ValueError("本角色没有该操作权限。")
+                denial = access.check(self.spec, self.actor, name)
+                if denial["allowed"]:
+                    # A business grant must still use its own server, never a control proxy.
+                    return {"ok": False, "error": "请使用该操作所属的已授权工具服务。"}
+                return {"ok": False, **denial}
             error = next(
                 Draft202012Validator(self.tools[name]["inputSchema"]).iter_errors(args),
                 None,
@@ -275,8 +300,20 @@ class Control:
     def _read(self, args: dict) -> dict:
         # Frozen inputs do not have a draft revision. Never let this read
         # grant write access to the current revision, even if a client sends one.
-        if {"source", "input", "provider_receipt_id"}.intersection(args):
+        if {"source", "input", "provider_receipt_id", "calculation_id"}.intersection(
+            args
+        ):
             args = {k: v for k, v in args.items() if k != "revision"}
+        if calc := args.get("calculation_id"):
+            if set(args) - {"calculation_id", "offset", "limit"}:
+                raise ValueError("计算回执仅与 offset 和 limit 合用。")
+            try:
+                record = calculations.read_record(
+                    calculations.directory(self.project, self.spec["run_id"]), calc
+                )
+            except (OSError, ValueError, TypeError, KeyError) as exc:
+                raise ValueError("未找到本轮计算回执，请核对编号。") from exc
+            return document(record, args, field="calculation")
         if rid := args.get("provider_receipt_id"):
             if set(args) - {"provider_receipt_id", "offset", "limit"}:
                 raise ValueError("供方回执仅与 offset 和 limit 合用。")
@@ -318,17 +355,22 @@ class Control:
 
     def _invoke(self, name: str, args: dict) -> dict:
         key, owner = self.spec["key"], self.spec["owner"]
+        if name == "check_access":
+            return {
+                "ok": True,
+                **access.check(self.spec, self.actor, args["operation"]),
+            }
         if name == "read":
             return self._read(args)
         if name == "inspect_schema":
             if "path" in args:
-                from .schema_fields import describe
+                from .schema_fields import describe, object_path
 
                 current = self.project.read(key)
                 info = describe(
                     self.spec["schema"],
                     current["data"],
-                    args["path"],
+                    object_path(args["path"]),
                     args.get("values"),
                 )
                 info["writable"] = "edit" in self.tools and not info["readOnly"]
@@ -341,18 +383,18 @@ class Control:
         if name == "validate":
             errors = self.validate(self.project.read(key)["data"])
             return {"ok": True, "valid": not errors, "errors": errors}
-        if name in ("map_item", "map_summary"):
+        if name in mapping_actions.OPERATIONS:
             return mapping_actions.write(self, name, args)
         if name == "edit":
             if self.revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
             if set(args) == {"path", "fields"}:
-                from .schema_fields import changes
+                from .schema_fields import changes, object_path
 
                 patch = changes(
                     self.spec["schema"],
                     self.project.read(key)["data"],
-                    args["path"],
+                    object_path(args["path"]),
                     args["fields"],
                 )
             elif set(args) == {"changes"}:

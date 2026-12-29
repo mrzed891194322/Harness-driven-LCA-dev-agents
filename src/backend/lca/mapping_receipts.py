@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 from . import calculations
+from .mapping import calculated_basis
 from .storage import Project, load_json, safe_id
 
 
@@ -58,10 +59,24 @@ def _quote_matches(quote, receipt, *, scope=False):
 
 
 def _check_calculation(
-    folder, row, result, inventory, records, path, error, *, conversion
+    folder,
+    row,
+    result,
+    inventory,
+    records,
+    path,
+    error,
+    *,
+    conversion,
+    basis_sources=None,
 ):
     """Check all used receipts including intermediate steps and the original amount."""
-    key = result["calculation_id"]
+    # The basis stores only a receipt reference. The formula is already preserved
+    # in the archived calculation. Row conversions still have to match it exactly.
+    basis = basis_sources is not None
+    ref_field = "ref" if basis else "calculation_id"
+    key = result[ref_field]
+    fields = ("quantity", "unit") if basis else ("formula", "quantity", "unit")
     pending = [key]
     seen = set()
     original = False
@@ -84,17 +99,32 @@ def _check_calculation(
                     "请用具名 inputs 记录计算输入及其单位，勿只写数字公式。",
                 )
                 return
-            for field in ("formula", "quantity", "unit"):
+            for field in fields:
                 if key == rid and rec[field] != result[field]:
                     error(
                         path + "/" + field,
                         "calculation",
-                        "数量、单位和公式须与本轮计算回执一致。",
+                        "交付基准的数量和单位须与本轮计算回执一致。"
+                        if basis
+                        else "数量、单位和公式须与本轮计算回执一致。",
                     )
             records[rid] = rec
-            for item in inputs:
+            for idx, item in enumerate(inputs):
                 if upstream := item.get("calculation_id"):
                     pending.append(upstream)
+                    continue
+                if basis:
+                    sid, _, locator = item.get("ref", "").partition("#")
+                    if (
+                        item.get("item_id")
+                        or sid not in basis_sources
+                        or not locator.strip()
+                    ):
+                        error(
+                            f"/calculations/{rid}/inputs/{idx}/ref",
+                            "reference",
+                            "推算交付基准的原始输入须引用本轮资料完整 ID#位置。无原件的假设请在说明中保留，勿虚构出处。",
+                        )
                     continue
                 if item.get("item_id") and inventory:
                     linked = inventory.get(item["item_id"])
@@ -112,7 +142,7 @@ def _check_calculation(
                     original = True
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             error(
-                path + "/calculation_id",
+                path + "/" + ref_field,
                 "calculation",
                 "计算回执无效或不在本轮工作区，请重新计算。",
             )
@@ -132,6 +162,18 @@ def collect(project, run, data, metadata, calculations_used, export):
     providers = {}
     accounting = []
     inventory = metadata.get("inventory_rows", {})
+    if basis := calculated_basis(data):
+        _check_calculation(
+            calculations.directory(project, run),
+            basis,
+            basis,
+            inventory,
+            calculations_used,
+            "/reference_flow",
+            error,
+            conversion=False,
+            basis_sources=set(metadata.get("source_ids", [])),
+        )
     for index, row in enumerate(data["data"]["items"]):
         path = f"/data/items/{index}"
         for j, trace in enumerate(row["trace"]):

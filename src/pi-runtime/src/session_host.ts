@@ -399,6 +399,12 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
   const roleTools = spec.turn_context.engine === "lca"
     ? new Set(spec.permission_policy.allowed_tools)
     : null;
+  const accessAdvice = (toolName: string): string => {
+    const hints = spec.turn_context.access_denials as Record<string, unknown> | undefined;
+    const known = hints?.[toolName];
+    return typeof known === "string" ? known :
+      "当前角色无此操作权限或工具名有误。请用 check_access(operation) 核对名称及可协助的联系人。";
+  };
   const settlePolicy = settlePolicyOf(spec.turn_context);
   const settle = settlePolicy ? new SettleGuard(settlePolicy) : null;
   const secrets = knownSecrets(spec);
@@ -420,7 +426,7 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
         pi.on("tool_call", (event, ctx) => {
           // MCP reconnects may register additional operations after session setup.
           if (roleTools && !roleTools.has(event.toolName)) {
-            return { block: true, reason: "当前角色没有该工具的权限。" };
+            return { block: true, reason: accessAdvice(event.toolName) };
           }
           if (roleTools && event.toolName === "mcp__file_reader__pdf_render" &&
               !model.input?.includes("image")) {
@@ -438,6 +444,11 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           pi.on("context", (event) => ({
             messages: event.messages.map(message => {
               if (message.role !== "toolResult" || !message.isError) return message;
+              // The SDK can reject an unlisted call before tool_call. Give the model
+              // the same advice without registering that tool or changing its audit log.
+              if (message.toolName.startsWith("mcp__") && !roleTools.has(message.toolName)) {
+                return { ...message, content: [{ type: "text" as const, text: accessAdvice(message.toolName) }] };
+              }
               return { ...message, content: message.content.map(part =>
                 part.type === "text" ? { ...part, text: validationDiagnostic(part.text) } : part
               ) };
@@ -459,6 +470,10 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           });
           pi.on("turn_end", (event, ctx) => {
             settle.onTurnEnd(() => ctx.abort(), event.message as { stopReason?: string; errorMessage?: string });
+            const hint = event.outcome === "completed" && settle.earlyHint(event.toolResults);
+            if (hint) return {
+              entries: [{ type: "custom_message", customType: "workflow_budget", content: hint, display: true }],
+            };
             return undefined;
           });
           pi.on("agent_before_settle", () => settle.beforeSettle());

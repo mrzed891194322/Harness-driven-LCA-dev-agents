@@ -5,6 +5,19 @@ query, but this check does not access or authenticate a database.
 """
 
 import math
+import re
+
+
+def calculated_basis(data):
+    """Only new mappings can bind the output basis to a calculation receipt."""
+    basis = data.get("reference_flow")
+    if (
+        data["type"] == "mapping@4"
+        and basis
+        and re.fullmatch(r"calc_[0-9a-f]{24}", basis["ref"])
+    ):
+        return basis
+    return None
 
 
 def validate_mapping(data, meta, error):
@@ -221,11 +234,15 @@ def _check_adoption(data, meta, error):
                 "reference",
                 "保留所选清单的交付基准和 inventory#/reference_flow 引用。",
             )
-    elif basis:
+    elif basis and not calculated_basis(data):
         sid, _, where = basis["ref"].partition("#")
         if sid not in meta.get("source_ids", []) or not where.strip():
             error(
-                "/reference_flow/ref", "reference", "产出基准须引用本轮原件 ID#位置。"
+                "/reference_flow/ref",
+                "reference",
+                "请引原件 ID#位置，推算基准可引本轮 calculation_id。"
+                if data["type"] == "mapping@4"
+                else "产出基准须引用本轮原件 ID#位置。",
             )
     if basis:
         _finite(basis["quantity"], "/reference_flow/quantity", error)

@@ -17,6 +17,13 @@ CONTROL = {
     "read": "读取",
     "edit": "编辑",
     "validate": "预检",
+    "inspect_schema": "inspect_schema",
+    "check_access": "check_access",
+    "send": "主动交接",
+    "map_record": "map_record",
+    "map_candidates": "map_candidates",
+    "map_select": "map_select",
+    "map_defer": "map_defer",
     "map_item": "map_item",
     "map_summary": "map_summary",
     "deliver": "交卷",
@@ -99,6 +106,8 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
     # Store only the compact outcome of each call. The provider's own ID can repeat.
     calls, outcomes, turns = {}, {}, {}
     model_counts = {}
+    hints = recoveries = 0
+    denials, converted = set(), set()
     status, start, end = UNKNOWN, None, None
     complete, last = True, None
     with path.open("rb") as stream:
@@ -137,6 +146,10 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                 turns[turn] = (
                     actor if actor in ("editor", "search", "reviewer") else "其他"
                 )
+            elif kind == "budget_hint":
+                hints += 1
+            elif kind == "budget_handoff":
+                recoveries += 1
             elif kind == "model_end" and type(e.get("tool_calls")) is int:
                 # Compare with outcomes; this aggregate is not an extra event per call.
                 model_counts[turn] = e["tool_calls"]
@@ -151,6 +164,24 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                         complete = False
                 else:
                     result = _outcome(e)
+                    payload = e.get("result")
+                    if isinstance(payload, str):
+                        try:
+                            payload = json.loads(payload)
+                        except ValueError:
+                            payload = None
+                    if isinstance(payload, dict):
+                        if (
+                            result[0] is False
+                            and payload.get("code") == "permission_denied"
+                        ):
+                            denials.add(key)
+                        if (
+                            name == "mcp__harness_control__map_select"
+                            and result[0]
+                            and payload.get("auto_conversion")
+                        ):
+                            converted.add(key)
                     if (
                         calls.get(key) != name
                         or outcomes.setdefault(key, result) != result
@@ -202,6 +233,17 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
     counts["缺少返回数"] = len(calls.keys() - outcomes.keys())
     counts["协作回合数"] = len(turns)
     fields += ["缺少返回数", "协作回合数"]
+    counts.update(
+        {
+            "回合提醒数": hints,
+            "预算回交数": recoveries,
+            "工具明确拒权数": len(denials),
+            "自动单位换算数": len(converted),
+        }
+    )
+    fields.extend(["回合提醒数", "预算回交数", "工具明确拒权数", "自动单位换算数"])
+    if counts["缺少返回数"]:
+        uncertain.update(("工具明确拒权数", "自动单位换算数"))
     export = {
         "预检失败数": "预检调用故障数",
         "预检未通过数": "预检失败数",
@@ -229,7 +271,7 @@ def main(argv=None) -> int:
             "预检失败数只计 validate 返回 valid=false，预检调用故障数仅计调用故障。"
             "交卷拒收数只计 deliver 返回 accepted=false，包含在交卷失败数内。"
             "查库含角色发起的连接检查，批量调用只计一次。读取和编辑指 read 和 edit，"
-            "map_item、map_summary 各自单列。缺失的结果按 unknown 处理。"
+            "各映射动作、主动交接与预算回交分别统计。缺失的结果按 unknown 处理。"
         ),
     )
     parser.add_argument("--project", required=True)

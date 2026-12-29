@@ -14,6 +14,23 @@ _UNSUPPORTED = (
 )
 
 
+def object_path(path: str) -> str:
+    """Unambiguous shorthand only. Never guess missing levels or array indices."""
+    if not path or path.startswith("/"):
+        return path
+    parts = []
+    for part in path.removeprefix("$.").split("."):
+        match = re.fullmatch(r"([\w-]+)(?:\[(0|[1-9][0-9]*|)\])?", part)
+        if not match:
+            raise ValueError(
+                "请用点分字段或 JSON Pointer。数组已有行用 [序号]，预览新行用 []。"
+            )
+        parts.append(match[1])
+        if match[2] is not None:
+            parts.append(match[2] or "-")
+    return JsonPointer.from_parts(parts).path
+
+
 def _pointer(path):
     try:
         if not isinstance(path, str):

@@ -70,7 +70,7 @@
 
 ### 从供方选择到可计入量
 
-1. 绑定清单时，宿主将已有交付基准带入 `reference_flow`，引用 `inventory#/reference_flow`。直读时有明确基准就保留名称、数量、单位及原始 `ref`。工作区核对 XLSX 单格字面量、纯文本明确行号及指向这些位置的计算输入。公式、日期、空白、范围及文字解释仍由研究者复核。
+1. 绑定清单时，宿主将已有交付基准带入 `reference_flow`，引用 `inventory#/reference_flow`。直读时有明确基准就保留名称、数量、单位及原始 `ref`。工作区核对 XLSX 单格字面量、纯文本明确行号及指向这些位置的计算输入。推算产出基准时用 `map_summary(reference_flow={name, calculation_id})` 绑定本轮具名计算。原始输入保留完整资料 ID#位置，基准的 `ref` 保存计算编号，归档量、单位、公式和上游回执。单件定额不能代替整批产出。系统核对引用与数值，计划含义、单位文字和各项用量是否属于同一批次仍须复核。
 2. 检索角色对拟选组合调用 `control_openlca.inspect_provider(process_id, flow_id)`。将本次返回的 `provider_receipt_id` 同时写入 `adoption` 和 `fields` 含 `selected` 的工具证据 `ref`。候选中的过程、参考流 ID 及供方单位必须和回执一致。调用失败则保留候选、标记 `pending`，不填选定项。
 3. 在 `adoption` 写明 `basis` 为相同、已折算或待核（`same / converted / unknown`），在 `basis_reason` 解释原物理量与参考量的关系。计入前用 `basis_quote` 摘录供方回执中的流名或相关说明原文。能核对摘录是否存在，不能自动判定摘录是否支持研究者的解释。单位相同也可能需要折算。
 4. 在 `boundary` 区分 `clear / overlap / unknown`，说明 `boundary_reason`，用 `related_ids` 引用可能覆盖同一服务的其他映射行。运输提示只涵盖直接质量与距离乘积输入。存在运输或无法判断时，用 `transport_review` 标注无关、已证实区段不同或未决（`unrelated / distinct / unresolved`）。发现运输不等于重复，未检出也不能排除嵌套运输。已声明的边界冲突组合不得计入。

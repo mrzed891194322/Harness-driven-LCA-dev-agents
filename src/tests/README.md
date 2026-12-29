@@ -32,3 +32,7 @@ python3 src/scripts/mapping_run_stats.py --project PROJECT_ID --run-id RUN_ID --
 ```
 
 预检未通过、调用故障和正式拒收分别统计。读取、编辑、按行填报、汇总、查库、计算及角色出场按实际记录计数。若结果不可判定，保留 unknown。跨版本比较应固定同一计划、模型和库身份，按首次尝试记录，调试后的重跑单列。
+
+## 工具、权限与恢复验证
+
+`test_mapping_compact.py` 验证不同角色名下的授权、窄权限写入、候选和自动折算。`test_mapping_basis.py` 验证批量基准、计算来源和归档。`test_mapping_loopback.py` 与 `test_budget_handoff.py` 使用本地脚本模型，执行实际 Pi、LangGraph 与 MCP 交接，包括无底层补丁交付、权限提示、角色耗尽及保留工作稿。预置回执仅用于验证机制。运行统计分别导出各映射动作、已明确拒权的工具返回、自动折算、提醒与预算回交；SDK 在工具执行前拒绝的调用还应核查事件。

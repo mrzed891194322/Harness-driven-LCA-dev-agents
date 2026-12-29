@@ -6,7 +6,7 @@ import json
 import math
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from jsonschema import Draft202012Validator
@@ -28,6 +28,7 @@ class Role(Definition):
     contacts: list[str] = []
     tools: list[str] = []
     write: list[str] = []
+    mapping_tools: Literal["legacy", "compact", "candidates"] = "legacy"
     review: bool = False
     model: str = ""
 
@@ -120,6 +121,14 @@ def _check_node(node: Node, schemas: dict, root: Path):
         safe_id(key)
         if agent.write not in ([], [node.output]):
             raise ValueError(f"{node.id}/{key}: 只能写当前声明的主稿")
+        if agent.mapping_tools != "legacy" and (
+            schemas[node.output].get("properties", {}).get("type", {}).get("const")
+            != "mapping@4"
+            or bool(agent.write) != (agent.mapping_tools == "compact")
+        ):
+            raise ValueError(
+                "映射简化工具仅供 mapping@4。compact 需要主稿写权限，candidates 只允许补候选，不可并授主稿写权限。"
+            )
         if set(agent.contacts) - (set(node.agents) - {key}):
             raise ValueError(f"{node.id}/{key}: 联系人未知或指向自己")
         if agent.tools:

@@ -343,6 +343,22 @@ TOOLS = {
 }
 
 
+def convert_record(root: Path, args: dict) -> dict:
+    """Issue the same immutable receipt for an authorized host unit conversion."""
+    if not Draft202012Validator(TOOLS["convert"].input_schema).is_valid(args):
+        raise CalculationError(
+            "当前单位不能自动换算，请核实单位与口径后用具名计算，或暂缓。"
+        )
+    if root.resolve() != root or not root.is_dir():
+        raise CalculationError("本轮计算目录不可用。")
+    result = _calculate("convert", args, root)
+    payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
+    if len(payload) > _MAX_BYTES:
+        raise CalculationError("输入记录过长。")
+    _save(root, result["calculation_id"], payload)
+    return result
+
+
 def call(name: str, args: dict) -> types.CallToolResult:
     try:
         if name not in TOOLS or not Draft202012Validator(

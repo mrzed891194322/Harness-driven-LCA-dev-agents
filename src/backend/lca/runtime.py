@@ -1,4 +1,4 @@
-"""One graph per node. Only agents choose their contacts."""
+"""Agent-chosen contacts, with one bounded return for an exhausted helper."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from . import annotations
-from .control import Control, source_catalog
-from .pi import run_pi
+from . import access, annotations
+from .control import Control, descriptors, source_catalog
+from .pi import BudgetStop, run_pi
 from .storage import Project, atomic_json, load_json, safe_id
 
 
@@ -20,6 +20,8 @@ class State(TypedDict):
     actor: str
     message: str
     turns: int
+    sender: str
+    recovered: bool
     result: dict
 
 
@@ -66,8 +68,43 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
                 "图表先用 pdf_render(source,page) 确认子图和工况，小字用 region=[左,上,右,下] 局部放大，"
                 "坐标按可见整页左上角起算，范围 0 到 1。保留 region_ref。模型不能读图时注明页码与缺口，必要时请求人工补充。"
             )
-    prompt.extend((json.dumps(context, ensure_ascii=False), message))
+    prompt.extend(
+        (
+            access.permission_hint(spec, actor),
+            json.dumps(context, ensure_ascii=False),
+            message,
+        )
+    )
     return "\n".join(prompt)
+
+
+def _return_to(spec: dict, state: State) -> str | None:
+    """Stay on a declared edge, with no recovery loop or submit on another's behalf."""
+    actor, author = state["actor"], spec["delivery"]["by"]
+    if actor == author or state["recovered"]:
+        return None
+    contacts = spec["agents"][actor].get("contacts", [])
+    for target in (author, state["sender"]):
+        if target != actor and target in contacts and target in spec["agents"]:
+            return target
+    return None
+
+
+def _return_note(spec: dict, actor: str, target: str, stop: BudgetStop) -> str:
+    permitted = descriptors(spec, target)["read"]["inputSchema"]["properties"]
+    refs = [
+        rid
+        for rid in stop.receipts
+        if ("provider_receipt_id" if rid.startswith("provider_") else "calculation_id")
+        in permitted
+    ]
+    message = (
+        f"宿主提示：{actor} 达到当前角色限制（{stop.reason}），未主动交接。"
+        "工作稿已保留，请重新读取并独立核对。请自行决定继续、联系其他角色或结束本回合。"
+    )
+    if refs:
+        message += "可用 read 核实的近期回执编号（尚未判断适用性）：" + "、".join(refs)
+    return message
 
 
 def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
@@ -126,6 +163,10 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         folder.mkdir(mode=0o700, parents=True)
         control = Control(project, spec, actor, folder)
         prompt = _prompt(spec, state["message"], actor)
+        if budget - number <= 2:
+            prompt += (
+                f"\n本次节点在你之后还可开启 {budget - number} 个协作回合，请考虑收尾。"
+            )
         emit(
             {
                 "event": "turn",
@@ -200,9 +241,33 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         if record := accepted():
             return {"result": record}
         if not control.submission.exists():
+            if stopped():
+                return {"result": {"status": "paused", "reason": "用户暂停。"}}
+            if isinstance(reason, BudgetStop):
+                target = _return_to(spec, state) if number < budget else None
+                if target:
+                    message = _return_note(spec, actor, target, reason)
+                    next_turn = dict(
+                        actor=target, message=message, sender=actor, recovered=True
+                    )
+                    atomic_json(cursor, {**next_turn, "sequence": sequence})
+                    emit(
+                        {
+                            "event": "budget_handoff",
+                            "turn_id": folder.name,
+                            "agent": actor,
+                            "node": spec["node_id"],
+                            "to": target,
+                            "reason": reason.reason,
+                            "sequence": sequence,
+                            "message": f"{actor} 达到角色限制，工作稿已保留，由 {target} 接手核对。",
+                        }
+                    )
+                    return {**next_turn, "turns": number}
+                reason = f"{actor} 达到角色限制（{reason.reason}），没有可用的预算回交机会，工作稿已保留。"
             return {
                 "result": {
-                    "status": "paused" if stopped() else "needs_attention",
+                    "status": "needs_attention",
                     "reason": reason,
                 }
             }
@@ -212,7 +277,13 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         if action["tool"] == "pause":
             atomic_json(
                 cursor,
-                {"actor": actor, "message": action["reason"], "sequence": sequence},
+                {
+                    "actor": actor,
+                    "message": action["reason"],
+                    "sequence": sequence,
+                    "sender": state["sender"],
+                    "recovered": state["recovered"],
+                },
             )
             return {"result": {"status": "waiting_input", "reason": action["reason"]}}
         if action["tool"] != "send" or action["to"] not in agents[actor].get(
@@ -221,7 +292,14 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
             raise ValueError("不允许的消息目标。")
         message = f"来自 {actor} 的消息：{action['message']}"
         atomic_json(
-            cursor, {"actor": action["to"], "message": message, "sequence": sequence}
+            cursor,
+            {
+                "actor": action["to"],
+                "message": message,
+                "sequence": sequence,
+                "sender": actor,
+                "recovered": state["recovered"],
+            },
         )
         emit(
             {
@@ -232,7 +310,12 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                 "message": action["message"],
             }
         )
-        return {"actor": action["to"], "message": message, "turns": number}
+        return {
+            "actor": action["to"],
+            "message": message,
+            "turns": number,
+            "sender": actor,
+        }
 
     graph = StateGraph(State)
     for actor, name in names.items():
@@ -248,6 +331,8 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         "actor": start["actor"],
         "message": start["message"],
         "turns": 0,
+        "sender": start.get("sender", ""),
+        "recovered": start.get("recovered", False),
         "result": {},
     }
     final = graph.compile().invoke(initial, {"recursion_limit": budget + 3})
