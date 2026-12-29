@@ -7,7 +7,7 @@ from collections import defaultdict
 from decimal import Decimal, InvalidOperation
 from zipfile import is_zipfile
 
-from . import sources
+from . import evidence_units, sources
 from .storage import Project
 
 # A numbered record, paragraph or section is not a physical line.
@@ -17,6 +17,10 @@ _CHINESE = re.compile(r"第\s*([0-9]+)(?:\s*[-至–]\s*([0-9]+))?\s*行" + _NOT
 _NUMBER = re.compile(
     r"[+−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+|(?=\.[0-9]))(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
 )
+
+
+class _UnitConflict(ValueError):
+    """The raw number is present but not under the claimed unit."""
 
 
 def _normalize(text):
@@ -89,7 +93,12 @@ def locate(
     return {"ref": ref, "quote": quote}
 
 
-def _contains(block: str, claimed: str | int | float) -> bool:
+def _contains(
+    block: str,
+    claimed: str | int | float,
+    unit: str | None = None,
+    result_unit: str | None = None,
+) -> bool:
     raw = str(claimed).strip()
     if not raw:
         return False
@@ -98,10 +107,20 @@ def _contains(block: str, claimed: str | int | float) -> bool:
     # Require a whole numeric token. In particular 2 must not match 12 or -2.
     try:
         number = Decimal(raw.replace("−", "-").replace(",", ""))
-        return number.is_finite() and any(
-            Decimal(m[0].replace("−", "-").replace(",", "")) == number
-            for m in _NUMBER.finditer(block)
-        )
+        conflict = None
+        if not number.is_finite():
+            return False
+        for match in _NUMBER.finditer(block):
+            if Decimal(match[0].replace("−", "-").replace(",", "")) != number:
+                continue
+            conflict = evidence_units.conflict(block, match.end(), unit, result_unit)
+            if not conflict:
+                return True
+        # The same number can legitimately occur in different contexts. Only
+        # report a conflict when every matching literal contradicts the claim.
+        if conflict:
+            raise _UnitConflict(conflict)
+        return False
     except InvalidOperation:
         return False
 
@@ -139,9 +158,11 @@ def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
             first, last = match.groups()
             try:
                 block = _excerpt(lines, int(first), int(last or first))
-                if _contains(block, claim.value):
+                if _contains(block, claim.value, claim.unit, claim.result_unit):
                     continue
                 msg = "所引行未见该原始读数或文字，请按原文片段定位，换算另记。"
+            except _UnitConflict as exc:
+                msg = str(exc)
             except ValueError:
                 msg = "所引用的物理行号无效，请核对原文位置。"
             errors.append(dict(path=claim.path, code="text_evidence", message=msg))

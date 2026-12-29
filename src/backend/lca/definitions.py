@@ -28,6 +28,7 @@ class Role(Definition):
     contacts: list[str] = []
     tools: list[str] = []
     write: list[str] = []
+    shared_notes: list[Literal["read", "write"]] = []
     mapping_tools: Literal["legacy", "compact", "candidates"] = "legacy"
     review: bool = False
     model: str = ""

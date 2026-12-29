@@ -326,8 +326,22 @@ def run_pi(
                 if pair and pair[1] == tool and not event.get("is_error"):
                     if rid := _verified_receipt(control, tool, event.get("result")):
                         receipts[rid] = None
+                # The SDK can reject a call before MCP runs. Keep its original
+                # result and record only known, ungranted operations separately.
+                access_event = {}
+                if (
+                    pair
+                    and pair[1] == tool
+                    and event.get("is_error")
+                    and tool not in launch.permission_policy.allowed_tools
+                    and tool in launch.turn_context.get("access_denials", {})
+                ):
+                    access_event["blocked_contacts"] = access.check(
+                        control.spec, control.actor, tool
+                    )["contacts"]
                 audit(
                     "tool_result",
+                    **access_event,
                     call_id=pair[0] if pair else None,
                     provider_call_id=provider_id,
                     tool=tool,

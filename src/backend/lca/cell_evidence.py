@@ -27,11 +27,19 @@ class _Claim(NamedTuple):
     path: str
     ref: str
     value: str | int | float
+    unit: str | None = None
+    result_unit: str | None = None
 
 
 def _claims(data):
+    current = data.get("type") == "mapping@4"
     if basis := data.get("reference_flow"):
-        yield _Claim("/reference_flow/ref", basis["ref"], basis["quantity"])
+        yield _Claim(
+            "/reference_flow/ref",
+            basis["ref"],
+            basis["quantity"],
+            basis.get("unit") if current else None,
+        )
     for i, item in enumerate(data["data"]["items"]):
         for j, trace in enumerate(item["trace"]):
             if trace["origin"] == "source":
@@ -39,6 +47,7 @@ def _claims(data):
                     f"/data/items/{i}/trace/{j}/ref",
                     trace["ref"],
                     trace["raw"]["value"],
+                    trace["raw"].get("unit") if current else None,
                 )
 
 
@@ -120,6 +129,12 @@ def _address(address):
     return title.casefold(), int(index), column_index_from_string(letter.upper())
 
 
+def literal_key(ref: str):
+    """Ignore Excel absolute/relative spelling when comparing cited operands."""
+    sid, _, address = ref.partition("#")
+    return sid, _address(address) or address.strip()
+
+
 def read_cell(
     project: Project, metadata: dict, source_id: str, locator: str
 ) -> int | float | str:
@@ -162,13 +177,22 @@ def check_calculation_inputs(
     """Check direct original-source operands, not linked intermediate quantities."""
     claims = []
     for key, record in records.items():
-        for i, item in enumerate(record.get("inputs", [])):
+        inputs = record.get("inputs", [])
+        for i, item in enumerate(inputs):
             if item.get("calculation_id") or item.get("item_id"):
                 continue
             ref = item.get("ref")
             value = item.get("quantity")
             if isinstance(ref, str) and isinstance(value, (int, float)):
-                claims.append(_Claim(f"/calculations/{key}/inputs/{i}/ref", ref, value))
+                claims.append(
+                    _Claim(
+                        f"/calculations/{key}/inputs/{i}/ref",
+                        ref,
+                        value,
+                        item.get("unit"),
+                        record.get("unit") if len(inputs) == 1 else None,
+                    )
+                )
     return _check_claims(project, metadata, claims)
 
 

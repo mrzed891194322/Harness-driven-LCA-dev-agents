@@ -10,7 +10,14 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from . import access, calculations, mapping_actions, mapping_receipts
+from . import (
+    access,
+    calculations,
+    handoff,
+    mapping_actions,
+    mapping_receipts,
+    shared_notes,
+)
 from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -105,8 +112,10 @@ def descriptors(spec: dict, actor: str) -> dict:
             ),
         ),
         "inspect_schema": (
-            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。也可传点分路径，用 [] 预览新增行。长结果用 next_offset 续读。",
-            _object(path={"type": "string"}, values={"type": "object"}, **_PAGE),
+            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。也可传点分路径，用 [] 预览新增行。可只传 field=字段名 查所在对象，无需路径。长结果用 next_offset 续读。",
+            _object(
+                path={"type": "string"}, field=_TEXT, values={"type": "object"}, **_PAGE
+            ),
         ),
         "validate": ("检查当前稿格式和引用，不交卷。", _object()),
         "pause": (
@@ -147,12 +156,57 @@ def descriptors(spec: dict, actor: str) -> dict:
                 changes={"type": "array", "minItems": 1, "items": _CHANGE},
             ),
         )
-    if role.get("contacts"):
-        tools["send"] = (
-            "向指定联系人传递问题或结果，结束本回合。",
+    sharing = role.get("shared_notes", [])
+    note_id = {"type": "string", "pattern": shared_notes.ID_PATTERN}
+    if "read" in sharing:
+        tools["shared_read"] = (
+            "只读本任务的共享临时记录。不传编号列出文件，传 note_id 读正文，长内容用 next_offset 续读。不是已核验证据。",
+            _object(note_id=note_id, **_PAGE),
+        )
+    if "write" in sharing:
+        tools["shared_write"] = (
+            "在本任务共享区新建文本、CSV、JSON 或 Markdown。不得覆盖或执行。只放所有共享岗位可见的内容。返回 note_id。",
             {
                 **_object(
-                    to={"type": "string", "enum": role["contacts"]}, message=_MESSAGE
+                    name={**_TEXT, "maxLength": shared_notes.MAX_NAME},
+                    text={**_TEXT, "maxLength": shared_notes.MAX_CHARS},
+                ),
+                "required": ["name", "text"],
+            },
+        )
+    if role.get("contacts"):
+        readable = any(
+            "read" in spec["agents"][other].get("shared_notes", [])
+            for other in role["contacts"]
+        )
+        extras = {}
+        if "read" in sharing and readable:
+            extras["note_ids"] = {**_IDS, "items": note_id, "maxItems": 8}
+        if receipt_arg:
+            extras["receipt_ids"] = {
+                **_IDS,
+                "items": {
+                    "type": "string",
+                    "pattern": "^(calc|provider)_[0-9a-f]{24}$",
+                },
+                "maxItems": 32,
+            }
+        message = {**_MESSAGE}
+        if readable and "write" in sharing:
+            message["maxLength"] = shared_notes.MAX_CHARS
+        tools["send"] = (
+            "向联系人发简要问题或结论，结束本回合。可附已有行或回执等引用，交接不改变授权。"
+            + (
+                "超过 4000 字的消息自动存共享区，接收人须有共享读取权。"
+                if message["maxLength"] > 4000
+                else ""
+            ),
+            {
+                **_object(
+                    to={"type": "string", "enum": role["contacts"]},
+                    message=message,
+                    item_ids={**_IDS, "maxItems": 32},
+                    **extras,
                 ),
                 "required": ["to", "message"],
             },
@@ -180,6 +234,7 @@ class Control:
         self.rejections = turn / "rejected.jsonl"
         self.tools = descriptors(spec, actor)
         self.revision: int | None = None
+        self.implicit_read = False
 
     def validate(
         self,
@@ -351,6 +406,7 @@ class Control:
             raise ValueError("修订已变更，请重新读取主稿。")
         result = document(current["data"], args, revision=revision)
         self.revision = revision
+        self.implicit_read = False
         return result
 
     def _invoke(self, name: str, args: dict) -> dict:
@@ -358,19 +414,37 @@ class Control:
         if name == "check_access":
             return {
                 "ok": True,
-                **access.check(self.spec, self.actor, args["operation"]),
+                **access.query(self.spec, self.actor, args["operation"]),
             }
+        if name == "shared_write":
+            return shared_notes.write(self.project, self.spec, self.actor, **args)
+        if name == "shared_read":
+            return shared_notes.read(self.project, self.spec, **args)
         if name == "read":
             return self._read(args)
+        if self.implicit_read and name in {"edit", "review", "deliver"}:
+            raise ValueError(
+                "前序操作由工具自动读取。通用编辑、复核或交卷前请用 read() 核对主稿。"
+            )
         if name == "inspect_schema":
+            if "field" in args:
+                from .schema_fields import find_fields
+
+                if "path" in args or "values" in args:
+                    raise ValueError("field 仅与分页参数合用。")
+                return document(
+                    find_fields(self.spec["schema"], args["field"]),
+                    args,
+                    field="schema",
+                )
             if "path" in args:
-                from .schema_fields import describe, object_path
+                from .schema_fields import preview
 
                 current = self.project.read(key)
-                info = describe(
+                info = preview(
                     self.spec["schema"],
                     current["data"],
-                    object_path(args["path"]),
+                    args["path"],
                     args.get("values"),
                 )
                 info["writable"] = "edit" in self.tools and not info["readOnly"]
@@ -381,8 +455,14 @@ class Control:
                 raise ValueError("试填 values 需要对象 path。")
             return document(self.spec["schema"], args, field="schema")
         if name == "validate":
-            errors = self.validate(self.project.read(key)["data"])
-            return {"ok": True, "valid": not errors, "errors": errors}
+            details = {}
+            errors = self.validate(
+                self.project.read(key)["data"], mapping_export=details
+            )
+            result = {"ok": True, "valid": not errors, "errors": errors}
+            if details.get("mapping_warnings"):
+                result["mapping_warnings"] = details["mapping_warnings"]
+            return result
         if name in mapping_actions.OPERATIONS:
             return mapping_actions.write(self, name, args)
         if name == "edit":
@@ -435,6 +515,8 @@ class Control:
                 return {"ok": False, "accepted": False, "errors": receipt["errors"]}
             action["receipt"] = receipt
         elif name in {"send", "pause"}:
+            if name == "send":
+                args = handoff.prepare(self, args)
             if not fits({"ok": True, "accepted": True, **action, **args}):
                 raise ValueError("说明过长，请缩短说明后重试。")
             action.update(args)

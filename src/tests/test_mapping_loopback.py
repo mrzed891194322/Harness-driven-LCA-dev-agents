@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,7 +34,11 @@ def _loopback(calls, requests):
                 else ("pause", {"reason": "unexpected request"})
             )
             if callable(args):
-                args = args(json.loads(body["messages"][-1]["content"]))
+                args = args(
+                    json.loads(body["messages"][-1]["content"])
+                    if body["messages"][-1]["role"] == "tool"
+                    else {}
+                )
             fn = {"name": CONTROL + op, "arguments": json.dumps(args)}
             delta = {
                 "role": "assistant",
@@ -60,7 +65,8 @@ def _loopback(calls, requests):
 
 
 @pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
-def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch):
+@pytest.mark.parametrize("long_return", [False, True])
+def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return):
     """Use the real LangGraph, role grants, Pi and stdio MCPs, but no external queries."""
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
     (tmp_path / "src").symlink_to(ROOT / "src", target_is_directory=True)
@@ -148,6 +154,26 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch):
         ("map_summary", dict(database_status="available")),
         ("deliver", {}),
     ]
+    if long_return:
+        # The SDK rejects an ungranted operation. The helper may then
+        # voluntarily return an existing row with a long comparison attached.
+        def note_from_prompt(_prior):
+            text = json.dumps(requests[-1]["messages"])
+            return {"note_id": re.search(r"note_[0-9a-f]{24}", text)[0]}
+
+        calls[8:9] = [
+            ("deliver", {}),
+            (
+                "send",
+                dict(
+                    to="editor",
+                    message="comparisons " * 420 + "full ending",
+                    item_ids=["ink"],
+                    receipt_ids=[RECEIPT],
+                ),
+            ),
+            ("shared_read", note_from_prompt),
+        ]
     requests = []
     with _loopback(calls, requests) as server:
         endpoint = f"http://127.0.0.1:{server.server_port}/v1"
@@ -202,7 +228,27 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch):
     ]
     assert len(requests) == len(calls)
     assert [e["tool"] for e in results] == [CONTROL + op for op, _ in calls]
-    assert all(e["ok"] for e in results)
+    if long_return:
+        assert not results[8]["ok"] and results[8]["blocked_contacts"] == ["editor"]
+        assert "无权限" in requests[9]["messages"][-1]["content"]
+        assert results[9]["result"]["note_id"] == results[10]["result"]["note_id"]
+        assert results[10]["result"]["text"].endswith("full ending")
+        from scripts.mapping_run_stats import summarize
+
+        stats = summarize(tmp_path, "offline", state["id"])
+        for field in (
+            "长消息转存数",
+            "附引用交接数",
+            "未授权工具拦截数",
+            "无权查询后同回合转交数",
+            "拒权后同回合转交数",
+            "共享读取调用数",
+        ):
+            assert stats[field] == 1, (field, stats)
+        assert stats["预算回交数"] == 0
+        assert all(e["ok"] for n, e in enumerate(results) if n != 8)
+    else:
+        assert all(e["ok"] for e in results)
     grant = results[7]["result"]
     assert grant["allowed"] is False and grant["contacts"] == ["editor"]
     assert "无权限" in grant["error"] and grant["code"] == "permission_denied"

@@ -20,6 +20,8 @@ CONTROL = {
     "inspect_schema": "inspect_schema",
     "check_access": "check_access",
     "send": "主动交接",
+    "shared_read": "共享读取",
+    "shared_write": "共享新建",
     "map_record": "map_record",
     "map_candidates": "map_candidates",
     "map_select": "map_select",
@@ -84,6 +86,11 @@ def _elapsed(start, end):
         return UNKNOWN
 
 
+def _remember(turn, targets, people):
+    if isinstance(people, list):
+        targets.setdefault(turn, set()).update(x for x in people if isinstance(x, str))
+
+
 def summarize(root: Path, project: str, run_id: str) -> dict:
     if (
         not re.fullmatch(r"[\w-][\w.@-]*", project)
@@ -108,6 +115,21 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
     model_counts = {}
     hints = recoveries = 0
     denials, converted = set(), set()
+    marks = {
+        k: set()
+        for k in (
+            "权限查询无权数",
+            "操作名待核数",
+            "未授权工具拦截数",
+            "长消息转存数",
+            "附引用交接数",
+            "主稿自动读取数",
+            "无权查询后同回合转交数",
+            "拒权后同回合转交数",
+        )
+    }
+    query_targets: dict[str, set[str]] = {}
+    denied_targets: dict[str, set[str]] = {}
     status, start, end = UNKNOWN, None, None
     complete, last = True, None
     with path.open("rb") as stream:
@@ -170,12 +192,55 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                             payload = json.loads(payload)
                         except ValueError:
                             payload = None
+
+                    if result[0] is False and isinstance(
+                        e.get("blocked_contacts"), list
+                    ):
+                        marks["未授权工具拦截数"].add(key)
+                        _remember(turn, denied_targets, e["blocked_contacts"])
                     if isinstance(payload, dict):
+                        if name == "mcp__harness_control__check_access" and result[0]:
+                            if payload.get("code") in (
+                                "contact_name",
+                                "unknown_operation",
+                            ):
+                                marks["操作名待核数"].add(key)
+                            elif payload.get("allowed") is False:
+                                marks["权限查询无权数"].add(key)
+                                _remember(turn, query_targets, payload.get("contacts"))
+                        if (
+                            name == "mcp__harness_control__send"
+                            and result[0]
+                            and result[2]
+                        ):
+                            if payload.get("note_id"):
+                                marks["长消息转存数"].add(key)
+                            if any(
+                                payload.get(k)
+                                for k in ("note_ids", "item_ids", "receipt_ids")
+                            ):
+                                marks["附引用交接数"].add(key)
+                            to = payload.get("to")
+                            if isinstance(to, str) and to in query_targets.get(
+                                turn, ()
+                            ):
+                                marks["无权查询后同回合转交数"].add(key)
+                            if isinstance(to, str) and to in denied_targets.get(
+                                turn, ()
+                            ):
+                                marks["拒权后同回合转交数"].add(key)
+                        if (
+                            name.startswith("mcp__harness_control__map_")
+                            and result[0]
+                            and payload.get("auto_read")
+                        ):
+                            marks["主稿自动读取数"].add(key)
                         if (
                             result[0] is False
                             and payload.get("code") == "permission_denied"
                         ):
                             denials.add(key)
+                            _remember(turn, denied_targets, payload.get("contacts"))
                         if (
                             name == "mcp__harness_control__map_select"
                             and result[0]
@@ -242,7 +307,10 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
         }
     )
     fields.extend(["回合提醒数", "预算回交数", "工具明确拒权数", "自动单位换算数"])
+    counts.update({k: len(v) for k, v in marks.items()})
+    fields.extend(marks)
     if counts["缺少返回数"]:
+        uncertain.update(marks)
         uncertain.update(("工具明确拒权数", "自动单位换算数"))
     export = {
         "预检失败数": "预检调用故障数",

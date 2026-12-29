@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 from . import calculations
+from .cell_evidence import literal_key
 from .mapping import calculated_basis
 from .storage import Project, load_json, safe_id
 
@@ -80,6 +81,13 @@ def _check_calculation(
     pending = [key]
     seen = set()
     original = False
+    # A conversion can consume a derived amount by ID. Its individual source
+    # operands need not have the same value as the derived amount.
+    adopted = {
+        trace["calculation_id"]
+        for trace in row.get("trace", [])
+        if "calculation_id" in trace and "quantity" in trace["fields"]
+    }
     while pending:
         rid = pending.pop()
         if rid in seen:
@@ -111,6 +119,15 @@ def _check_calculation(
             records[rid] = rec
             for idx, item in enumerate(inputs):
                 if upstream := item.get("calculation_id"):
+                    if conversion and upstream in adopted:
+                        if any(item[k] != row[k] for k in ("quantity", "unit")):
+                            error(
+                                f"/calculations/{rid}/inputs/{idx}",
+                                "calculation",
+                                "主量回执链接使用未舍入数值。请核对采用量与原单位，需精确折算时保留未舍入主量。",
+                            )
+                            return
+                        original = True
                     pending.append(upstream)
                     continue
                 if basis:
@@ -148,7 +165,68 @@ def _check_calculation(
             )
             return
     if conversion and not original:
-        error(path, "calculation", "供方折算的具名输入须包含原始采用量及原单位。")
+        error(
+            path,
+            "calculation",
+            "供方折算的具名输入须包含原始采用量及原单位。推算主量可在 inputs 中直接引用该行的 calculation_id。",
+        )
+
+
+def _source_reuse(rows, records):
+    """Flag possible overlap without deciding how a shared reading is allocated."""
+    direct = {}
+    calculated = []
+    warnings = []
+
+    def note(i, other):
+        if len(warnings) < 10:
+            warnings.append(
+                dict(
+                    code="shared_amount",
+                    path=f"/data/items/{i}",
+                    message=f"本行与 /data/items/{other} 共用原始用量。请核对主项是否已含分项，或说明共用定额的独立适用范围。",
+                )
+            )
+
+    for i, row in enumerate(rows):
+        if row.get("adoption", {}).get("status") != "ready":
+            continue
+        unit = row.get("conversion", row)["unit"]
+        for trace in row["trace"]:
+            if "quantity" not in trace["fields"]:
+                continue
+            if trace["origin"] == "source":
+                key = (literal_key(trace["ref"]), row["quantity"], row["unit"], unit)
+                other = direct.setdefault(key, {}).setdefault(row["selected"], i)
+                if other != i:
+                    note(i, other)
+            elif trace["origin"] == "derived":
+                calculated.append((i, trace["calculation_id"], unit))
+
+    # Look for a separately counted component derived from an already charged
+    # source amount. Different physical units (e.g. transport) are not evidence.
+    for i, calc, unit in calculated:
+        if not direct or len(warnings) >= 10:
+            break
+        pending, seen = [calc], set()
+        while pending:
+            rid = pending.pop()
+            if rid in seen:
+                continue
+            seen.add(rid)
+            for arg in records[rid]["inputs"]:
+                if upstream := arg.get("calculation_id"):
+                    pending.append(upstream)
+                elif isinstance(ref := arg.get("ref"), str):
+                    key = (literal_key(ref), arg["quantity"], arg["unit"], unit)
+                    if other_rows := direct.get(key):
+                        other = next(iter(other_rows.values()))
+                        if other == i:
+                            continue
+                        note(i, other)
+                        pending.clear()
+                        break
+    return warnings
 
 
 def collect(project, run, data, metadata, calculations_used, export):
@@ -291,6 +369,10 @@ def collect(project, run, data, metadata, calculations_used, export):
                         "备选回执须对应本行候选过程、参考流和单位。",
                     )
     if not errors:
+        if data["type"] == "mapping@4":
+            warnings = _source_reuse(data["data"]["items"], calculations_used)
+            if warnings:
+                export["mapping_warnings"] = warnings
         export["accounting"] = accounting
         if providers:
             export["provider_receipts"] = providers

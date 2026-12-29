@@ -475,7 +475,7 @@ class Project:
             if calculations:
                 receipt["calculations"] = calculations
             if mapping_export:
-                for field in ("provider_receipts", "accounting"):
+                for field in ("provider_receipts", "accounting", "mapping_warnings"):
                     if field in mapping_export:
                         receipt[field] = mapping_export[field]
             reviews = self._file(f"records/{safe_id(owner)}/reviews.json")

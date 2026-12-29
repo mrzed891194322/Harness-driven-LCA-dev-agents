@@ -7,6 +7,7 @@ delivery: {by: editor}
 agents:
   editor:
     tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
+    shared_notes: [read, write]
     task: >-
       根据原件、用户注释或已绑定的清单逐项核实计量基准、边界、规格和用量。厂内循环不重复映射为外购。
       需要检索时联系 search。不要编造数据库 ID。服务不可用时记录待核，不得据此宣称查无记录。
@@ -16,6 +17,7 @@ agents:
     write: [mapping]
     mapping_tools: compact
   search:
+    shared_notes: [read, write]
     task: >-
       只读查询 openLCA。先检查连接，记录实际可核实的库信息，连接成功无法单独证明版本或系统模型。
       按映射行记录查询依据、候选过程 ID、参考流 ID、地区和单位。可用 validate_providers_batch 筛选，拟选过程必须用 inspect_provider 取得本次回执。
@@ -37,5 +39,6 @@ agents:
   reviewer:
     tools: [file_reader.pdf_read, file_reader.pdf_search, file_reader.pdf_render, calculation.evaluate, calculation.convert]
     review: true
+    shared_notes: [read, write]
     task: 核对映射与原件或绑定清单、数据库查询证据及换算依据，分别复核漏计与重复。用 review 记录具体争议及未覆盖环节。
     contacts: [editor, search]

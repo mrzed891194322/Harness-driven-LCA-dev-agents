@@ -72,3 +72,57 @@ def permission_hint(spec, actor) -> str:
         "可用 check_access(operation) 核对权限。无权限时可携证据联系同事，不得伪造回执。"
         + "。".join(lines)
     )
+
+
+def query(spec, actor, operation: str) -> dict:
+    """Interpret harmless spelling variants for *discovery only*, never dispatch."""
+    import re
+    from difflib import get_close_matches
+
+    granted, contacts = _grants(spec, actor), _contacts(spec, actor)
+    visible = granted.union(*contacts.values())
+    raw = operation.strip()
+    signature = re.fullmatch(r"([\w.]+)\([^()]*\)", raw)
+    op = normalize(signature[1] if signature else raw)
+    if op not in visible and op.replace(".", "_") in visible:
+        op = op.replace(".", "_")
+    if op not in visible and "." not in op:
+        options = sorted(n for n in visible if n.endswith("." + op))
+        if len(options) == 1:
+            op = options[0]
+    if op in visible:
+        result = _answer(actor, op, op in granted, contacts)
+        if raw != op:
+            result["resolved_as"] = op
+        if signature and op == "read":
+            result["scope"] = (
+                "仅表示可调用 read。资料须另核对绑定范围，回执须属于本次运行。"
+            )
+        return result
+    # Known operations with no direct delegate still get an honest denial.
+    if any(
+        op in _grants(spec, name)
+        for name in spec["agents"]
+        if name not in contacts and name != actor
+    ):
+        return _answer(actor, op, False, {})
+    if op in contacts:
+        return dict(
+            operation=op,
+            actor=actor,
+            allowed=False,
+            code="contact_name",
+            contacts=[],
+            operations=sorted(contacts[op] - granted),
+            error=f"{op} 是联系人。可用 send 传递问题，或按具体操作名核对权限。",
+        )
+    suggestions = get_close_matches(op, sorted(visible), n=4, cutoff=0.6)
+    return dict(
+        operation=op,
+        actor=actor,
+        allowed=False,
+        code="unknown_operation",
+        contacts=[],
+        suggestions=suggestions,
+        error="未识别该操作。请核对工具名及可用操作，不要据此转交或判断资料权限。",
+    )

@@ -286,3 +286,87 @@ def changes(schema, doc, path, fields):
         )
         for key in fields
     ]
+
+
+def find_fields(schema: dict, field: str) -> dict:
+    """Find declared fields including conditional ones. Never infer an edit path."""
+    view = _View(schema)
+    found = []
+    seen = set()
+
+    def visit(rule, parts, conditional=False):
+        if (
+            not isinstance(rule, dict)
+            or len(parts) > 64
+            or len(found) >= 40
+            or len(seen) >= 4096
+        ):
+            return
+        token = (id(rule), parts, conditional)
+        if token in seen:
+            return
+        seen.add(token)
+        if "$ref" in rule:
+            visit(view.refs[rule["$ref"]], parts, conditional)
+        for name, child in rule.get("properties", {}).items():
+            if name == field and len(found) < 40:
+                found.append(
+                    dict(
+                        path=JsonPointer.from_parts(parts).path,
+                        field=name,
+                        conditional=conditional,
+                        **(
+                            {
+                                k: child[k]
+                                for k in (
+                                    "type",
+                                    "description",
+                                    "readOnly",
+                                    "enum",
+                                    "const",
+                                    "$ref",
+                                )
+                                if k in child
+                            }
+                            if isinstance(child, dict)
+                            else {}
+                        ),
+                    )
+                )
+            visit(child, parts + (name,), conditional)
+        visit(rule.get("items"), parts + ("-",), conditional)
+        for clause in ("then", "else"):
+            visit(rule.get(clause), parts, True)
+        for clause in ("allOf", "anyOf", "oneOf"):
+            for branch in rule.get(clause, []):
+                visit(branch, parts, conditional or clause != "allOf")
+
+    visit(schema, ())
+    return dict(
+        matches=found,
+        limited=len(found) >= 40 or len(seen) >= 4096,
+        hint="仅供定位。/- 表示数组元素模板。查看已有行请将 - 替换为从 0 开始的实际位置，再按对象路径检查必填、条件与只读限制。",
+    )
+
+
+def preview(schema, doc, path, values=None):
+    """Array shortcuts affect inspection only. Never turn an invalid edit into an append."""
+    if not path.startswith("/"):
+        path = path.replace("[*]", "[]")
+        if path == "$":
+            path = ""
+    pointer = object_path(path)
+    if pointer.endswith("/*"):
+        try:
+            parent = _pointer(pointer[:-2]).resolve(doc)
+        except JsonPointerException:
+            parent = None
+        if isinstance(parent, list):
+            pointer = pointer[:-1] + "-"
+    try:
+        target = _pointer(pointer).resolve(doc)
+    except JsonPointerException:
+        target = None
+    if isinstance(target, list):
+        pointer += "/-"
+    return describe(schema, doc, pointer, values)

@@ -46,7 +46,7 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
     ]
     if spec["agents"][actor].get("write"):
         prompt.append(
-            "局部字段可用 inspect_schema(path=对象指针) 查看，edit(path=同一指针,fields=字段值对象) 只填指定项。只有主稿可写。"
+            "局部字段可用 inspect_schema(field=字段名) 定位，inspect_schema(path=对象指针) 查看，edit(path=同一指针,fields=字段值对象) 只填指定项。原件和输入只读。"
         )
     if spec["inputs"]:
         prompt.append("用 read(input=输入名) 读取已绑定的只读输入。")
@@ -308,6 +308,11 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                 "agent": actor,
                 "to": action["to"],
                 "message": action["message"],
+                **{
+                    k: action[k]
+                    for k in ("note_id", "note_ids", "item_ids", "receipt_ids")
+                    if k in action
+                },
             }
         )
         return {
