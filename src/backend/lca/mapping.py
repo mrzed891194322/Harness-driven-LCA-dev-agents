@@ -39,7 +39,9 @@ def validate_mapping(data, meta, error):
                 "已绑定标准清单，须引用清单行。附加资料仅作佐证。",
             )
         _check_evidence(row, counted, path, error)
-        _check_candidates(row, path, error, allow_held=data["type"] == "mapping@3")
+        _check_candidates(
+            row, path, error, allow_held=data["type"] in ("mapping@3", "mapping@4")
+        )
         if coverage == "complete" and state in ("pending", "unmatched"):
             error(
                 path + "/state", "coverage", "有待核或未匹配项时用 partial 并说明缺口。"
@@ -51,8 +53,10 @@ def validate_mapping(data, meta, error):
                 "库不可用或不符时用 pending，保留查询缺口。",
             )
 
-    if data["type"] == "mapping@3":
+    if data["type"] in ("mapping@3", "mapping@4"):
         _check_adoption(data, meta, error)
+        if data["type"] == "mapping@4":
+            _check_fulfillment({r["id"]: r for r in data["data"]["items"]}, error)
 
     if coverage == "no_data" and not reuse and meta.get("source_ids"):
         allowed = set(meta["source_ids"])
@@ -295,7 +299,7 @@ def _check_adoption(data, meta, error):
             if other not in rows or other == row["id"]:
                 error(
                     ptr + "/related_ids",
-                    "reference",
+                    "forward_link" if other not in rows else "reference",
                     "相关行须指向本次映射中的其他行 ID。",
                 )
             elif (
@@ -316,3 +320,55 @@ def _check_adoption(data, meta, error):
                 "reference",
                 "选定候选须记录实际 flow_id 和过程单位。",
             )
+
+
+def _check_fulfillment(rows, error):
+    """Absence of a duplicate neither establishes nor waives a requested service."""
+    links = {}
+    for i, row in enumerate(rows.values()):
+        a = row.get("adoption")
+        if not a:
+            continue
+        path = f"/data/items/{i}/adoption"
+        status, scope = a["status"], a["fulfillment"]
+        other = a.get("covered_by")
+        if (scope == "separate") != bool(other):
+            error(
+                path + "/covered_by", "scope", "另行覆盖须且仅须指定一条补足服务的行。"
+            )
+        if scope == "included" and not a.get("scope_quote"):
+            error(
+                path + "/scope_quote",
+                "scope",
+                "供方覆盖须引用查库原文。不能证实时填 unknown 并暂缓。",
+            )
+        if scope != "included" and "scope_quote" in a:
+            error(path + "/scope_quote", "scope", "仅在供方包含所需环节时填写。")
+        if scope in ("unknown", "missing") and status == "ready":
+            error(path, "hold", "尚未证明覆盖计划所需的环节，请暂缓计入。")
+        if other:
+            linked = rows.get(other)
+            if linked is None or other == row["id"]:
+                error(
+                    path + "/covered_by",
+                    "forward_link" if linked is None else "scope",
+                    "补足环节须指向另一条存在的行。",
+                )
+            elif (
+                status == "ready"
+                and linked.get("adoption", {}).get("status") != "ready"
+            ):
+                error(
+                    path + "/covered_by", "hold", "依赖的补足行未计入，不能视为已覆盖。"
+                )
+            links[row["id"]] = other
+    done = set()
+    for key in links:
+        path_ids = set()
+        while key in links and key not in done:
+            if key in path_ids:
+                error("/data/items", "scope", "服务覆盖相互循环，须明确实际提供者。")
+                return
+            path_ids.add(key)
+            key = links[key]
+        done.update(path_ids)

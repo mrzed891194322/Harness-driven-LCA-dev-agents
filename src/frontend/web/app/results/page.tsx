@@ -36,6 +36,10 @@ function AccountingCell({ decision }: { decision: Mapping["rows"][number] }) {
       ? t("已换算", "Converted") : t("计量待核", "Basis unknown")}</div>
     <div>{boundary === "clear" ? t("边界已核", "Boundary clear") : boundary === "overlap"
       ? t("边界重叠", "Overlap") : t("边界待核", "Boundary unknown")}</div>
+    {decision.fulfillment && <div>{decision.fulfillment === "included" ? t("供方已覆盖", "Covered by provider")
+      : decision.fulfillment === "separate" ? t("另行覆盖", "Covered separately") + " · " + decision.coveredBy
+      : decision.fulfillment === "not_required" ? t("无需额外环节", "No additional service required")
+      : decision.fulfillment === "missing" ? t("所需环节缺失", "Required service missing") : t("覆盖待核", "Coverage uncertain")}</div>}
     {decision.transport && <div>{decision.transport === "distinct" ? t("运输段已区分", "Distinct transport")
       : decision.transport === "unrelated" ? t("运输无关联", "Unrelated transport") : t("运输待核", "Transport pending")}</div>}
   </div>;
@@ -78,6 +82,7 @@ function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mappin
               {decision.basisReason && <p>{t("计量依据", "Basis")} · {decision.basisReason}</p>}
               {decision.basisQuote && <p>{t("计量原文", "Basis excerpt")} · <q>{decision.basisQuote}</q></p>}
               {decision.boundaryReason && <p>{t("边界依据", "Boundary")} · {decision.boundaryReason}</p>}
+              {decision.scopeQuote && <p>{t("覆盖原文", "Scope excerpt")} · <q>{decision.scopeQuote}</q></p>}
               {decision.related.length > 0 && <p>{t("关联行", "Related rows")} · {decision.related.join(", ")}</p>}
               {decision.formula && <p>{t("换算", "Conversion")} · {decision.formula}</p>}
               {decision.providerReceipt && <div><small>{t("查库回执", "Provider receipt")} · {decision.providerReceipt}</small></div>}

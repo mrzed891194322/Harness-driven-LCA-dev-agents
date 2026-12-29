@@ -61,7 +61,7 @@
 
 ## 背景映射交付
 
-新建背景映射使用 [mapping@3](../../harness/schemas/mapping.json)。历史 [mapping@2](../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。
+新建背景映射使用 [mapping@4](../../harness/schemas/mapping.json)。历史 [mapping@3](../../harness/schemas/legacy/mapping-v3.json)、[mapping@2](../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。
 
 - 直接使用资料时，每行至少有一条 `origin=source`、`ref=完整资料ID#定位` 及 `raw`。已知数量用 `fields` 指明 quantity 的读数或推算。换算至供方参考单位时另记 `conversion` 的量、单位、公式和依据。按相同位置、流名、数量和单位检查明显重复，无法自动判断用不同写法描述的同一笔采购。
 - 复用标准清单时，每行绑定唯一的 `inventory_id`，原量与单位须与绑定行一致，附加原件可作为佐证。版本清单记录 `inventory_version` 和 `inventory_digest`。分组后的待处置范围包含未知、内部和排除项，完整交付须说明各项去向。参数、内部流、非已知量及未选口径不能选定供应过程。不同用量可选同一供方。
@@ -70,14 +70,31 @@
 
 ### 从供方选择到可计入量
 
-1. 绑定清单时，宿主将已有交付基准带入 `reference_flow`，引用 `inventory#/reference_flow`。直读时有明确基准就保留名称、数量、单位及原始 `ref`。工作区只核对明确定位到 XLSX 单个单元格的原始数值或文本。公式、日期、空白、范围及文字解释仍由研究者复核。
+1. 绑定清单时，宿主将已有交付基准带入 `reference_flow`，引用 `inventory#/reference_flow`。直读时有明确基准就保留名称、数量、单位及原始 `ref`。工作区核对 XLSX 单格字面量、纯文本明确行号及指向这些位置的计算输入。公式、日期、空白、范围及文字解释仍由研究者复核。
 2. 检索角色对拟选组合调用 `control_openlca.inspect_provider(process_id, flow_id)`。将本次返回的 `provider_receipt_id` 同时写入 `adoption` 和 `fields` 含 `selected` 的工具证据 `ref`。候选中的过程、参考流 ID 及供方单位必须和回执一致。调用失败则保留候选、标记 `pending`，不填选定项。
 3. 在 `adoption` 写明 `basis` 为相同、已折算或待核（`same / converted / unknown`），在 `basis_reason` 解释原物理量与参考量的关系。计入前用 `basis_quote` 摘录供方回执中的流名或相关说明原文。能核对摘录是否存在，不能自动判定摘录是否支持研究者的解释。单位相同也可能需要折算。
 4. 在 `boundary` 区分 `clear / overlap / unknown`，说明 `boundary_reason`，用 `related_ids` 引用可能覆盖同一服务的其他映射行。运输提示只涵盖直接质量与距离乘积输入。存在运输或无法判断时，用 `transport_review` 标注无关、已证实区段不同或未决（`unrelated / distinct / unresolved`）。发现运输不等于重复，未检出也不能排除嵌套运输。已声明的边界冲突组合不得计入。
 5. 供方折算用 `calculation.convert` 或 `calculation.evaluate` 的具名 `inputs`，计算链中须保留原量、原单位。填写 `conversion` 的 `quantity`、`unit`、`formula`、`calculation_id` 和出处 `ref`，前四项照录回执。清单输入用 `item_id` 关联时核对已知量。原件主量本身若为推算值，另为字段 `quantity` 的 `derived` 提供公式和回执。只在折算时改变数量，请把推算指向 `conversion.quantity`。公式和结果一致不能证明选用的公式适合研究目标。
 6. 未决项用 `adoption.status=held` 和 `coverage=partial`，不阻塞无关项目。已核实的选定项用 `ready`，要求库可用、基准已知、边界已明确。仅宿主在正式交卷时生成 `manifest.accounting`。每条含行 ID、过程、流、计入量、单位和供方回执 ID，供方量取折算值或同口径原量。没有可用项时为空数组。不要仅凭 `selected`、`matched` 或 `coverage` 建账。
 
-`manifest.provider_receipts` 与 `manifest.calculations` 保存实际引用证据。查库回执按运行隔离，续跑或重新选择时必须重新核验。工作区中的未采用查询不进入映射版本包。包可能含授权库说明，分享前需核对权限、选取脱敏字段。第七轮不执行数据库写入或产品系统计算。
+`manifest.provider_receipts` 与 `manifest.calculations` 保存实际引用证据。查库回执按运行隔离，续跑或重新选择时必须重新核验。本版保留实际引用的备选、排除依据和补充计算回执。未引用的试查不进入版本包。包可能含授权库说明，分享前需核对权限、选取脱敏字段。映射不执行数据库写入或产品系统计算。
+
+### 核对服务是否齐全
+
+新交付除了重叠检查，还要解释计划要求的服务由谁覆盖。每个选定项的 `adoption.fulfillment` 按研究范围填写。
+
+| 取值 | 查证要求 |
+|---|---|
+| `included` | 在 `scope_quote` 摘录所选过程、技术或参考交换说明中支持覆盖的文字。工具核对原文，研究者核对含义。 |
+| `separate` | `covered_by` 引用另一条提供所需服务的行。该行须可计入才可同时计入本行。禁止自引、失效关联和循环。 |
+| `not_required` | 计划未要求该附加环节。用 `boundary_reason` 说明范围。未找到服务记录不足以使用此值。 |
+| `missing`、`unknown` | 确认缺失或无法判断时保留选定项，标记 `held`，在 `gaps` 记录影响。 |
+
+实际读数与目标量不一致且无法换算时，只将读数放入对应观察字段，目标 `quantity` 与 `unit` 留空。已知用量仅缺地区时可以保留该用量。没有供方证据的行保持 `pending`。
+
+纯文本用原件 ID 加 `#L12` 或 `#L12-L14`，物理行从 1 开始，包括标题与中间空行。普通段落号和业务编号仍由人核对。文字定位可以验证数值在该行出现，不能替代字段含义和单位判断。XLSX 单格读取保留字面值，公式和日期不自动采用。
+
+版本包保留在选择、备选、取舍及缺口中以完整编号引用的本轮供方与计算回执，沿计算依赖收录上游。只有通过校验的主行可计入。缺失的回执需要重查。正文中的旧状态不会自动改写，应以结构化决定为准，避免在文字中重复抄写。
 
 ## 原件读数和修正
 

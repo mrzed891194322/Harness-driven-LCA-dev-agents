@@ -138,7 +138,7 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
                 draft["context"]["note"] = "revised"
             revise(call, draft)
         else:
-            assert draft["type"] == "mapping@3"
+            assert draft["type"] == "mapping@4"
             assert not call("read", input="inventory")["ok"]
             assert "C17" in call("read", source=ids[0])["text"]
             assert "二" in call("read", source=ids[2])["text"]
@@ -638,6 +638,7 @@ def test_mapping_uses_declared_roles_in_inventory(root):
                 basis_reason="按收到的湿重",
                 basis_quote="湿重",
                 boundary="clear",
+                fulfillment="not_required",
                 boundary_reason="厂内处置",
                 provider_receipt_id=rid,
             ),
@@ -717,7 +718,7 @@ def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
         assert source["note"] == "只取实测量"
         assert (
             call("inspect_schema")["schema"]["properties"]["type"]["const"]
-            == "mapping@3"
+            == "mapping@4"
         )
         draft = call("read")["data"]
         draft["gaps"] = ["缺少实际用电地区，无法确定供应过程"]

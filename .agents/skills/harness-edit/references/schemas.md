@@ -8,7 +8,7 @@
 - 统一入口 `backend.lca.definitions.validate` 检查结构。内置类型另核对行 ID 与来源、清单和候选引用。自定义类型不会自动获得这些额外检查。需要新增代码级校验时注明范围。
 - 新增合法、缺关键字段、错类型、缺依据和空结果样例。核对首版交付和载回修订。数量和单位分开保存，缺失不填零，保留原值、出处、推算输入和假设依据。
 
-新稿类型优先取输出 Schema 的 properties.type.const。每个节点直接读取所选资料。参考 [mapping@3](../../../../docs/architecture/ARTIFACTS.md#背景映射交付) 分别设计原件定位与已有版本引用，明确部分结果和无数据的交付条件。
+新稿类型优先取输出 Schema 的 properties.type.const。每个节点直接读取所选资料。参考 [mapping@4](../../../../docs/architecture/ARTIFACTS.md#背景映射交付) 分别设计原件定位与已有版本引用，明确部分结果和无数据的交付条件。
 
 ## 映射
 

@@ -1,4 +1,4 @@
-"""Check literal single-cell evidence in the current run's staged spreadsheets.
+"""Check literal single-cell and anchored text evidence in the staged sources.
 
 Ranges, narrative locators and formulas are outside the comparison. Empty cells
 can be covered by a merged header. Dates and display formats are not inferred.
@@ -6,9 +6,10 @@ can be covered by a merged header. Dates and display formats are not inferred.
 
 from __future__ import annotations
 
-import hashlib
+import math
 import re
 from collections import defaultdict
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation
 from typing import NamedTuple
 from zipfile import ZipFile, is_zipfile
@@ -16,8 +17,8 @@ from zipfile import ZipFile, is_zipfile
 from openpyxl import load_workbook
 from openpyxl.utils import column_index_from_string
 
-from . import sources
-from .storage import Project, safe_id
+from . import sources, text_evidence
+from .storage import Project
 
 _CELL = re.compile(r"(.+)!\$?([A-Za-z]{1,3})\$?([1-9][0-9]{0,6})")
 
@@ -86,17 +87,15 @@ def _compare(book, by_sheet, reject):
                     )
 
 
-def _check_book(project, source, by_sheet, reject):
-    # Never follow a caller-supplied path, including metadata from another run.
-    raw = project._file(f"sources/{safe_id(source['id'])}/raw")
-    with raw.open("rb") as stream:
-        if source.get("sha256") != hashlib.file_digest(stream, "sha256").hexdigest():
-            raise ValueError("source binding changed")
-        stream.seek(0)
+@contextmanager
+def _open_book(project, metadata, sid):
+    with sources.staged_file(project, metadata, sid) as stream:
         if b"%PDF-" in stream.read(1024) or not is_zipfile(stream):
+            yield None
             return
         with ZipFile(stream) as archive:
             if "xl/workbook.xml" not in archive.namelist():
+                yield None
                 return
             if (
                 sum(x.file_size for x in archive.infolist())
@@ -106,18 +105,79 @@ def _check_book(project, source, by_sheet, reject):
         stream.seek(0)
         book = load_workbook(stream, read_only=True, keep_links=False)
         try:
-            _compare(book, by_sheet, reject)
+            yield book
         finally:
             book.close()
 
 
+def _address(address):
+    match = _CELL.fullmatch(address.strip())
+    if not match:
+        return None
+    title, letter, index = match.groups()
+    if title.startswith("'") and title.endswith("'"):
+        title = title[1:-1].replace("''", "'")
+    return title.casefold(), int(index), column_index_from_string(letter.upper())
+
+
+def read_cell(
+    project: Project, metadata: dict, source_id: str, locator: str
+) -> int | float | str:
+    """Copy one unambiguous XLSX literal. Never infer or evaluate a formula."""
+    parsed = _address(locator)
+    if not parsed:
+        raise ValueError("请用 工作表!单元格 定位一个原始读数。")
+    title, row, col = parsed
+    if row > 1048576 or col > 16384:
+        raise ValueError("所引单元格超出工作表范围。")
+    try:
+        with _open_book(project, metadata, source_id) as book:
+            if book is not None:
+                for sheet in book.worksheets:
+                    if sheet.title.casefold() != title:
+                        continue
+                    sheet.reset_dimensions()
+                    cell = sheet.cell(row=row, column=col)
+                    value = cell.value
+                    if cell.data_type in ("n", "s", "inlineStr") and (
+                        (isinstance(value, str) and value.strip())
+                        or type(value) is int
+                        or (type(value) is float and math.isfinite(value))
+                    ):
+                        return value
+                    break
+    except Exception as exc:
+        raise ValueError(f"无法核验本轮工作表（{type(exc).__name__}）。") from None
+    raise ValueError("未找到可直接照录的 XLSX 文本或数字，空白、日期及公式请另行核实。")
+
+
 def check_cells(project: Project, data: dict, metadata: dict) -> list[dict]:
     """Run after mapping structure and binding checks. Never read archived originals."""
+    return _check_claims(project, metadata, list(_claims(data)))
+
+
+def check_calculation_inputs(
+    project: Project, metadata: dict, records: dict
+) -> list[dict]:
+    """Check direct original-source operands, not linked intermediate quantities."""
+    claims = []
+    for key, record in records.items():
+        for i, item in enumerate(record.get("inputs", [])):
+            if item.get("calculation_id") or item.get("item_id"):
+                continue
+            ref = item.get("ref")
+            value = item.get("quantity")
+            if isinstance(ref, str) and isinstance(value, (int, float)):
+                claims.append(_Claim(f"/calculations/{key}/inputs/{i}/ref", ref, value))
+    return _check_claims(project, metadata, claims)
+
+
+def _check_claims(project, metadata, claims):
     if not project.workspace:
         return []
-    available = {s["id"]: s for s in metadata.get("sources", [])}
+    available = {s["id"] for s in metadata.get("sources", [])}
     pending = {}
-    errors = []
+    errors = text_evidence.check_lines(project, metadata, claims)
 
     def reject(claim, message):
         if len(errors) < 40:
@@ -125,21 +185,20 @@ def check_cells(project: Project, data: dict, metadata: dict) -> list[dict]:
                 {"path": claim.path, "code": "cell_evidence", "message": message}
             )
 
-    for claim in _claims(data):
+    for claim in claims:
         sid, _, address = claim.ref.partition("#")
-        match = _CELL.fullmatch(address.strip())
-        if sid not in available or not match:
+        parsed = _address(address)
+        if sid not in available or not parsed:
             continue
-        title, letter, index = match.groups()
-        if title.startswith("'") and title.endswith("'"):
-            title = title[1:-1].replace("''", "'")
-        col, row = column_index_from_string(letter.upper()), int(index)
+        title, row, col = parsed
         by_sheet = pending.setdefault(sid, defaultdict(list))
-        by_sheet[title.casefold()].append((row, col, claim))
+        by_sheet[title].append((row, col, claim))
 
     for sid, by_sheet in pending.items():
         try:
-            _check_book(project, available[sid], by_sheet, reject)
+            with _open_book(project, metadata, sid) as book:
+                if book is not None:
+                    _compare(book, by_sheet, reject)
         except Exception as exc:
             # Workbook parsers can raise format-specific exceptions. Fail closed,
             # with no local paths, data values or server text in the error.

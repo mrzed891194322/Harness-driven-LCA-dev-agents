@@ -10,7 +10,7 @@ from typing import Any
 
 from jsonschema import Draft202012Validator
 
-from . import calculations, mapping_receipts
+from . import calculations, mapping_actions, mapping_receipts
 from .pages import document, encode, fits
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -63,7 +63,10 @@ def descriptors(spec: dict, actor: str) -> dict:
     role = spec["agents"][actor]
     aliases = [v for s in source_catalog(spec) for v in (s["alias"], s["id"])]
     type_rule = spec.get("schema", {}).get("properties", {}).get("type")
-    is_mapping = isinstance(type_rule, dict) and type_rule.get("const") == "mapping@3"
+    is_mapping = isinstance(type_rule, dict) and type_rule.get("const") in (
+        "mapping@3",
+        "mapping@4",
+    )
     receipt_arg = (
         {
             "provider_receipt_id": {
@@ -77,7 +80,7 @@ def descriptors(spec: dict, actor: str) -> dict:
     tools = {
         "read": (
             "read() 读当前稿。input 选只读输入，source 选非 PDF 资料。"
-            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。可传 revision 防止跨版本拼接。"
+            "index=true 查行 ID，item_ids 取行。长结果拼接 text，保持原参数并传 next_offset 为 offset，直到 has_more=false。仅主稿可传 revision，读 input、source 时省略。"
             + ("使用 provider_receipt_id 只读本轮供方回执。" if is_mapping else ""),
             _object(
                 source=_choice(aliases),
@@ -90,8 +93,8 @@ def descriptors(spec: dict, actor: str) -> dict:
             ),
         ),
         "inspect_schema": (
-            "读取目标 JSON Schema。长结果用 next_offset 续读。",
-            _object(**_PAGE),
+            "读取目标结构。传 path 查看当前对象的字段、缺项和约束，values 可试填条件，不写稿。空串为根，数组末尾用 /-。长结果用 next_offset 续读。",
+            _object(path={"type": "string"}, values={"type": "object"}, **_PAGE),
         ),
         "validate": ("检查当前稿格式和引用，不交卷。", _object()),
         "pause": (
@@ -112,13 +115,16 @@ def descriptors(spec: dict, actor: str) -> dict:
             },
         )
     if role.get("write"):
+        if is_mapping and type_rule["const"] == "mapping@4":
+            tools.update(mapping_actions.descriptors(aliases, spec["schema"]))
         tools["edit"] = (
-            "先 read 当前稿，再以 JSON Patch 数组 changes 修改。支持 add、replace、remove。"
-            "path 为空字符串可 replace 整份数据。保留已有记录和依据。",
-            {
-                **_object(changes={"type": "array", "minItems": 1, "items": _CHANGE}),
-                "required": ["changes"],
-            },
+            "先 read() 当前稿。可传 path 与 fields 局部填写对象，字段由 inspect_schema(path) 查看。"
+            "或只传 changes 执行 JSON Patch (add、replace、remove)，不混用。保留已有记录和依据。",
+            _object(
+                path={"type": "string"},
+                fields={"type": "object", "minProperties": 1},
+                changes={"type": "array", "minItems": 1, "items": _CHANGE},
+            ),
         )
     if role.get("contacts"):
         tools["send"] = (
@@ -159,6 +165,8 @@ class Control:
         data: dict,
         records: dict | None = None,
         mapping_export: dict | None = None,
+        *,
+        draft_row: bool = False,
     ) -> list[dict]:
         from .definitions import validate
 
@@ -166,7 +174,7 @@ class Control:
         if (
             "inventory" in self.spec.get("inputs", {})
             and isinstance(data, dict)
-            and data.get("type") in ("mapping@2", "mapping@3")
+            and data.get("type") in ("mapping@2", "mapping@3", "mapping@4")
         ):
             # Pass the actual read-only rows to the checks, not a second copy in
             # the manifest or editable quantities supplied by the agent.
@@ -176,20 +184,44 @@ class Control:
             if basis and all(k in basis for k in ("name", "quantity", "unit")):
                 metadata["inventory_basis"] = basis
         errors = validate(data, self.spec["schema"], metadata)
-        if not errors and isinstance(data, dict) and data.get("type") == "mapping@3":
+        if draft_row:
+            # map_item may precede the database declaration and other related rows.
+            # Only defer cross-row decisions here. Summary and delivery recheck all.
+            errors = [
+                e
+                for e in errors
+                if not (
+                    (
+                        e["path"] == "/context/database_status"
+                        and data["context"].get("database_status") == "unknown"
+                    )
+                    or e["code"] == "forward_link"
+                )
+            ]
+        if (
+            not errors
+            and isinstance(data, dict)
+            and data.get("type") in ("mapping@3", "mapping@4")
+        ):
             from .cell_evidence import check_cells
 
             errors = check_cells(self.project, data, metadata)
             if errors:
                 return errors
-            return mapping_receipts.collect(
+            used = records if records is not None else {}
+            errors = mapping_receipts.collect(
                 self.project,
                 self.spec["run_id"],
                 data,
                 metadata,
-                records if records is not None else {},
+                used,
                 mapping_export if mapping_export is not None else {},
             )
+            if not errors and data["type"] == "mapping@4":
+                from .cell_evidence import check_calculation_inputs
+
+                return check_calculation_inputs(self.project, metadata, used)
+            return errors
         if errors or data.get("type") != "foreground@4":
             return errors
         folder = calculations.directory(self.project, self.spec["run_id"])
@@ -241,6 +273,10 @@ class Control:
         return result
 
     def _read(self, args: dict) -> dict:
+        # Frozen inputs do not have a draft revision. Never let this read
+        # grant write access to the current revision, even if a client sends one.
+        if {"source", "input", "provider_receipt_id"}.intersection(args):
+            args = {k: v for k, v in args.items() if k != "revision"}
         if rid := args.get("provider_receipt_id"):
             if set(args) - {"provider_receipt_id", "offset", "limit"}:
                 raise ValueError("供方回执仅与 offset 和 limit 合用。")
@@ -269,7 +305,7 @@ class Control:
 
             return read_source(source, args.get("offset", 0), args.get("limit", 16000))
         if "input" in args:
-            if "revision" in args or args["input"] not in self.spec["inputs"]:
+            if args["input"] not in self.spec["inputs"]:
                 raise ValueError("只读输入无需 revision，请使用本轮已绑定的输入名。")
             return document(self.spec["inputs"][args["input"]], args)
         current = self.project.read(self.spec["key"])
@@ -285,16 +321,45 @@ class Control:
         if name == "read":
             return self._read(args)
         if name == "inspect_schema":
+            if "path" in args:
+                from .schema_fields import describe
+
+                current = self.project.read(key)
+                info = describe(
+                    self.spec["schema"],
+                    current["data"],
+                    args["path"],
+                    args.get("values"),
+                )
+                info["writable"] = "edit" in self.tools and not info["readOnly"]
+                return document(
+                    info, args, field="schema", revision=current["revision"]
+                )
+            if "values" in args:
+                raise ValueError("试填 values 需要对象 path。")
             return document(self.spec["schema"], args, field="schema")
         if name == "validate":
             errors = self.validate(self.project.read(key)["data"])
             return {"ok": True, "valid": not errors, "errors": errors}
+        if name in ("map_item", "map_summary"):
+            return mapping_actions.write(self, name, args)
         if name == "edit":
             if self.revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
-            updated = self.project.edit(
-                key, owner, self.revision, args["changes"], self.actor
-            )
+            if set(args) == {"path", "fields"}:
+                from .schema_fields import changes
+
+                patch = changes(
+                    self.spec["schema"],
+                    self.project.read(key)["data"],
+                    args["path"],
+                    args["fields"],
+                )
+            elif set(args) == {"changes"}:
+                patch = args["changes"]
+            else:
+                raise ValueError("请传 path 及 fields，或单独传 changes。")
+            updated = self.project.edit(key, owner, self.revision, patch, self.actor)
             self.revision = updated["revision"]
             return {"ok": True, "revision": self.revision}
         if name in ("send", "pause", "review"):

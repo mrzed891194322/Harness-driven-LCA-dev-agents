@@ -99,7 +99,7 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
             "gaps": [],
             "data": {"items": []},
         }
-        if initial["type"] == "mapping@3":
+        if initial["type"] in ("mapping@3", "mapping@4"):
             initial["context"].setdefault("database_status", "unknown")
             basis = inputs.get("inventory", {}).get("reference_flow")
             if basis and all(k in basis for k in ("name", "quantity", "unit")):

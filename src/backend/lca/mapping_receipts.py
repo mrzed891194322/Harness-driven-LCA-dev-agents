@@ -42,7 +42,7 @@ def read_provider(folder: Path, key: str) -> dict:
     return record
 
 
-def _quote_matches(quote, receipt):
+def _quote_matches(quote, receipt, *, scope=False):
     text = " ".join(quote.split())
     return bool(text) and any(
         text in " ".join((receipt.get(field) or "").split())
@@ -53,6 +53,7 @@ def _quote_matches(quote, receipt):
             "reference_description",
             "technology_description",
         )
+        if not scope or field not in ("flow_name", "flow_description")
     )
 
 
@@ -179,6 +180,14 @@ def collect(project, run, data, metadata, calculations_used, export):
                 "provider",
                 "引文与供方回执中可核实的原文不符。",
             )
+        if "scope_quote" in adoption and not _quote_matches(
+            adoption["scope_quote"], record, scope=True
+        ):
+            error(
+                path + "/adoption/scope_quote",
+                "scope",
+                "覆盖引文须来自所选供方的过程、技术或参考交换说明。",
+            )
         if "conversion" in row:
             _check_calculation(
                 calculations.directory(project, run),
@@ -222,8 +231,71 @@ def collect(project, run, data, metadata, calculations_used, export):
                 provider_receipt_id=key,
             )
         )
+    if not errors and data["type"] == "mapping@4":
+        _archive_references(project, run, data, providers, calculations_used, error)
+        for i, row in enumerate(data["data"]["items"]):
+            for j, t in enumerate(row["trace"]):
+                if t["origin"] != "tool" or "candidates" not in t["fields"]:
+                    continue
+                rec = providers.get(t.get("ref"))
+                if rec and not any(
+                    c["id"] == rec["process_id"]
+                    and all(c.get(k) in (None, rec.get(k)) for k in ("unit", "flow_id"))
+                    for c in row["candidates"]
+                ):
+                    error(
+                        f"/data/items/{i}/trace/{j}/ref",
+                        "provider",
+                        "备选回执须对应本行候选过程、参考流和单位。",
+                    )
     if not errors:
         export["accounting"] = accounting
         if providers:
             export["provider_receipts"] = providers
     return errors
+
+
+_CITATION = re.compile(
+    r"(?<![A-Za-z0-9_])(?:provider|calc)_[a-f0-9]{24}(?![A-Za-z0-9_])"
+)
+
+
+def _archive_references(project, run, data, providers, records, error):
+    """Retain cited alternatives and their dependencies, never the entire query history."""
+
+    def citations(value):
+        if isinstance(value, str):
+            yield from _CITATION.findall(value)
+        elif isinstance(value, dict):
+            for field, child in value.items():
+                # Do not turn quoted input or vendor text into a tool request.
+                if field not in ("raw", "basis_quote", "scope_quote", "context"):
+                    yield from citations(child)
+        elif isinstance(value, list):
+            for child in value:
+                yield from citations(child)
+
+    pending = set(citations(data))
+    while pending:
+        key = pending.pop()
+        if key in records or key in providers:
+            continue
+        try:
+            if key.startswith("provider_"):
+                providers[key] = read_provider(directory(project, run), key)
+            else:
+                rec = calculations.read_record(
+                    calculations.directory(project, run), key
+                )
+                records[key] = rec
+                pending.update(
+                    x["calculation_id"]
+                    for x in rec.get("inputs", [])
+                    if x.get("calculation_id")
+                )
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            error(
+                "/evidence",
+                "reference",
+                f"缺少本轮被引用的回执 {key}，请重查或更正引用。",
+            )

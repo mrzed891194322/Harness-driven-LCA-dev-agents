@@ -285,6 +285,7 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             "mapping@1",
             "mapping@2",
             "mapping@3",
+            "mapping@4",
         )
     ):
         return out
@@ -343,7 +344,7 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
         if len(out) >= 40:
             break
-    if contract in ("mapping@2", "mapping@3"):
+    if contract in ("mapping@2", "mapping@3", "mapping@4"):
         validate_mapping(data, meta, error)
     if contract == "foreground@4" and not out:
         _check_relations(rows, error)

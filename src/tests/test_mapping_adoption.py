@@ -46,6 +46,7 @@ def _selected():
             basis_reason="both wet mass",
             basis_quote="wet mass",
             boundary="clear",
+            fulfillment="not_required",
             boundary_reason="gate to gate",
         ),
     )
@@ -85,7 +86,7 @@ def sample(tmp_path, monkeypatch):
     control = Control(project, spec, "editor", turn)
     row = _selected()
     data = dict(
-        type="mapping@3",
+        type="mapping@4",
         id="output",
         context=dict(database_status="available"),
         coverage="complete",

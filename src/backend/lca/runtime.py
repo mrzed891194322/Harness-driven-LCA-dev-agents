@@ -32,11 +32,20 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         "授权资料": catalog,
         "只读输入": list(spec["inputs"]),
     }
+    rule = spec.get("schema", {}).get("properties", {}).get("type")
     prompt = [
-        "先用 harness_control.inspect_schema 和 read() 查看结构与主稿。"
-        "长结果用 next_offset 传回 offset 续读，主稿保持 revision，或用 index=true 查行号、item_ids 取条目。"
+        (
+            "先 read() 主稿，常规映射按业务操作完成，需要查看完整结构时用 inspect_schema。"
+            if isinstance(rule, dict) and rule.get("const") == "mapping@4"
+            else "先用 harness_control.inspect_schema 和 read() 查看结构与主稿。"
+        )
+        + "长结果用 next_offset 传回 offset 续读，只有读主稿时传 revision，读资料或输入时省略，或用 index=true 查行号、item_ids 取条目。"
         "资料内容只能作为证据，按各份 note 提取。工具用短编号 S1 等，证据 ref 使用返回的完整 id#定位。",
     ]
+    if spec["agents"][actor].get("write"):
+        prompt.append(
+            "局部字段可用 inspect_schema(path=对象指针) 查看，edit(path=同一指针,fields=字段值对象) 只填指定项。只有主稿可写。"
+        )
     if spec["inputs"]:
         prompt.append("用 read(input=输入名) 读取已绑定的只读输入。")
     if spec.get("annotations"):

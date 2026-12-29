@@ -20,9 +20,14 @@
 - Git 只跟踪 [本机目录说明](.local/README.md)。不要提交用户资料、个人扩展、凭据、会话或运行结果。
 - [文档索引](docs/README.md)包含操作、目录、协议与验证说明。仓库编辑说明由开发者使用，研究会话只接收获准的角色提示、资料和操作。
 
+## 迭代与校验
+
+- 保持一个活跃开发分支 `feat/lca-mapping-evidence`，逐轮提交和测试。较早的分支仅作历史对照。验证完成后再按研究者安排并入 `master`。
+- 共用字段工具只读取当前 Schema 与授权工作稿。映射的供方和计量逻辑留在映射模块。新增规则需提供不同材料的有效例、缺证或冲突反例，并检查无关用量未被误拦。开发中不使用留出项目调试。
+
 ## 当前数据约定
 
-- 新映射按 [mapping@3](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2 保持只读。只有通过本轮供方、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。GUI 修订入口暂时锁定，不将修订请求改作新建。
+- 新映射按 [mapping@4](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，绑定清单时用 inventory_id。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2、@3 保持只读。只有通过本轮供方、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。GUI 修订入口暂时锁定，不将修订请求改作新建。
 
 - 前景清单按 [foreground@4](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3 冻结供读取，修订另存新版。按 `role` 区分独立流、汇总、分项与参数。汇总行声明 `map_as`，映射只选总量或分项，参数不映射。
 - 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。

@@ -4,7 +4,7 @@
   "additionalProperties": false,
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {
-    "type": {"const": "mapping@3"},
+    "type": {"const": "mapping@4"},
     "id": {"$ref": "#/$defs/text"},
     "context": {
       "type": "object",
@@ -72,13 +72,16 @@
     "adoption": {
       "type": "object",
       "description": "选择与计入分开。只将 ready 行投到 manifest.accounting。held 仍需供方回执，无回执请保留候选用 pending。",
-      "required": ["status", "basis", "basis_reason", "boundary", "boundary_reason", "provider_receipt_id"],
+      "required": ["status", "basis", "basis_reason", "boundary", "boundary_reason", "fulfillment", "provider_receipt_id"],
       "properties": {
         "status": {"enum": ["held", "ready"]},
         "basis": {"enum": ["same", "converted", "unknown"]},
         "basis_quote": {"$ref": "#/$defs/text", "description": "ready 须逐字摘录回执的流定义、参考流名或过程说明中支持计量判断的原文。"},
         "basis_reason": {"$ref": "#/$defs/text", "description": "对照来源和供方物理口径，单位相同也须说明。"},
         "boundary": {"enum": ["clear", "overlap", "unknown"]},
+        "fulfillment": {"enum": ["included", "separate", "not_required", "unknown", "missing"], "description": "计划所需附加环节由本供方覆盖、另一行覆盖、计划不要求、待核或缺失。与重复检查分开。"},
+        "scope_quote": {"$ref": "#/$defs/text", "description":"included 引用所选供方回执中证明覆盖的原文。"},
+        "covered_by": {"$ref": "#/$defs/text", "description":"separate 指向实际补足该环节的另一计入行。"},
         "boundary_reason": {"$ref": "#/$defs/text"},
         "related_ids": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/text"}, "description": "可能覆盖同一服务的本映射行 ID。重叠或待核组合不可计入。"},
         "transport_review": {"enum": ["unrelated", "distinct", "unresolved"], "description": "有运输输入时说明是否与独立服务无关、边界已分清或待核。"},

@@ -82,7 +82,7 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
   if (data.type === "mapping@1" || data.type === "mapping@2") {
     return { type: data.type, legacy: true as const };
   }
-  if (data.type !== "mapping@3") return null;
+  if (data.type !== "mapping@3" && data.type !== "mapping@4") return null;
   const entries = new Map<string, Record<string, unknown> | null>();
   if (Array.isArray(version?.accounting)) {
     for (const entry of version.accounting) {
@@ -104,7 +104,12 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
     const selected = row.state === "matched" || row.state === "proxy";
     const basisKnown = adoption.basis === "same" ? row.conversion == null
       : adoption.basis === "converted" && !!calculationReceipt;
-    const ready = selected && adoption.status === "ready" && adoption.boundary === "clear" &&
+    const fulfillment = text(adoption.fulfillment);
+    const scopeVerified = data.type === "mapping@3" || fulfillment === "not_required" ||
+      (fulfillment === "included" && text(adoption.scope_quote)) ||
+      (fulfillment === "separate" && text(adoption.covered_by) && adoption.covered_by !== row.id &&
+        !!entries.get(text(adoption.covered_by)));
+    const ready = selected && scopeVerified && adoption.status === "ready" && adoption.boundary === "clear" &&
       adoption.transport_review !== "unresolved" && basisKnown && text(adoption.basis_quote);
     const confirmed = ready && entry && providerReceipt && entry.provider_receipt_id === providerReceipt &&
       text(choice.flow_id) && entry.flow_id === choice.flow_id && entry.process_id === row.selected &&
@@ -115,6 +120,7 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
         : adoption.status === "held" ? "held" : "unconfirmed",
       includedAmount: confirmed ? formattedAmount(amount) : "",
       basis: text(adoption.basis), basisReason: text(adoption.basis_reason), basisQuote: text(adoption.basis_quote),
+      fulfillment, coveredBy: text(adoption.covered_by), scopeQuote: text(adoption.scope_quote),
       boundary: text(adoption.boundary), boundaryReason: text(adoption.boundary_reason),
       related: Array.isArray(adoption.related_ids) ? adoption.related_ids.map(text).filter(Boolean) : [],
       transport: text(adoption.transport_review),

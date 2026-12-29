@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from contextlib import contextmanager
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, is_zipfile
@@ -15,11 +17,66 @@ from zipfile import ZipFile, is_zipfile
 from defusedxml.ElementTree import fromstring
 from openpyxl import load_workbook
 
-from .pages import page
+from .pages import fits, page
+from .storage import Project, safe_id
 
 # This is an expansion budget for the optional Office text preview, not a file
 # type, row count, sheet count or upload restriction.
 _MAX_OFFICE_EXPANSION = 128 * 1024 * 1024
+
+
+@contextmanager
+def staged_file(project: Project, metadata: dict, source_id: str):
+    """Read only bound originals, even if a caller supplied a different path."""
+    source = next(
+        (s for s in metadata.get("sources", []) if s["id"] == source_id), None
+    )
+    if not project.workspace or source is None:
+        raise ValueError("当前工作区未绑定该原件。")
+    try:
+        path = project._file(f"sources/{safe_id(source_id)}/raw")
+        stream = path.open("rb")
+    except (ValueError, OSError):
+        raise ValueError("无法读取本轮原件，请检查资料绑定。") from None
+    with stream:
+        if source.get("sha256") != hashlib.file_digest(stream, "sha256").hexdigest():
+            raise ValueError("资料在绑定后发生变化，请重新确认输入。")
+        stream.seek(0)
+        yield stream
+
+
+def line_at(text: str, offset: int) -> int:
+    """One-based physical line of a Unicode character. A CRLF is one break."""
+    return (
+        1
+        + text.count("\n", 0, offset)
+        + text.count("\r", 0, offset)
+        - text.count("\r\n", 0, offset + 1)
+    )
+
+
+def _line_page(text: str, offset: int, limit: int, **extra) -> dict:
+    """Keep text byte-for-byte reconstructible. Only label the visible fragment."""
+    first = line_at(text, offset)
+    while True:
+        result = page(text, offset, limit, **extra)
+        part = result["text"]
+        if not part:
+            return result
+        # The first fragment may start midway through a line. Offset 0 points
+        # to that fragment. All later positions begin a new physical line.
+        starts = [0] + [
+            m.end() for m in re.finditer(r"\r\n?|\n", part) if m.end() < len(part)
+        ]
+        result.update(
+            line_start=first, line_end=first + len(starts) - 1, line_offsets=starts
+        )
+        if fits(result):
+            return result
+        # A page of short lines may have more index bytes than content.
+        limit = len(part) // 2
+        if not limit:
+            raise ValueError("元数据过长，请精简名称或备注。")
 
 
 def _xlsx(raw: bytes) -> str:
@@ -160,7 +217,8 @@ def read_source(source: dict, offset: int = 0, limit: int = 16000) -> dict:
     fmt, text, supported = _preview(raw)
     if not text.strip():
         supported, text = False, "没有可预览的文字，请核对原件。"
-    return page(
+    paginate = _line_page if fmt == "text" and supported else page
+    return paginate(
         text,
         offset,
         limit,

@@ -1,0 +1,150 @@
+"""Bind verbatim excerpts to physical lines of a selected plain-text original."""
+
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from decimal import Decimal, InvalidOperation
+from zipfile import is_zipfile
+
+from . import sources
+from .storage import Project
+
+# A numbered record, paragraph or section is not a physical line.
+_NOTE = r"(?:[\s:：].*)?"
+_LINES = re.compile(r"L([0-9]+)(?:-L?([0-9]+))?" + _NOTE, re.I)
+_CHINESE = re.compile(r"第\s*([0-9]+)(?:\s*[-至–]\s*([0-9]+))?\s*行" + _NOTE)
+_NUMBER = re.compile(
+    r"[+−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+|(?=\.[0-9]))(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
+)
+
+
+def _normalize(text):
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _original(project, metadata, sid) -> str | None:
+    # Do not use the synthetic DOCX/XLSX previews as plain-text evidence.
+    with sources.staged_file(project, metadata, sid) as stream:
+        if b"%PDF-" in stream.read(1024) or is_zipfile(stream):
+            return None
+        stream.seek(0)
+        text = sources._text(stream.read())
+    return _normalize(text) if text is not None else None
+
+
+def _excerpt(lines, first, last):
+    if not (
+        type(first) is int and type(last) is int and 1 <= first <= last <= len(lines)
+    ):
+        raise ValueError("行号应从 1 开始，行区间不得倒置或超出原文。")
+    return "\n".join(lines[first - 1 : last])
+
+
+def _physical_lines(text):
+    # A final line terminator does not create an extra, citable blank line.
+    return text.removesuffix("\n").split("\n") if text else []
+
+
+def locate(
+    project: Project,
+    metadata: dict,
+    source_id: str,
+    *,
+    quote: str | None = None,
+    line: int | None = None,
+    end_line: int | None = None,
+    value: int | float | None = None,
+) -> dict:
+    """Resolve a unique excerpt or a supplied one-based line span, not a path."""
+    text = _original(project, metadata, source_id)
+    if text is None or not text.strip():
+        raise ValueError("请指定本轮可读取的纯文本原件。")
+    if line is None and (quote is None or end_line is not None):
+        raise ValueError("请提供原文片段或起始行号。")
+    if quote is not None and (not isinstance(quote, str) or not quote.strip()):
+        raise ValueError("引用原文不能为空。")
+    if line is not None:
+        last = line if end_line is None else end_line
+        block = _excerpt(_physical_lines(text), line, last)
+        if not block.strip():
+            raise ValueError("引用范围内没有文字。")
+    else:
+        block = text
+        last = 1
+    if quote is not None:
+        quote = _normalize(quote).strip("\n")
+        start = block.find(quote)
+        if start < 0:
+            raise ValueError("指定范围内未找到原文片段，请照录原文。")
+        if block.find(quote, start + 1) >= 0 and (line is None or last != line):
+            raise ValueError("原文片段重复，请指定行号或提供更长的唯一片段。")
+        line = (line or 1) + block.count("\n", 0, start)
+        last = line + quote.count("\n")
+    else:
+        quote = block
+    if value is not None and not _contains(quote, value):
+        raise ValueError("引用片段未含该原始读数，请连同数字照录原文。")
+    ref = f"{source_id}#L{line}" + (f"-L{last}" if line != last else "")
+    return {"ref": ref, "quote": quote}
+
+
+def _contains(block: str, claimed: str | int | float) -> bool:
+    raw = str(claimed).strip()
+    if not raw:
+        return False
+    if isinstance(claimed, str) and not _NUMBER.fullmatch(raw):
+        return _normalize(raw) in block
+    # Require a whole numeric token. In particular 2 must not match 12 or -2.
+    try:
+        number = Decimal(raw.replace("−", "-").replace(",", ""))
+        return number.is_finite() and any(
+            Decimal(m[0].replace("−", "-").replace(",", "")) == number
+            for m in _NUMBER.finditer(block)
+        )
+    except InvalidOperation:
+        return False
+
+
+def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
+    """Compare explicit line citations. Do not reinterpret page or record labels."""
+    bound = {s["id"] for s in metadata.get("sources", [])}
+    pending = defaultdict(list)
+    for claim in claims:
+        sid, _, address = claim.ref.partition("#")
+        if sid not in bound:
+            continue
+        match = _LINES.fullmatch(address.strip()) or _CHINESE.fullmatch(address.strip())
+        if match:
+            pending[sid].append((claim, match))
+    errors = []
+    for sid, entries in pending.items():
+        if len(errors) >= 40:
+            break
+        try:
+            text = _original(project, metadata, sid)
+        except (ValueError, OSError):
+            errors.append(
+                dict(
+                    path=entries[0][0].path,
+                    code="text_evidence",
+                    message="无法复核本轮原始文本，请检查资料绑定。",
+                )
+            )
+            continue
+        if text is None:
+            continue
+        lines = _physical_lines(text)
+        for claim, match in entries:
+            first, last = match.groups()
+            try:
+                block = _excerpt(lines, int(first), int(last or first))
+                if _contains(block, claim.value):
+                    continue
+                msg = "所引行未见该原始读数或文字，请按原文片段定位，换算另记。"
+            except ValueError:
+                msg = "所引用的物理行号无效，请核对原文位置。"
+            errors.append(dict(path=claim.path, code="text_evidence", message=msg))
+            if len(errors) >= 40:
+                return errors
+    return errors

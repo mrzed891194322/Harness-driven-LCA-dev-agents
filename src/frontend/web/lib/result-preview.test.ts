@@ -148,3 +148,17 @@ test("legacy mappings remain read-only and independent custom schemas keep their
   assert.equal(empty.ready, 0);
   assert.deepEqual(empty.rows, []);
 });
+
+test("v4 eligibility checks fulfillment independently from duplicate coverage", () => {
+  for (const [fulfillment, quote, expected] of [
+    ["included", "on-site sorting included", 1], ["included", "", 0], ["missing", "", 0],
+    ["unknown", "", 0], ["separate", "", 0], ["not_required", "", 1],
+  ] as const) {
+    const item = { ...mapped, adoption: { ...adoption, fulfillment, scope_quote: quote } };
+    const v = mappingPreview({ type: "mapping@4", data: { items: [item] } }, committed);
+    assert.ok(v && !v.legacy);
+    assert.equal(v.ready, expected);
+    assert.equal(v.rows[0].fulfillment, fulfillment);
+    assert.equal(v.rows[0].scopeQuote, quote);
+  }
+});
