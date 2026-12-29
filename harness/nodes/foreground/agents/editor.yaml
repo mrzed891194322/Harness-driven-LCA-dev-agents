@@ -4,18 +4,15 @@ task: >-
   记录异议和缺口，自行决定何时提交。
 contacts: [calculator, reviewer]
 tools:
-  - read
-  - read_source
-  - inspect_schema
-  - validate
-  - edit
-  - shared_read
-  - shared_write
-  - send
-  - pause
-  - deliver
-  - file_reader.pdf_read
-  - file_reader.pdf_search
-  - file_reader.pdf_render
-  - calculation.evaluate
-  - calculation.convert
+  harness_control:
+    - read: [draft, source]
+    - inspect_schema
+    - validate
+    - edit
+    - shared_read
+    - shared_write
+    - send
+    - pause
+    - deliver
+  file_reader: [pdf_read, pdf_search, pdf_render]
+  calculation: [evaluate, convert]

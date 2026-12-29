@@ -332,6 +332,8 @@ class Control:
                 result = self._invoke(name, args)
         except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
             result = {"ok": False, "error": str(exc)[:750]}
+            if isinstance(exc, mapping_actions.InvalidArguments):
+                result["code"] = "invalid_arguments"
         if not fits(result):
             # Never let Pi replace a long receipt or validation error with a temp path.
             if "errors" in result:

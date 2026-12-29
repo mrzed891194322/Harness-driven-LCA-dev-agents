@@ -74,6 +74,12 @@ def _assignment(
         enabled = descriptors(context, name)
         actions = list(enabled)
         reads = enabled.get("read", {}).get("inputSchema", {}).get("properties", {})
+        targets = []
+        if "revision" in reads:
+            targets.append("draft")
+        targets.extend(k for k in ("source", "input") if k in reads)
+        if "provider_receipt_id" in reads:
+            targets.append("receipt")
         prompt = [
             common,
             f"岗位 {name}（{node.title}）。{role['task']}",
@@ -159,6 +165,7 @@ def _assignment(
         role.update(
             prompt="\n".join(prompt),
             actions=actions,
+            read_targets=targets,
             model=plan.models.get(key)
             or plan.models.get(name)
             or role["model"]

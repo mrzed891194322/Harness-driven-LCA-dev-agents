@@ -79,6 +79,51 @@ def test_offer_does_not_guess_or_create_rows(author, tmp_path):
     assert ok(author, "deliver")["receipt"]["accounting"] == []
 
 
+def test_conflicting_mapping_arguments_use_the_schema_error_code(author):
+    before = ok(author, "read")
+    bad = author.call("map_candidates", id="filled", receipt=PRIMARY)
+    assert bad["code"] == "invalid_arguments"
+    bad = author.call(
+        "map_record",
+        id="meter",
+        flow="heat",
+        observations=[dict(source="S2", cell="Utility!C4", value=36, unit="MJ")],
+        reason="metered",
+    )
+    assert bad["code"] == "invalid_arguments"
+    assert ok(author, "read") == before
+    record(author)
+    args = choose()
+    del args["scope_quote"]
+    assert author.call("map_select", **args)["code"] == "invalid_arguments"
+
+
+def test_repeated_offer_keeps_revision_and_checks_write_access(author):
+    record(author)
+    offer = dict(id="filled", receipt=PRIMARY, reason="possible")
+    first = ok(author, "map_candidates", **offer)
+    assert ok(author, "map_candidates", **offer) == first
+    offer["reason"] = "verified basis"
+    revised = ok(author, "map_candidates", **offer)
+    assert revised["revision"] == first["revision"] + 1
+    assert revised["candidate_count"] == 1
+    current = ok(author, "read")
+    assert (
+        current["data"]["data"]["items"][0]["candidates"][0]["reason"]
+        == offer["reason"]
+    )
+    # Simulate an identical draft already committed between read and locked edit.
+    patch = [dict(op="replace", path="", value=current["data"])]
+    key, owner = author.spec["key"], author.spec["owner"]
+    with pytest.raises(ValueError, match="stale revision"):
+        author.project.edit(key, owner, first["revision"], patch, skip_unchanged=True)
+    with pytest.raises(ValueError, match="no longer owns"):
+        author.project.edit(
+            key, "another", revised["revision"], patch, skip_unchanged=True
+        )
+    assert ok(author, "read") == current
+
+
 def test_unique_bound_row_by_actual_inventory_id_only(author, tmp_path):
     author.spec["inputs"]["inventory"] = {
         "data": {
@@ -97,9 +142,12 @@ def test_unique_bound_row_by_actual_inventory_id_only(author, tmp_path):
         "ok"
     ]
     assert not c.call("map_candidates", id="q", receipt=PRIMARY, reason="offer")["ok"]
-    assert not c.call(
-        "map_candidates", id="p", inventory_id="q", receipt=PRIMARY, reason="offer"
-    )["ok"]
+    assert (
+        c.call(
+            "map_candidates", id="p", inventory_id="q", receipt=PRIMARY, reason="offer"
+        )["code"]
+        == "invalid_arguments"
+    )
     assert ok(c, "read") == before
     ok(c, "map_candidates", inventory_id="q", receipt=PRIMARY, reason="offer")
     args = choose(inventory_id="q")
@@ -129,7 +177,16 @@ def test_citation_fields_and_status_from_verified_receipts(author):
         result["database_status"] == "available" and "另核" in result["database_notice"]
     )
     assert ok(author, "read")["data"]["context"] == {"database_status": "available"}
-    assert ok(author, "deliver")["receipt"]["accounting"][0]["quantity"] == 13
+    assert "mapping_warnings" not in ok(author, "validate")
+    path = mapping_receipts.directory(author.project, "trial") / (PRIMARY + ".json")
+    atomic_json(path, {**load_json(path), "process_description_truncated": True})
+    preflight = ok(author, "validate")
+    (warning,) = preflight["mapping_warnings"]
+    assert preflight["valid"] and warning["code"] == "scope_truncated"
+    assert warning["path"] == "/data/items/0/adoption/scope_quote"
+    receipt = ok(author, "deliver")["receipt"]
+    assert receipt["accounting"][0]["quantity"] == 13
+    assert receipt["mapping_warnings"] == [warning]
 
 
 @pytest.mark.parametrize(
@@ -186,6 +243,7 @@ def test_row_validation_identifies_the_actual_target(author):
     before = ok(author, "read")
     bad = author.call("map_select", **choose(id="second", scope_quote="not in receipt"))
     assert not bad["ok"] and "id=second" in bad["error"]
+    assert bad.get("code") != "invalid_arguments"
     assert "/data/items/1/adoption/scope_quote" in bad["error"]
     assert ok(author, "read") == before
 
@@ -271,6 +329,7 @@ def test_missing_duplicate_or_irrelevant_quote_does_not_decide_for_author(author
     choice.update(scope_quote="final sorting")
     assert ok(author, "map_select", **choice)["status"] == "held"
     assert ok(author, "map_summary")["database_status"] == "unknown"
+    assert "mapping_warnings" not in ok(author, "validate")
     assert not ok(author, "deliver")["receipt"]["accounting"]
 
 

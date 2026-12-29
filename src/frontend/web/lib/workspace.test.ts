@@ -32,7 +32,14 @@ test("node cards keep all matching personal plans and their original IDs", () =>
 
 test("agent operations reflect mounted controls and the final preview without write flags", () => {
   const role = { contacts: [], tools: ["lookup"], controls: ["read", "send", "edit"], actions: ["read", "edit"] };
-  assert.deepEqual(agentOperations(role), ["read", "send", "edit", "lookup"]);
+  assert.deepEqual(agentOperations(role), ["read()", "send", "edit", "lookup"]);
+  const reader = {
+    ...role, controls: ["read", "read_source", "read_input", "read_receipt", "inspect_schema"],
+    actions: ["read", "inspect_schema"], read_targets: ["source", "receipt"],
+  };
+  assert.deepEqual(agentOperations(reader), ["read() / read(source=…) / read(input=…) / read(…_id=…)", "inspect_schema", "lookup"]);
+  assert.deepEqual(agentOperations(reader, true), ["read(source=…) / read(…_id=…)", "inspect_schema", "lookup"]);
+  assert.deepEqual(agentOperations({ ...reader, actions: ["inspect_schema"] }, true), ["inspect_schema", "lookup"]);
   assert.deepEqual(agentOperations(role, true), ["read", "edit", "lookup"]);
   assert.deepEqual(agentOperations({ ...role, controls: [] }), ["lookup"]);
   assert.deepEqual(agentOperations({ ...role, controls: null }), ["read", "edit", "lookup"]);

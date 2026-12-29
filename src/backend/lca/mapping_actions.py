@@ -7,6 +7,10 @@ from copy import deepcopy
 from . import calculations, mapping_receipts
 
 
+class InvalidArguments(ValueError):
+    """Conflicting tool arguments, independent of the quality of the evidence."""
+
+
 def _object(**fields):
     return dict(type="object", properties=fields, additionalProperties=False)
 
@@ -19,12 +23,6 @@ _TEXT = {"type": "string", "pattern": r"\S"}
 _LINE = {"type": "integer", "minimum": 1}
 _CALC = {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
 _PROVIDER = {"type": "string", "pattern": "^provider_[0-9a-f]{24}$"}
-_SCOPE_FIELDS = (
-    "process_description",
-    "reference_description",
-    "technology_description",
-)
-_BASIS_FIELDS = ("flow_name", "flow_description", *_SCOPE_FIELDS)
 
 
 OPERATIONS = frozenset(
@@ -101,7 +99,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             ),
         ),
         "map_summary": (
-            "汇总缺口、查库状态和交付基准，显式给出的 gaps 会替换原列表。",
+            "汇总缺口、查库状态和交付基准，传 gaps 替换旧列表，确认缺口全部解决后传 gaps=[] 清空。",
             _object(
                 database_status=_choices(*database["enum"]),
                 gaps={"type": "array", "items": _TEXT},
@@ -195,11 +193,13 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             },
             basis_quote={
                 **_TEXT,
-                "description": "计量原文或 @" + "、@".join(_BASIS_FIELDS),
+                "description": "计量原文或 @"
+                + "、@".join(mapping_receipts.BASIS_FIELDS),
             },
             scope_quote={
                 **_TEXT,
-                "description": "仅 included，覆盖原文或 @" + "、@".join(_SCOPE_FIELDS),
+                "description": "仅 included，覆盖原文或 @"
+                + "、@".join(mapping_receipts.SCOPE_FIELDS),
             },
             state=_choices("matched", "proxy"),
             required=["receipt", "state", "reason", "boundary", "fulfillment"],
@@ -230,7 +230,7 @@ def _observation(control, obs, default) -> dict:
     args = (control.project, spec["metadata"], sid)
     if "cell" in obs:
         if set(obs).intersection(("line", "end_line", "quote", "value")):
-            raise ValueError("明确单元格自动取原值，不要再填行号、文本或数值。")
+            raise InvalidArguments("指定 cell 后自动取值，请省略行号、文本和数值。")
         value = read_cell(*args, obs["cell"])
         ref = sid + "#" + obs["cell"]
     else:
@@ -308,7 +308,9 @@ def _source_row(control, args) -> dict:
         trace = _observation(control, obs, default)
         if "quantity" in trace["fields"]:
             if direct or inv or calc:
-                raise ValueError("主量只能有一个来源，其他读数请填写各自的 field。")
+                raise InvalidArguments(
+                    "主量只能有一个来源，其他读数请填写各自的 field。"
+                )
             direct = True
             row.update(quantity=trace["raw"]["value"], unit=trace["raw"]["unit"])
         row["trace"].append(trace)
@@ -602,15 +604,15 @@ def _summary(control, doc, args):
 def _receipt_quotes(choice, provider):
     """Only quote the specific field the author explicitly identified."""
     for field, allowed in (
-        ("basis_quote", _BASIS_FIELDS),
-        ("scope_quote", _SCOPE_FIELDS),
+        ("basis_quote", mapping_receipts.BASIS_FIELDS),
+        ("scope_quote", mapping_receipts.SCOPE_FIELDS),
     ):
         quote = choice.get(field, "")
         if not quote.startswith("@"):
             continue
         cited = quote[1:]
         if cited not in allowed:
-            raise ValueError(f"{field} 引用了不支持的回执字段。")
+            raise InvalidArguments(f"{field} 引用了不支持的回执字段。")
         value = provider.get(cited)
         if (
             not isinstance(value, str)
@@ -622,9 +624,9 @@ def _receipt_quotes(choice, provider):
             )
         choice[field] = value
     if (choice["fulfillment"] == "included") != ("scope_quote" in choice):
-        raise ValueError("仅 fulfillment=included 时必须传 scope_quote。")
+        raise InvalidArguments("仅 fulfillment=included 时必须传 scope_quote。")
     if (choice["fulfillment"] == "separate") != ("covered_by" in choice):
-        raise ValueError(
+        raise InvalidArguments(
             "仅 fulfillment=separate 时必须用 covered_by 指定负责补足服务的映射行 ID。"
         )
 
@@ -646,8 +648,20 @@ def _compact(control, doc, name, args):
             raise ValueError("该编号已存在，换来源须明确 replace=true。")
         return _item(control, doc, args)
     if ("id" in args) == ("inventory_id" in args):
-        raise ValueError("请给出已有映射行 id，或复用输入时单独给出 inventory_id。")
+        raise InvalidArguments(
+            "请给出已有映射行 id，或复用输入时单独给出 inventory_id。"
+        )
     field = "id" if "id" in args else "inventory_id"
+    if name == "map_candidates":
+        if set(args) == {field, "receipt", "reason"}:
+            args = {
+                field: args[field],
+                "alternatives": [dict(receipt=args["receipt"], reason=args["reason"])],
+            }
+        elif set(args) != {field, "alternatives"}:
+            raise InvalidArguments(
+                "单条候选传 receipt 和 reason，多条只传 alternatives。"
+            )
     found = [r for r in rows if r.get(field) == args[field]]
     if not found:
         return {
@@ -661,19 +675,7 @@ def _compact(control, doc, name, args):
     if field == "inventory_id":
         args = {k: v for k, v in args.items() if k != field}
         args["id"] = row["id"]
-    if name == "map_candidates":
-        # AdditionalProperties is false. No caller-supplied draft, state, actor or patch.
-        if set(args) == {"id", "receipt", "reason"}:
-            args = dict(
-                id=args["id"],
-                alternatives=[dict(receipt=args["receipt"], reason=args["reason"])],
-            )
-        if set(args) != {"id", "alternatives"}:
-            raise ValueError(
-                "补候选给出行 ID 后，单条传 receipt 和 reason，多条只传 alternatives。"
-            )
-        return _item(control, doc, args)
-    if name == "map_defer":
+    if name in ("map_candidates", "map_defer"):
         return _item(control, doc, args)
     if name != "map_select":
         raise ValueError("未知映射操作。")
@@ -786,6 +788,7 @@ def write(control, name, args):
         revision,
         [dict(op="replace", path="", value=doc)],
         control.actor,
+        skip_unchanged=name == "map_candidates",
     )
     if implicit:
         control.implicit_read = True

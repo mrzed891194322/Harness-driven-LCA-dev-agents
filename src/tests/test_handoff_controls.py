@@ -127,6 +127,7 @@ def test_dynamic_preview_does_not_grant_access_or_edit(roles):
     doc = {"equipment": []}
     for path in ["equipment", "equipment[*]", "/equipment/*", "$.equipment[]"]:
         info = preview(schema, doc, path, {"mode": "wash"})
+        assert isinstance(info["missing"], list)
         assert info["path"] == "/equipment/-" and "volume" in info["missing"]
     assert doc == {"equipment": []}
     matches = find_fields(schema, "volume")["matches"]
@@ -136,37 +137,3 @@ def test_dynamic_preview_does_not_grant_access_or_edit(roles):
     assert ok(roles["sourcing"], "inspect_schema", field="quantity")["schema"][
         "matches"
     ]
-
-
-@pytest.mark.parametrize(
-    "accessible,review", [(True, True), (False, True), (True, False)]
-)
-def test_optional_review_guidance_never_grants_actions(tmp_path, accessible, review):
-    from backend.lca.definitions import Node
-    from backend.lca.planning import Plan, _assignment
-
-    node = Node.model_validate(
-        dict(
-            id="study",
-            title="Study",
-            common_prompt="有合适的联系人时可送审，直至无新异议。",
-            output="study",
-            entry="author",
-            delivery={"by": "author"},
-            agents={
-                "author": dict(
-                    task="Draft",
-                    write=["study"],
-                    contacts=["checker"] if accessible else [],
-                    model="local",
-                ),
-                "checker": dict(task="Check", review=review, model="local"),
-            },
-        )
-    )
-    roles = _assignment(tmp_path, node, Plan(workflow="study"))["agents"]
-    author = roles["author"]
-    assert ("send" in author["actions"]) == accessible
-    assert ("review" in roles["checker"]["actions"]) == review
-    assert "deliver" in author["actions"]
-    assert all(r["prompt"].count("直至无新异议") == 1 for r in roles.values())

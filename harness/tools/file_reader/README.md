@@ -1,9 +1,10 @@
 # 只读资料工具 file_reader
 
-这是独立的本地 stdio MCP 服务，首版读取 PDF。运行 `uv sync --locked` 安装文字提取与页面渲染依赖。按岗位在 `node.yaml` 中授权所需操作，例如
+这是独立的本地 stdio MCP 服务，首版读取 PDF。运行 `uv sync --locked` 安装文字提取与页面渲染依赖。按岗位在 `agents/<id>.yaml` 中授权所需操作，例如
 
 ```yaml
-tools: [file_reader.pdf_search, file_reader.pdf_read, file_reader.pdf_render]
+tools:
+  file_reader: [pdf_search, pdf_read, pdf_render]
 ```
 
 宿主用 `LCA_READER_MANIFEST` 传入当前回合授权清单的路径。清单包含工作区根路径及所选原件的编号、短编号、文件名和 SHA-256。Agent 只传本轮短编号或完整资料 ID。服务从 `sources/<id>/raw` 读取选定副本，核对实际路径和摘要，拒绝路径参数、链接和被替换的副本。短编号仅在本轮有效，写入成果时按返回的 `ref` 引用正式 ID 和 PDF 物理页码。

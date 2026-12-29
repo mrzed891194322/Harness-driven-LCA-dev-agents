@@ -96,7 +96,7 @@
         "origin": {"enum": ["source", "inventory", "tool", "derived", "inference", "assumption", "unsupported"]},
         "actor": {"$ref": "#/$defs/text"},
         "ref": {
-          "description": "source 写完整资料ID#原文定位，inventory 写 inventory_id，tool 写操作及结果定位。工具引用只作检索依据。",
+          "description": "source 写完整资料ID#原文定位，inventory 写 inventory_id，tool 引用选定供方时只填本轮 provider_receipt_id，说明写入 reason。",
           "$ref": "#/$defs/text"
         },
         "raw": {"$ref": "#/$defs/raw"},

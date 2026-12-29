@@ -1,9 +1,10 @@
 # 计算工具 calculation
 
-这个独立的本地 stdio MCP 支持离线计算和同量纲换算。它对研究资料和工作稿只读。宿主可为本轮指定单独的计算回执目录，方便核对和连续计算。按岗位在 `node.yaml` 中选用一项或两项操作。
+这个独立的本地 stdio MCP 支持离线计算和同量纲换算。它对研究资料和工作稿只读。宿主可为本轮指定单独的计算回执目录，方便核对和连续计算。按岗位在 `agents/<id>.yaml` 中选用一项或两项操作。
 
 ```yaml
-tools: [calculation.evaluate, calculation.convert]
+tools:
+  calculation: [evaluate, convert]
 ```
 
 ## 按公式计算

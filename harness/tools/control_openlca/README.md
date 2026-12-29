@@ -8,8 +8,8 @@
 
 ## 角色怎样使用查询
 
-节点在 `agents.<角色>.tools` 中逐项声明 `control_openlca.<操作名>`，例如
-`control_openlca.query_descriptors`。`harness.yaml` 的 `readonly_tools`
+岗位在 `agents/<id>.yaml` 的 `tools` 下声明获准的操作，例如
+`control_openlca: [health_check, query_descriptors]`。`harness.yaml` 的 `readonly_tools`
 限定可选操作，Pi 只向角色开放已声明且获准的操作。查询角色没有本地导入目录或日志的读写权限。
 映射节点默认给 `search` 分配下表前七项。
 

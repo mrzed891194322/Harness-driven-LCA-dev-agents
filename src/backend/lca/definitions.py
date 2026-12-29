@@ -134,11 +134,59 @@ _CONTROLS = frozenset(
 )
 
 
+_READ_GRANTS = {
+    "draft": "read",
+    "source": "read_source",
+    "input": "read_input",
+    "receipt": "read_receipt",
+}
+
+
+def _mounts(groups: dict) -> list[str]:
+    """Compile service groups into the same grants as existing saved projects."""
+    tools = []
+    for server, operations in groups.items():
+        if not isinstance(server, str) or not isinstance(operations, list):
+            raise ValueError("tools 须按服务名列出操作列表。")
+        for op in operations:
+            if (
+                server == "harness_control"
+                and isinstance(op, dict)
+                and set(op) == {"read"}
+            ):
+                targets = op["read"]
+                if (
+                    not isinstance(targets, list)
+                    or not targets
+                    or any(
+                        not isinstance(t, str) or t not in _READ_GRANTS for t in targets
+                    )
+                ):
+                    raise ValueError(
+                        "read 只接受 draft、source、input、receipt 中的读取目标。"
+                    )
+                tools.extend(_READ_GRANTS[t] for t in targets)
+            elif not isinstance(op, str) or "." in op:
+                raise ValueError(f"{server} 下应填写操作短名。")
+            elif server == "harness_control":
+                if op in _READ_GRANTS.values():
+                    raise ValueError(
+                        "请用 read: [draft, source] 等形式指定所需读取目标。"
+                    )
+                tools.append(op)
+            else:
+                tools.append(f"{server}.{op}")
+    return tools
+
+
 def _agent_file(folder: Path, name: str) -> Role:
     file = folder / "agents" / (safe_id(name) + ".yaml")
     if file.resolve() != file.absolute() or not file.is_file():
         raise ValueError(f"请提供本节点的 agents/{name}.yaml，不能使用符号链接")
-    agent = AgentFile.model_validate(_definition(file))
+    raw = _definition(file)
+    if isinstance(raw.get("tools"), dict):
+        raw["tools"] = _mounts(raw["tools"])
+    agent = AgentFile.model_validate(raw)
     controls = [tool for tool in agent.tools if "." not in tool]
     unknown = set(controls) - _CONTROLS
     if unknown or len(set(agent.tools)) != len(agent.tools):
@@ -284,7 +332,7 @@ class Catalog:
             self.tools.append(key)
         for key, file in discover("schemas", "*.json"):
             self.schemas[key] = load_schema(file)
-        shared = _prompt_file(roots[0])
+        shared = _prompt_file(roots[0] / "public")
         for key, file in discover("nodes", "*/node.yaml"):
             node = _node(file, shared)
             if key != node.id:

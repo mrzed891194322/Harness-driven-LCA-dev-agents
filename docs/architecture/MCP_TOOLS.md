@@ -16,18 +16,18 @@
 
 ## 挂载和可见范围
 
-内置工具在 `tools` 中写短名，外部操作写 `服务名.操作名`。同一工具的读取目标可独立挂载，避免为每个目标增加一个模型工具。未声明的操作不会通过岗位名、联系人或提示词获得。路径由工具和本轮工作区绑定，研究 Agent 没有原生 Bash 或任意文件访问。
+`tools` 的每个键是实际服务名，值是该成员可以调用的操作。`harness_control` 由宿主提供，业务服务如 `calculation` 从注册目录加载。旧版扁平列表仍可读取。同一工具的读取目标可独立挂载，避免为每个目标增加一个模型工具。未声明的操作不会通过岗位名、联系人或提示词获得。路径由工具和本轮工作区绑定，研究 Agent 没有原生 Bash 或任意文件访问。
 
 | 挂载项 | 可用范围 |
 |---|---|
-| `read` | 主稿。查结构、编辑、复核、校验、映射写入和交卷都需要读稿。 |
-| `read_source` | 本轮选中且已绑定的非 PDF 资料与用户注释。PDF 内容另挂 `file_reader` 的具体操作。 |
-| `read_input` | 已绑定的只读清单。仅在有此绑定时出现 `input` 参数。 |
-| `read_receipt` | 支持该功能的映射稿可按编号回读本轮回执。 |
+| `read: [draft]` | `read()` 访问主稿。查结构、编辑、复核、校验、映射写入和交卷都需要读稿。 |
+| `read: [source]` | `read(source="S1")` 读取本轮选中且已绑定的非 PDF 资料与用户注释。PDF 内容另挂 `file_reader` 的具体操作。 |
+| `read: [input]` | `read(input="inventory")` 读取已绑定的只读清单。仅在有此绑定时出现 `input` 参数。 |
+| `read: [receipt]` | 映射稿可用 `read(provider_receipt_id=…)` 或 `read(calculation_id=…)` 回读本轮回执。 |
 | `shared_read`、`shared_write` | 分别读、写本次协作的共享临时材料。 |
 | `send` | 只可发送给 `contacts` 中的成员。不会自行选择下一人。 |
 
-直读建行须有 `read_source`，复用清单建行须有 `read_input`。单独挂 `map_candidates` 只能加候选。通用 `edit` 允许改整稿，给需要狭窄写入范围的成员时应省略它。证据、复核记录与交卷校验仍独立生效。工具权限控制直接访问，已写入主稿的摘录、主动转发的消息及同事共享的材料可能包含原件信息。
+多个目标写在一起，例如 `read: [draft, source, input, receipt]`。直读建行须有 `source`，复用清单建行须有 `input`。单独挂 `map_candidates` 只能加候选。通用 `edit` 允许改整稿，给需要狭窄写入范围的成员时应省略它。证据、复核记录与交卷校验仍独立生效。工具权限控制直接访问，已写入主稿的摘录、主动转发的消息及同事共享的材料可能包含原件信息。
 
 ## 读取大清单
 
@@ -104,6 +104,10 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 ### 字段和计量核对
 
 `inspect_schema(field="...")` 从当前 Schema 查找声明位置，列出条件分支和数组模板。对数组使用路径、`[]` 或 `[*]` 可预览新增项。修改已有项仍需明确位置。紧凑映射首次操作可自动取得主稿修订，不会跳过并发检查。替换已有内容、通用编辑、正式复核或交付前需显式读取主稿。
+
+`map_candidates` 重复提交完全相同的内容不会产生新的主稿修订，调用仍检查交卷状态、归属和修订。选定供方的 `origin=tool` 记录只在 `ref` 填写回执编号，例如 `provider_aaaaaaaaaaaaaaaaaaaaaaaa`。解释放在 `reason`，不拼接到编号。编号必须与同一行 `adoption.provider_receipt_id` 及本轮真实回执一致。
+
+计入行声明 `fulfillment=included` 且回执的过程、技术或参考交换说明存在截断时，预检和交付记录在 `mapping_warnings` 给出 `scope_truncated`，列明行和截断字段。该提示不判定语义冲突，也不自动排除有证据的计入。需由 Agent 核实具体过程是否覆盖相关服务。
 
 已有行按明确 ID 或唯一绑定的 `inventory_id` 定位。无行时可直接回交回执。单个候选用 `map_candidates(id,receipt,reason)`。选择供方时用 `basis_quote` 引用计量依据，只有 `included` 用 `scope_quote` 引用覆盖依据。两者填原文短句，或用 `@flow_description`、`@process_description` 等相应字段引用完整短原文。长文本自行摘录。旧工具入参 `basis_field`、`scope_field` 已移除，历史稿仍按原结构读取。引用是否支持采用由作者负责。省略数据库状态时，仅对当前状态未知且通过本轮供方和计入检查的可用行推断服务可用。活动库身份另核。无数据应保留查证位置和缺口。
 

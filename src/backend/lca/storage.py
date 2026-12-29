@@ -311,6 +311,8 @@ class Project:
         revision: int,
         changes: list[Document],
         actor: str = "user",
+        *,
+        skip_unchanged: bool = False,
     ) -> Document:
         """Apply an all-or-nothing JSON Patch against the last seen revision."""
         if not isinstance(changes, list) or not changes:
@@ -348,6 +350,8 @@ class Project:
                         raise ValueError(
                             f"{key_ref[0]} 的 {key_ref[1]} 原值已记录。保留 raw，另写 correction。"
                         )
+            if skip_unchanged and updated == data:
+                return {"data": data, "revision": revision}
             state.update(revision=revision + 1, digest=_digest(updated))
             self._commit(
                 {

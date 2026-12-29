@@ -45,11 +45,17 @@ export function NodePath({ nodes }: { nodes: string[] }) {
   </div>;
 }
 
+export function ReadHint() {
+  const t = useText();
+  return <small>{t("read 用参数选择读取目标，inspect_schema 等工具单独调用。", "Arguments select what read retrieves. Tools such as inspect_schema are separate calls.")}</small>;
+}
+
 export function Roles({ node, preview = false }: { node: NodeSpec; preview?: boolean }) {
   const t = useText();
   return <section className="lca-stack">
     <h3>{node.title || node.id}</h3>
     {node.description && <p>{node.description}</p>}
+    <ReadHint/>
     {Object.entries(node.agents).map(([id, role]) => <details className="lca-detail" key={id}>
       <summary>
         <strong>{id}</strong>
@@ -59,7 +65,7 @@ export function Roles({ node, preview = false }: { node: NodeSpec; preview?: boo
       </summary>
       <dl className="lca-data">
         <dt>{t("可联系", "Contacts")}</dt><dd>{role.contacts?.join(" · ") || "—"}</dd>
-        <dt>{t("可用操作", "Available operations")}</dt><dd>{agentOperations(role, preview).join(" · ") || "—"}</dd>
+        <dt>{t("可用工具", "Available tools")}</dt><dd>{agentOperations(role, preview).join(" · ") || "—"}</dd>
       </dl>
       {(role.prompt || role.task) && <pre>{role.prompt || role.task}</pre>}
     </details>)}

@@ -1,6 +1,6 @@
 export type Source = { id: string; name: string; size: number; note: string };
 export type Role = {
-  controls?: string[] | null; actions?: string[]; tools: string[]; contacts: string[];
+  controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[];
   task?: string; prompt?: string; model?: string; write?: string[];
 };
 export type NodeSpec = {
@@ -81,9 +81,23 @@ export function planTitle(plan: Workflow) {
   return plan.id === plan.target || !plan.title || plan.title === plan.id ? plan.title || plan.id : plan.title + " · " + plan.id;
 }
 
+// Several grants share one read tool. Preview targets reflect the bound inputs.
+const readCalls = [
+  ["read", "draft", "read()"],
+  ["read_source", "source", "read(source=…)"],
+  ["read_input", "input", "read(input=…)"],
+  ["read_receipt", "receipt", "read(…_id=…)"],
+];
+
 export function agentOperations(role: Role, preview = false) {
-  const controls = preview ? role.actions ?? role.controls : role.controls ?? role.actions;
-  return [...new Set([...(controls ?? []), ...(role.tools ?? [])])];
+  const names = preview ? role.actions : role.controls ?? role.actions;
+  const tools = new Set([...(names ?? []), ...(role.tools ?? [])]);
+  const calls = readCalls.filter(([grant, target]) => preview
+    ? tools.has("read") && role.read_targets?.includes(target)
+    : role.controls?.includes(grant));
+  if (!calls.length) return [...tools];
+  for (const [grant] of readCalls) tools.delete(grant);
+  return [calls.map(([, , call]) => call).join(" / "), ...tools];
 }
 
 export function planNodes(catalog: Catalog, workflow: Workflow): NodeSpec[] {

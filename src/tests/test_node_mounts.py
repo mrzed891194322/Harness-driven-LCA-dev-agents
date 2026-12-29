@@ -30,7 +30,10 @@ def define(root, agents):
             }
         )
     )
-    (harness / "common.md").write_text((ROOT / "harness/common.md").read_text("utf8"))
+    (harness / "public").mkdir(exist_ok=True)
+    (harness / "public/common.md").write_text(
+        (ROOT / "harness/public/common.md").read_text("utf8")
+    )
     (folder / "common.md").write_text("节点共用说明")
     for name, role in agents.items():
         (folder / f"agents/{name}.yaml").write_text(
@@ -52,21 +55,22 @@ def define(root, agents):
     return folder
 
 
-@pytest.mark.parametrize(
-    "peers", [[], ["north"], ["north", "east"], ["north", "east", "west"]]
-)
+@pytest.mark.parametrize("peers", [[], ["north", "east"]])
 def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
     names = ["river", *peers]
-    agents = {
-        name: dict(
-            tools=["read", "send"], contacts=[other for other in names if other != name]
+    agents = {}
+    for name in names:
+        ops: list = [{"read": ["draft"]}, "send"]
+        if name == "river":
+            ops.append("edit")
+        if name == "north":
+            ops.append("review")
+        if name == names[-1]:
+            ops.append("deliver")
+        agents[name] = dict(
+            tools={"harness_control": ops},
+            contacts=[other for other in names if other != name],
         )
-        for name in names
-    }
-    agents["river"]["tools"].append("edit")
-    agents[names[-1]]["tools"].append("deliver")
-    if len(names) > 2:
-        agents["north"]["tools"].append("review")
     define(tmp_path, agents)
     project = Project(tmp_path, "case")
     plan = Plan(
@@ -88,7 +92,10 @@ def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
         assert "节点共用说明" in prompt and f"task-{name}" in prompt
         assert ("本轮限定" in prompt) == (name == "river")
         assert not {"write", "mapping_tools", "review", "shared_notes"} & set(role)
+        assert role["read_targets"] == ["draft"]
         assert ("send" in role["actions"]) == bool(peers)
+        assert ("review" in role["actions"]) == (name == "north")
+        assert prompt.count("直至无新异议") == 1
         assert ("deliver" in role["actions"]) == (name == names[-1])
     spec = dict(
         node,
@@ -132,7 +139,14 @@ def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
         (["read", "deliver", "edit", "bash"], "未知或重复"),
         (["read", "deliver", "edit", "map_select"], "mapping@4"),
         (["read", "deliver", "edit", "harness_control.edit"], "不能通过业务工具"),
-        (["read", "deliver", "edit", "edit"], "重复"),
+        (
+            {"harness_control": [{"read": ["draft", "other"]}, "edit", "deliver"]},
+            "读取目标",
+        ),
+        (
+            {"harness_control": [{"read": ["draft", "draft"]}, "edit", "deliver"]},
+            "重复",
+        ),
     ],
 )
 def test_invalid_grants_fail_before_launch(tmp_path, tools, problem):
@@ -214,6 +228,7 @@ def test_unusable_mapping_mount_is_caught_before_inference(tmp_path):
         tmp_path, node, Plan(workflow="mapping", input_kind="standard"), schema=schema
     )
     assert "map_record" in bound["agents"]["editor"]["actions"]
+    assert bound["agents"]["editor"]["read_targets"] == ["draft", "input"]
     assert "inspect_schema" not in _prompt(dict(bound, key="mapping"), "", "editor")
 
 

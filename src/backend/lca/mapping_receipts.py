@@ -15,6 +15,13 @@ from .cell_evidence import literal_key
 from .mapping import calculated_basis
 from .storage import Project, load_json, safe_id
 
+SCOPE_FIELDS = (
+    "process_description",
+    "reference_description",
+    "technology_description",
+)
+BASIS_FIELDS = ("flow_name", "flow_description", *SCOPE_FIELDS)
+
 
 def directory(project: Project, run: str) -> Path:
     return project._file(f"runs/{safe_id(run)}/providers")
@@ -48,14 +55,7 @@ def _quote_matches(quote, receipt, *, scope=False):
     text = " ".join(quote.split())
     return bool(text) and any(
         text in " ".join((receipt.get(field) or "").split())
-        for field in (
-            "flow_name",
-            "flow_description",
-            "process_description",
-            "reference_description",
-            "technology_description",
-        )
-        if not scope or field not in ("flow_name", "flow_description")
+        for field in (SCOPE_FIELDS if scope else BASIS_FIELDS)
     )
 
 
@@ -239,6 +239,7 @@ def collect(project, run, data, metadata, calculations_used, export):
 
     providers = {}
     accounting = []
+    scope_warnings = []
     inventory = metadata.get("inventory_rows", {})
     required_type = metadata.get("process_type")
     if basis := calculated_basis(data):
@@ -348,6 +349,16 @@ def collect(project, run, data, metadata, calculations_used, export):
                 "hold",
                 "有相关行和运输输入时，须确认区段互斥并注明依据，否则暂缓。",
             )
+        if adoption.get("fulfillment") == "included" and len(scope_warnings) < 10:
+            clipped = [k for k in SCOPE_FIELDS if record.get(k + "_truncated") is True]
+            if clipped:
+                scope_warnings.append(
+                    dict(
+                        code="scope_truncated",
+                        path=path + "/adoption/scope_quote",
+                        message=f"{row['id']} 的供方回执 {', '.join(clipped)} 已截断，请核实服务覆盖范围。",
+                    )
+                )
         amount = row.get("conversion", row)
         accounting.append(
             dict(
@@ -378,7 +389,9 @@ def collect(project, run, data, metadata, calculations_used, export):
                     )
     if not errors:
         if data["type"] == "mapping@4":
-            warnings = _source_reuse(data["data"]["items"], calculations_used)
+            warnings = scope_warnings + _source_reuse(
+                data["data"]["items"], calculations_used
+            )
             if warnings:
                 export["mapping_warnings"] = warnings
         export["accounting"] = accounting

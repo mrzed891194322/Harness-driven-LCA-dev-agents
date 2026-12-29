@@ -5,21 +5,20 @@ task: >-
   核对运输环节的证据，资料不全时说明缺口。库不符或不可达时如实说明，禁止导入或修改数据库。
 contacts: [editor, reviewer]
 tools:
-  - read
-  - read_source
-  - read_input
-  - read_receipt
-  - inspect_schema
-  - validate
-  - map_candidates
-  - shared_read
-  - shared_write
-  - send
-  - pause
-  - control_openlca.health_check
-  - control_openlca.query_descriptors
-  - control_openlca.query_descriptors_batch
-  - control_openlca.get_process_details
-  - control_openlca.get_flow_providers
-  - control_openlca.validate_providers_batch
-  - control_openlca.inspect_provider
+  harness_control:
+    - read: [draft, source, input, receipt]
+    - inspect_schema
+    - validate
+    - map_candidates
+    - shared_read
+    - shared_write
+    - send
+    - pause
+  control_openlca:
+    - health_check
+    - query_descriptors
+    - query_descriptors_batch
+    - get_process_details
+    - get_flow_providers
+    - validate_providers_batch
+    - inspect_provider

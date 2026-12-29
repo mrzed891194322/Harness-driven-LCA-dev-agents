@@ -8,7 +8,7 @@ import { apiFetch } from "../../lib/api";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
 import { agentOperations, type NodeSpec, type Plan } from "../../lib/workspace";
 import { useSettings } from "../settings/settings-context";
-import { message, Notice, request, send, useText } from "../workspace";
+import { message, Notice, ReadHint, request, send, useText } from "../workspace";
 
 type Props = { nodes: NodeSpec[]; plan: Plan; update: (values: Partial<Plan>) => void };
 type Models = { default_ref?: string; models?: ModelRow[] };
@@ -139,13 +139,14 @@ export function AgentOptions({ nodes, plan, update }: Props) {
           </div>
         </details>
         <details className="flow-block">
-          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("操作与联系人", "Operations and contacts")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
+          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("工具与联系人", "Tools and contacts")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
           <div className="flow-block-body">
             <h4>{t("可联系", "Contacts")}</h4>
             <ul className="flow-path-list">{selectedAgent.contacts?.length ?
               selectedAgent.contacts.map(contact => <li key={contact}><code className="flow-path-chip">{contact}</code></li>) :
               <li className="flow-empty">{t("无", "None")}</li>}</ul>
-            <h4>{t("可用操作", "Available operations")}</h4>
+            <h4>{t("可用工具", "Available tools")}</h4>
+            <ReadHint/>
             <ul className="flow-path-list">{operations.length ?
               operations.map(tool => <li key={tool}><code className="flow-path-chip">{tool}</code></li>) :
               <li className="flow-empty">{t("无", "None")}</li>}</ul>

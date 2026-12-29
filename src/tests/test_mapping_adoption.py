@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 
 import pytest
+from mcp.types import TextContent
 
 from backend.lca import calculations, mapping_receipts
 from backend.lca.control import Control
@@ -109,6 +110,7 @@ def calc(q=40, factor=0.25):
         ),
     )
     assert not response.is_error
+    assert isinstance(response.content[0], TextContent)
     return json.loads(response.content[0].text)
 
 
@@ -210,10 +212,13 @@ def test_provider_pair_and_definition_bound_to_real_response(sample, field, new)
 
 def test_current_run_only_and_no_manual_tool_reference(sample):
     control, doc, row, _ = sample
+    assert not control.validate(doc)
+    for wrong in ("provider was checked", "lookup: " + RID, "provider_" + "b" * 24):
+        row["trace"][1]["ref"] = wrong
+        assert control.validate(doc)[0]["code"] == "reference"
+    row["trace"][1]["ref"] = RID
     control.spec["run_id"] = "other"
     assert control.validate(doc)[0]["code"] == "provider"
-    row["trace"][1]["ref"] = "provider was checked"
-    assert control.validate(doc)[0]["code"] == "reference"
 
 
 @pytest.mark.parametrize(
@@ -311,5 +316,6 @@ def test_reuse_of_receipt_from_another_inventory_value_fails(sample):
             ],
         },
     )
+    assert isinstance(result.content[0], TextContent)
     convert(row, json.loads(result.content[0].text))
     assert control.validate(doc)[0]["code"] == "calculation"

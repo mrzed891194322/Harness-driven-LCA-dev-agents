@@ -43,7 +43,7 @@ npm run doctor
 | 入口 | 职责 |
 |---|---|
 | [nodes](harness/nodes) | 每个节点自带计划字段、输入、主稿类型、入口、公共提示及各 Agent 的配置 |
-| [公共提示](harness/common.md) | 全员共享的证据、协作和异常处理约定 |
+| [公共提示](harness/public/common.md) | 全员共享的证据、协作和异常处理约定 |
 | [schemas](harness/schemas) | 前景清单、映射和证据结构 |
 | [tools](harness/tools) | PDF 阅读、计算与换算、openLCA 查询 |
 | [backend/lca](src/backend/lca) | 装配、调度、Pi 权限、控制服务及版本 |
