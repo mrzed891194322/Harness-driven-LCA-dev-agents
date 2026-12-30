@@ -65,9 +65,14 @@ def _label(token: str) -> str:
 
 
 def conflict(
-    block: str, offset: int, unit: str | None, result_unit: str | None
+    block: str,
+    offset: int,
+    unit: str | None,
+    result_unit: str | None,
+    *,
+    direct_model: bool = False,
 ) -> str | None:
-    """Only compare known units of one family. A named factor can document a scenario."""
+    """Check literal units. A derived result may intentionally change dimensions."""
     if not unit or not (match := _TOKEN.match(block, offset)):
         return None
     raw = _label(match[1])
@@ -82,6 +87,14 @@ def conflict(
         target = _label(result_unit.strip())
         if target != raw and any({raw, target} <= group for group in _FAMILIES):
             return "所引单位未注明制式，勿直接套换算系数。请保留原写法，若有单独的试算依据，用具名输入记录系数、单位和出处。"
+    if (
+        direct_model
+        and raw not in _AMBIGUOUS
+        and declared not in _AMBIGUOUS
+        and any(declared in group for group in _FAMILIES)
+        and not any({raw, declared} <= group for group in _FAMILIES)
+    ):
+        return "原件与所填读数的量纲不同。请保留原单位，推算另附计算依据。"
     if declared == raw or not any({raw, declared} <= group for group in _FAMILIES):
         return None
     if raw in _AMBIGUOUS:

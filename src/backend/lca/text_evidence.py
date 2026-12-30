@@ -127,6 +127,8 @@ def _contains(
     claimed: str | int | float,
     unit: str | None = None,
     result_unit: str | None = None,
+    *,
+    direct_model: bool = False,
 ) -> bool:
     raw = str(claimed).strip()
     if not raw:
@@ -142,7 +144,9 @@ def _contains(
         for match in _NUMBER.finditer(block):
             if Decimal(match[0].replace("−", "-").replace(",", "")) != number:
                 continue
-            conflict = evidence_units.conflict(block, match.end(), unit, result_unit)
+            conflict = evidence_units.conflict(
+                block, match.end(), unit, result_unit, direct_model=direct_model
+            )
             if not conflict:
                 return True
         # The same number can legitimately occur in different contexts. Only
@@ -163,7 +167,9 @@ def line_locator(address):
     )
 
 
-def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
+def check_lines(
+    project: Project, metadata: dict, claims, *, direct_model=False
+) -> list[dict]:
     """Compare explicit line citations. Do not reinterpret page or record labels."""
     bound = {s["id"] for s in metadata.get("sources", [])}
     pending = defaultdict(list)
@@ -199,7 +205,13 @@ def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
                 block = _excerpt(lines, int(first), int(last or first))
                 if not isinstance(claim.value, str):
                     block = _numeric_block(block, columns)
-                if _contains(block, claim.value, claim.unit, claim.result_unit):
+                if _contains(
+                    block,
+                    claim.value,
+                    claim.unit,
+                    claim.result_unit,
+                    direct_model=direct_model,
+                ):
                     continue
                 msg = "所引行未见该原始读数或文字，请按原文片段定位，换算另记。"
             except _UnitConflict as exc:

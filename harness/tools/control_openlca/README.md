@@ -16,7 +16,7 @@
 | 操作 | 用途 |
 |---|---|
 | `health_check` | 检查 IPC 响应，另核实活动库名称、版本和系统模型 |
-| `query_descriptors` | 用名称片段检索实体 |
+| `query_descriptors` | 用名称片段检索实体，可按地区码精确过滤 |
 | `query_descriptors_batch` | 批量检索实体，最多 50 个关键词 |
 | `get_process_details` | 查询过程的地域、定量参考和项目归属 |
 | `get_flow_providers` | 按流查找供应过程，可按地域过滤 |
@@ -28,6 +28,10 @@
 | `read_system_result` | 按本轮回执编号分页读取明细 |
 
 ## 采用前如何核对
+
+单次检索供方用 `query_descriptors(entity_type="Process", search="名称片段", location="地区码")`。名称片段与地区码均忽略大小写。地区码按库内原值精确匹配，未知时留空。保留默认 `target_category`，该参数仅用于判断项目归属。用 `get_process_details(process_id)` 查参考流 ID，再核对供方与流的配对。
+
+MCP 默认每页最多 6 条，允许请求 1 至 200 条。长结果按候选记录分页，描述超过 200 字符时标注 `description_truncated`。按实际返回的 `next_offset` 续页。指定地区时，`name_matches` 为名称匹配数，`total_matches` 为地区过滤后的匹配数。地区缺失的条目不属于任何指定地区。
 
 1. 用 `health_check` 验证 IPC 响应。当前 IPC 客户端没有经核实的活动库标识，`database_identity.status` 返回 `unknown`。在 openLCA 中另行确认库名、版本和系统模型。不要把实体的 `library` 或 `version`、有效期和库版本混用。
 2. 按名称检索候选，用 `validate_providers_batch` 批量初筛。在准备采用某一组合时调用 `inspect_provider(process_id, flow_id)`。仅当过程、流、唯一的定量参考交换、供应方向、正有限参考量和单位均可核实时，才可取得配对回执。产品按输出核对，废物处理按输入核对。取不到证据或配对失败时保留缺口。

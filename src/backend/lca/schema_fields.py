@@ -349,6 +349,11 @@ def find_fields(schema: dict, field: str) -> dict:
 
 def preview(schema, doc, path, values=None):
     """Array shortcuts affect inspection only. Never turn an invalid edit into an append."""
+    # Accept shorthand only for inspection, never for editing.
+    if path == "/" and "" not in schema.get("properties", {}):
+        path = ""
+    if not path.startswith("/") and path.endswith("/-") and "/" not in path[:-2]:
+        path = "/" + path
     if not path.startswith("/"):
         path = path.replace("[*]", "[]")
         if path == "$":

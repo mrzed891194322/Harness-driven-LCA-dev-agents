@@ -9,10 +9,11 @@ import os
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from mcp.server import MCPServer
 from mcp_types import ToolAnnotations
+from pydantic import Field
 
 PROJECT_ROOT = next(
     parent
@@ -168,11 +169,9 @@ def health_check() -> dict[str, Any]:
 
 @mcp.tool(
     description=(
-        "Search descriptors in the active openLCA database and return names, UUIDs, "
-        "categories, outside_project (relative to target_category), and pagination "
-        "metadata. Results are paginated: no match on one page does not mean the "
-        "entity is absent. Optional timeout_sec (300-7200) sets the IPC session budget for "
-        "large databases."
+        "按名称片段 search 查库。查供方用 entity_type=Process，地区码单填 location，"
+        "留空 target_category。limit 是上限，续页传 offset=next_offset。"
+        "用 get_process_details(process_id) 核对参考流，再用 inspect_provider 查证。"
     ),
     annotations=READ_ONLY_ANNOTATIONS,
     structured_output=True,
@@ -194,13 +193,21 @@ def query_descriptors(
         "SocialIndicator",
     ],
     search: str = "",
-    limit: int = 50,
-    offset: int = 0,
+    limit: Annotated[int, Field(ge=1, le=readonly.MAX_QUERY_LIMIT)] = 6,
+    offset: Annotated[int, Field(ge=0)] = 0,
     target_category: str = "",
     timeout_sec: int | None = None,
+    location: Annotated[str, Field(description="库内地区码，忽略大小写精确匹配")] = "",
 ) -> dict[str, Any]:
     """Query entity descriptors by a case-insensitive name substring."""
     host, port = _endpoint_config()
+    try:
+        category = _target_category(target_category)
+    except ValueError:
+        return {
+            "ok": False,
+            "error": "请留空 target_category。地区码填 location，名称片段填 search。",
+        }
     return run_query_descriptors(
         host=host,
         port=port,
@@ -208,7 +215,9 @@ def query_descriptors(
         search=search,
         limit=limit,
         offset=offset,
-        target_category=_target_category(target_category),
+        target_category=category,
+        location=location,
+        compact=True,
     )
 
 

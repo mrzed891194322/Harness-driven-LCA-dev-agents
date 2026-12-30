@@ -75,6 +75,15 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 | `map_item` | 原有自定义作者默认保留组合入口。内置映射角色只看获准的简化操作。 |
 | `map_summary` | 由作者确认缺口、交付基准与查库状态。根据行决定及缺口整理完成情况。无数据须显式声明并提交证据。 |
 
+### 在 model@1 登记文本原件
+
+先传 `read({})` 核对主稿和计划，按实际编号用 `read({"source":"S1"})` 读文本。原件读取不授予主稿修订号。已有主稿及原件读取权、且原件编号无冲突时，建模主稿也接受 `source="model"`。分页的 `limit` 按字符计。取得修订号只代表成功访问该版本。
+
+- `edit(process=...)` 填 id、product、source、line、value、unit、final。工具绑定原件行号，为最终工序同步登记交付基准。厂内交接用 `edit(transfer=...)`，填 id、provider、process、source、line、value、unit。provider 是生产工序，process 是接收工序。
+- 外购品或送处理项用 `map_record` 填 id、flow、process、source、line、value、unit、reason。缺量时用 `unknown=true` 代替 value 和 unit。表格、多条观察或换算保留 observations 写法。直接环境流不挂供方。
+- `query_descriptors` 用 search 检索名称，可按 location 精确筛选地区。默认至多六项。按实际返回的 next_offset 续查，切换筛选条件时从头查。核实参考流、地区和边界后取得本轮回执。同单位、同交换类型且适用同一判断时，可给 `map_select` 传 ids 代替单个 id。每行独立校验，全部通过才保存。
+- 用 `map_summary()` 汇总，缺证传 gaps。回执可证明查询服务可用，库名和工作副本仍须独立核对。保留缺口时交付部分成果。完整建模前重读主稿，检查各工序本批用量、内部连接和重复项，再调用 `build_model()`。写入异常须核对创建记录。
+
 ### 从已有原件到供方量
 
 下列参数仅示范工具调用。实际 ID、单元格和判断取自本次原件及计划。

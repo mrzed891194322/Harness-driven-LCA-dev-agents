@@ -35,7 +35,8 @@ def _ipc(db):
 
 
 @pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
-def test_model_loopback(tmp_path, monkeypatch):
+@pytest.mark.parametrize("compact", [True, False])
+def test_model_loopback(tmp_path, monkeypatch, compact):
     db = ModelDB()
     job = _job(tmp_path, b"meter 10 kWh\nProduct 2 kg\n")
 
@@ -100,6 +101,47 @@ def test_model_loopback(tmp_path, monkeypatch):
         ("build_model", {}),
         ("deliver", {}),
     ]
+    if compact:
+        calls = [
+            ("read", {"source": "model"}),
+            ("read", {"source": "S1"}),
+            (
+                "edit",
+                dict(
+                    process=dict(
+                        id="p",
+                        product="Product",
+                        source="S1",
+                        line=2,
+                        value=2,
+                        unit="kg",
+                        final=True,
+                    )
+                ),
+            ),
+            (
+                "map_record",
+                dict(
+                    id="e",
+                    process="p",
+                    flow="power",
+                    source="S1",
+                    line=1,
+                    value=10,
+                    unit="kWh",
+                    reason="meter",
+                ),
+            ),
+            (
+                "mcp__control_openlca__inspect_provider",
+                dict(process_id=db.power["provider"], flow_id=db.power["flow_id"]),
+            ),
+            ("map_select", select),
+            ("map_summary", {}),
+            ("read", {}),
+            ("build_model", {}),
+            ("deliver", {}),
+        ]
     requests = []
     with _ipc(db) as ipc, _loopback(calls, requests) as model:
         _profiles(tmp_path, model)

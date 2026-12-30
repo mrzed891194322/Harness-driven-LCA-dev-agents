@@ -56,7 +56,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             unit=_TEXT,
             field={
                 **_TEXT,
-                "description": "直接用量为 quantity，其他观察用有意义的字段名。",
+                "description": "首个直接读数省略 field。单位只填 unit。辅助观察才填 field。",
             },
         ),
         required=["source"],
@@ -219,6 +219,38 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
         ),
     )
     tools["map_summary"] = legacy["map_summary"]
+    if not bound and "process" in props:
+        # Keep the original evidence form for sheets, conversions and multiple observations.
+        record = tools["map_record"][1]
+        record["required"].remove("observations")
+        record["properties"].update(
+            {
+                k: observation["properties"][k]
+                for k in ("source", "line", "value", "unit")
+            },
+            unknown={
+                "type": "boolean",
+                "description": "缺本批量时传 true，省略 value 和 unit。",
+            },
+        )
+        tools["map_record"] = (
+            "外购或废物逐行登记。直接填 process、source、line、value、unit。复杂来源单独用 observations。",
+            record,
+        )
+        selection = tools["map_select"][1]
+        selection["required"].remove("id")
+        selection["properties"]["ids"] = dict(
+            type="array",
+            items=_TEXT,
+            minItems=1,
+            maxItems=20,
+            uniqueItems=True,
+            description="同一供方、单位及选用理由的多行可用 ids 代替 id，逐行核验。",
+        )
+        tools["map_summary"] = (
+            "汇总并检查。一般传 {}，已核实的供方回执可确认查询服务可用。仍有缺口时传 gaps，禁止写库。",
+            tools["map_summary"][1],
+        )
     if bound:
         tools["map_summary"][1]["properties"].pop("reference_flow")
     return tools
@@ -554,6 +586,10 @@ def _summary(control, doc, args):
         and context.get("database_status") == "unknown"
     )
     if "database_status" in args:
+        if doc["type"] == "model@1" and ready and args["database_status"] == "unknown":
+            raise InvalidArguments(
+                "已有供方计入。请省略 database_status 由回执核对查询状态。若库不符，请先暂缓相应映射行。"
+            )
         context["database_status"] = args["database_status"]
     elif inferred:
         # Provisional only: validate() below reopens all selected receipts under
@@ -619,6 +655,10 @@ def _summary(control, doc, args):
             if "product_system" not in doc
             else "请核对本次建模回读和求解回执。"
         )
+    elif doc["type"] == "model@1":
+        result["next"] = (
+            "仍有缺口，不调用 build_model。核对主稿和 gaps 后交付已核实部分。"
+        )
     if compact:
         result["database_status"] = context.get("database_status", "unknown")
         if inferred:
@@ -650,17 +690,71 @@ def _receipt_quotes(choice, provider):
             )
         choice[field] = value
     if (choice["fulfillment"] == "included") != ("scope_quote" in choice):
-        raise InvalidArguments("仅 fulfillment=included 时必须传 scope_quote。")
+        raise InvalidArguments(
+            "included 需要 scope_quote，引用能证明覆盖的供方过程原文或 @process_description。"
+            if choice["fulfillment"] == "included"
+            else "仅 included 使用 scope_quote，当前请省略该参数。"
+        )
     if (choice["fulfillment"] == "separate") != ("covered_by" in choice):
         raise InvalidArguments(
             "仅 fulfillment=separate 时必须用 covered_by 指定负责补足服务的映射行 ID。"
         )
 
 
+def _record_args(args):
+    keys = {"source", "line", "value", "unit", "unknown"}
+    if keys.intersection(args):
+        if "observations" in args or "calculation_id" in args:
+            raise InvalidArguments("直接读数与 observations 或 calculation_id 请分开。")
+        required = {"source", "line", "process"}
+        unknown = args.get("unknown", False)
+        if unknown and {"value", "unit"}.intersection(args):
+            raise InvalidArguments("缺量行请省略 value 和 unit。")
+        if not unknown:
+            required.update(("value", "unit"))
+        if missing := sorted(required - args.keys()):
+            raise InvalidArguments(
+                "直接读数缺少 " + "、".join(missing) + "。缺量时用 unknown=true。"
+            )
+        obs = {k: v for k, v in args.items() if k in keys and k != "unknown"}
+        if unknown:
+            obs["field"] = "flow"
+        args = {k: v for k, v in args.items() if k not in keys}
+        args["observations"] = [obs]
+    for obs in args.get("observations", []):
+        if obs.get("unit") and obs.get("field") == obs["unit"]:
+            raise InvalidArguments(
+                "field 不能填单位。直接用量只传 source、line、value、unit，另填所属工序 process。"
+            )
+    return args
+
+
+def _select_rows(control, doc, args):
+    """One explicit decision, independent evidence per row and one atomic draft write."""
+    if {"id", "inventory_id", "conversion_id"}.intersection(args):
+        raise InvalidArguments("ids 与单行 id 或换算回执不可混用。")
+    ids = args["ids"]
+    rows = [r for r in doc["data"]["items"] if r.get("id") in ids]
+    if len(rows) != len(ids) or {r["id"] for r in rows} != set(ids):
+        raise InvalidArguments("请逐一核对 ids 中的已有映射行编号。")
+    if len({(r.get("unit"), r.get("exchange", "external")) for r in rows}) != 1:
+        raise InvalidArguments("不同单位或交换类型须分别选择供方。")
+    selection = {k: v for k, v in args.items() if k != "ids"}
+    results = []
+    for key in ids:
+        one = _compact(control, doc, "map_select", dict(selection, id=key))
+        if one.get("ok") is False:
+            return one
+        results.append(one)
+    return dict(rows=results)
+
+
 def _compact(control, doc, name, args):
     """Translate one explicit intent. Never manufacture a decision from an offer."""
     rows = doc["data"]["items"]
     if name == "map_record":
+        if doc["type"] == "model@1":
+            args = _record_args(args)
         if "id" not in args:
             args = {**args, "id": args["inventory_id"]}
         if args.get("inventory_id") and any(
@@ -674,6 +768,8 @@ def _compact(control, doc, name, args):
             raise ValueError("该编号已存在，换来源须明确 replace=true。")
         return _item(control, doc, args)
     if ("id" in args) == ("inventory_id" in args):
+        if name == "map_select" and doc["type"] == "model@1":
+            raise InvalidArguments("单行用 id，多行用 ids。只传已登记的映射行编号。")
         raise InvalidArguments(
             "请给出已有映射行 id，或复用输入时单独给出 inventory_id。"
         )
@@ -809,6 +905,10 @@ def write(control, name, args):
         result = _summary(control, doc, args)
     elif name == "map_item":
         result = _item(control, doc, args)
+    elif name == "map_select" and "ids" in args:
+        result = _select_rows(control, doc, args)
+        if result.get("ok") is False:
+            return result
     else:
         result = _compact(control, doc, name, args)
         if result.get("ok") is False:

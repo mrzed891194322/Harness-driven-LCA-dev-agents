@@ -42,18 +42,19 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         for s in source_catalog(spec)
         if sources or (pdf and s["id"] != (spec.get("annotations") or {}).get("id"))
     ]
+    model = "build_model" in (grants or ())
     context = {"主稿": spec["key"], "授权资料": catalog}
     prompt = []
-    if grants is None or "read" in grants:
+    if not model and (grants is None or "read" in grants):
         prompt.append(
             "用 read() 核对主稿，只有主稿接受 revision。可用 index=true 查行号、item_ids 取条目。"
         )
-    if grants is None or "inspect_schema" in grants:
+    if not model and (grants is None or "inspect_schema" in grants):
         prompt.append(
             "用 inspect_schema(field=字段名) 定位，inspect_schema(path=对象指针) 查看结构。"
         )
     can_edit = "edit" in grants if grants is not None else role.get("write")
-    if can_edit:
+    if can_edit and not model:
         prompt.append(
             "用 edit(path=对象指针,fields=字段值对象) 只改指定项，资料原件只读。"
         )
@@ -63,22 +64,31 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         prompt.append(
             "资料短编号如 S1，证据 ref 使用完整 id#定位。长结果按 next_offset 续读。"
         )
-        if sources:
+        if sources and not model:
             prompt.append(
                 "文本和办公文档用 read(source=短编号)，读取失败不能当作原文没有数据。"
             )
-        if "file_reader.pdf_read" in tools:
+        pdf_help = not model or any(
+            str(s.get("name", "")).lower().endswith(".pdf") for s in catalog
+        )
+        if pdf_help and "file_reader.pdf_read" in tools:
             prompt.append(
                 "PDF 用 file_reader.pdf_read(source=短编号,page=页码)，layout=true 核对表格。文字层可能缺少图内数据。"
             )
-        if "file_reader.pdf_search" in tools:
+        if pdf_help and "file_reader.pdf_search" in tools:
             prompt.append("pdf_search(source,query) 定位关键词。")
-        if "file_reader.pdf_render" in tools:
+        if pdf_help and "file_reader.pdf_render" in tools:
             prompt.append(
                 "图表先用 pdf_render(source,page) 确认子图和工况，小字用 region=[左,上,右,下] 局部放大，"
                 "坐标按可见整页左上角起算，范围 0 到 1。保留 region_ref。模型不能读图时注明页码与缺口，必要时请求人工补充。"
             )
     prompt.extend((json.dumps(context, ensure_ascii=False), message))
+    if model:
+        prompt.append(
+            '第一步 read {}，核对主稿 revision。计划已填。文本和办公文档另调 read {"source":"S1"}，按实际资料编号读取。'
+            if sources and catalog
+            else "核对主稿请调 read {}。"
+        )
     return "\n".join(prompt)
 
 

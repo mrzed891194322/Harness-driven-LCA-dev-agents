@@ -26,6 +26,9 @@ def _object(**properties):
 
 
 _TEXT = {"type": "string", "minLength": 1}
+_READ_DRAFT = (
+    "请先用 read() 读取当前工作稿。参数只传 {}，不要传 source、index 或 revision。"
+)
 _PAGE = {
     "offset": {"type": "integer", "minimum": 0},
     "limit": {"type": "integer", "minimum": 1, "maximum": 64000},
@@ -72,12 +75,21 @@ _READ_TARGETS = {
 }
 
 
-def _edit_options(role: dict, contract: str | None) -> dict:
+def _edit_options(spec: dict, role: dict, contract: str | None) -> dict:
     """Mount only operations allowed by the frozen output contract and role."""
     grants = set(role.get("controls") or ())
     tools = set(role.get("tools", ()))
     if not {"edit", "read", "read_source", "read_receipt"} <= grants:
         return {}
+    if contract == "model@1":
+        from . import model_edit
+
+        aliases = [
+            v
+            for i, s in enumerate(spec.get("sources", []), 1)
+            for v in (f"S{i}", s["id"])
+        ]
+        return model_edit.options(aliases) if aliases else {}
     if "calculation.evaluate" not in tools:
         return {}
     options = {}
@@ -92,6 +104,18 @@ def _edit_options(role: dict, contract: str | None) -> dict:
 
         options["system_result"] = solver_edit.schema()
     return options
+
+
+def _named_draft(spec, grants, aliases):
+    # A source identifier always wins. Neither a source-only role nor an
+    # unbound document may acquire the ability to read a draft this way.
+    return (
+        {"read", "read_source"} <= set(grants or ())
+        and spec.get("schema", {}).get("properties", {}).get("type", {}).get("const")
+        == "model@1"
+        and spec.get("key")
+        and spec["key"] not in aliases
+    )
 
 
 def descriptors(spec: dict, actor: str) -> dict:
@@ -113,7 +137,12 @@ def descriptors(spec: dict, actor: str) -> dict:
     # Advertise only the read targets actually bound for this task.
     targets = {}
     if aliases and allowed("read_source"):
-        targets["source"] = {**_choice(aliases), "description": "原件编号，如 S1。"}
+        sources = aliases
+        hint = "原件编号，如 S1。读主稿只传空对象 {}。"
+        if _named_draft(spec, grants, aliases):
+            sources = [*aliases, spec["key"]]
+            hint = f"原件如 S1。读主稿只传空对象 {{}}，也可指定 {spec['key']}。"
+        targets["source"] = {**_choice(sources), "description": hint}
     if spec.get("inputs") and allowed("read_input"):
         targets["input"] = {
             **_choice(list(spec["inputs"])),
@@ -196,10 +225,12 @@ def descriptors(spec: dict, actor: str) -> dict:
                 tools["map_summary"][1]["properties"].pop("reference_flow", None)
     if allowed("edit", role.get("write")):
         options = _edit_options(
-            role, type_rule.get("const") if isinstance(type_rule, dict) else None
+            spec, role, type_rule.get("const") if isinstance(type_rule, dict) else None
         )
         hint = "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。"
-        if options:
+        if "process" in options:
+            hint = "文本工序用 process，厂内流转用 transfer。外购、废物用 map_record。其他资料或修订用 path 和 fields 或 changes。"
+        elif options:
             hint += "也可单独传 " + " 或 ".join(options) + "，自动填写结果和计算依据。"
         tools["edit"] = (
             hint,
@@ -378,7 +409,12 @@ class Control:
             if name not in self.tools:
                 return self.denied()
             if name == "edit":
-                special = {"system_result", "factor_analysis"} & args.keys()
+                special = {
+                    "system_result",
+                    "factor_analysis",
+                    "process",
+                    "transfer",
+                } & args.keys()
                 if not special <= self.tools[name]["inputSchema"]["properties"].keys():
                     return self.denied()
                 if special and len(args) != 1:
@@ -456,6 +492,15 @@ class Control:
         return result
 
     def _read(self, args: dict) -> dict:
+        if "source" in args and args["source"] == self.spec["key"]:
+            grants = self.spec["agents"][self.actor].get("controls")
+            aliases = [
+                v for s in source_catalog(self.spec) for v in (s["alias"], s["id"])
+            ]
+            if _named_draft(self.spec, grants, aliases):
+                if set(args) & {"input", "calculation_id", "provider_receipt_id"}:
+                    raise ValueError("主稿与输入、回执请分开读。")
+                args = {k: v for k, v in args.items() if k != "source"}
         # Frozen inputs do not have a draft revision. Never let this read
         # grant write access to the current revision, even if a client sends one.
         if {"source", "input", "provider_receipt_id", "calculation_id"}.intersection(
@@ -483,7 +528,9 @@ class Control:
             raise ValueError("每次读取请选择一个输入或一个资料。")
         if "source" in args:
             if set(args) - {"source", "offset", "limit"}:
-                raise ValueError("资料读取只接受 source、offset、limit。")
+                raise ValueError(
+                    "资料读取只接受 source、offset、limit。请去掉 index 和 item_ids。"
+                )
             for entry, src in zip(
                 source_catalog(self.spec), readable_sources(self.spec), strict=True
             ):
@@ -498,7 +545,16 @@ class Control:
                     raise ValueError("资料不在本次工作区")
             from .sources import read_source
 
-            return read_source(source, args.get("offset", 0), args.get("limit", 16000))
+            result = read_source(
+                source, args.get("offset", 0), args.get("limit", 16000)
+            )
+            if (
+                "build_model" in self.tools
+                and (self.revision is None or self.implicit_read)
+                and fits({**result, "next": _READ_DRAFT})
+            ):
+                result["next"] = _READ_DRAFT
+            return result
         if "input" in args:
             if args["input"] not in self.spec["inputs"]:
                 raise ValueError("只读输入无需 revision，请使用本轮已绑定的输入名。")
@@ -515,6 +571,14 @@ class Control:
         result = document(
             current["data"], args, revision=revision, schema=self.spec["schema"]
         )
+        if (
+            "build_model" in self.tools
+            and result.get("has_more")
+            and args.get("limit", 16000) < 100
+        ):
+            cue = "limit 按字符计。读主稿请传 {}，长稿按 next_offset 续读。"
+            if fits({**result, "next": cue}):
+                result["next"] = cue
         self.revision = revision
         self.implicit_read = False
         return result
@@ -528,9 +592,7 @@ class Control:
         if name == "read":
             return self._read(args)
         if self.implicit_read and name in {"edit", "review", "deliver"}:
-            raise ValueError(
-                "前序操作由工具自动读取。通用编辑、复核或交卷前请用 read() 核对主稿。"
-            )
+            raise ValueError("前序操作由工具自动读取。" + _READ_DRAFT)
         if name == "inspect_schema":
             if "field" in args:
                 from .schema_fields import find_fields
@@ -546,12 +608,26 @@ class Control:
                 from .schema_fields import preview
 
                 current = self.project.read(key)
-                info = preview(
-                    self.spec["schema"],
-                    current["data"],
-                    args["path"],
-                    args.get("values"),
-                )
+                path = args["path"]
+                if "build_model" in self.tools:
+                    from .model_edit import inspect_path
+
+                    path, guide = inspect_path(self.spec, args)
+                    if guide:
+                        return document(guide, args, field="schema")
+                try:
+                    info = preview(
+                        self.spec["schema"],
+                        current["data"],
+                        path,
+                        args.get("values"),
+                    )
+                except ValueError as exc:
+                    if "build_model" not in self.tools:
+                        raise
+                    raise ValueError(
+                        f"{exc} 计划字段在 context，已填写。可用 inspect_schema(field='字段名')。工序用 edit(process=...)，外购用 map_record。"
+                    ) from exc
                 info["writable"] = "edit" in self.tools and not info["readOnly"]
                 return document(
                     info, args, field="schema", revision=current["revision"]
@@ -564,6 +640,20 @@ class Control:
             current = self.project.read(key)
             errors = self.validate(current["data"], mapping_export=details)
             result = {"ok": True, "valid": not errors, "errors": errors}
+            if errors and "build_model" in self.tools:
+                doc = current["data"]
+                if self.revision is None or self.implicit_read:
+                    result["next"] = _READ_DRAFT
+                elif not doc.get("processes"):
+                    result["next"] = (
+                        "先核对工序和本批产出。文本用 edit(process=...)，外购另用 map_record。"
+                    )
+                elif doc.get("coverage") == "complete" and not doc.get(
+                    "product_system"
+                ):
+                    result["next"] = (
+                        "完整交付需要工具回执。核对工序和用量后调用 build_model，不要手填求解结果。"
+                    )
             if "deliver" in self.tools:
                 reviews = self.project.reviews(owner)
                 if reviews and reviews[-1]["revision"] != current["revision"]:
@@ -579,7 +669,7 @@ class Control:
             return mapping_actions.write(self, name, args)
         if name == "edit":
             if self.revision is None:
-                raise ValueError("请先用 read() 读取当前工作稿。")
+                raise ValueError(_READ_DRAFT)
             if set(args) == {"factor_analysis"}:
                 from . import factor_edit
 
@@ -588,8 +678,17 @@ class Control:
                 from . import solver_edit
 
                 return solver_edit.write(self, args["system_result"])
-            if set(args) == {"path", "fields"}:
+            if set(args) in ({"process"}, {"transfer"}):
+                from . import model_edit
+
+                patch = model_edit.plan(self, args)
+            elif set(args) == {"path", "fields"}:
                 from .schema_fields import changes, object_path
+
+                if "build_model" in self.tools:
+                    from .model_edit import check_fields
+
+                    check_fields(self, args["path"], args["fields"])
 
                 patch = changes(
                     self.spec["schema"],
@@ -645,7 +744,7 @@ class Control:
             revision = self.spec.get("delivery_revision")
         if name == "deliver":
             if revision is None:
-                raise ValueError("请先用 read() 读取当前工作稿。")
+                raise ValueError(_READ_DRAFT)
             records = {}
             mapping_export = {}
             receipt = self.project.deliver(

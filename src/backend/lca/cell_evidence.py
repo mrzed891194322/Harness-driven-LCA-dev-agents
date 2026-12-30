@@ -202,7 +202,12 @@ def read_cell(
 
 def check_cells(project: Project, data: dict, metadata: dict) -> list[dict]:
     """Run after output structure and binding checks. Never read archived originals."""
-    return _check_claims(project, metadata, list(_claims(data)))
+    return _check_claims(
+        project,
+        metadata,
+        list(_claims(data)),
+        direct_model=data.get("type") == "model@1",
+    )
 
 
 def check_calculation_inputs(
@@ -222,13 +227,15 @@ def check_calculation_inputs(
     return _check_claims(project, metadata, claims)
 
 
-def _check_claims(project, metadata, claims):
+def _check_claims(project, metadata, claims, *, direct_model=False):
     if not project.workspace:
         return []
     available = {s["id"] for s in metadata.get("sources", [])}
     allowed = set(metadata.get("source_ids", available))
     pending = {}
-    errors = text_evidence.check_lines(project, metadata, claims)
+    errors = text_evidence.check_lines(
+        project, metadata, claims, direct_model=direct_model
+    )
 
     def reject(claim, message):
         if len(errors) < 40:

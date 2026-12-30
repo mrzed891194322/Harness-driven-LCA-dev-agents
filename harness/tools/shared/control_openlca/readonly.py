@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from typing import Any
 
@@ -35,9 +36,7 @@ DEFAULT_QUERY_LIMIT = 50
 MAX_QUERY_LIMIT = 200
 
 
-def category_outside_project(
-    category: str | None, target_category: str
-) -> bool:
+def category_outside_project(category: str | None, target_category: str) -> bool:
     """True when entity category is empty or outside the project target tree."""
     target = target_category.strip()
     if not target:
@@ -161,9 +160,14 @@ def query_descriptors(
     limit: int = DEFAULT_QUERY_LIMIT,
     offset: int = 0,
     target_category: str = "",
+    location: str = "",
+    *,
+    compact: bool = False,
 ) -> dict[str, Any]:
-    """Query and paginate descriptors from the active openLCA database."""
+    """Filter names and optional exact location codes before paging."""
     model_type = _validate_query(entity_type, search, limit, offset)
+    if not isinstance(location, str):
+        raise ValueError("location must be a string")
     endpoint = build_endpoint(host, port)
     client = None
     try:
@@ -178,20 +182,41 @@ def query_descriptors(
 
     search_text = search.strip()
     search_key = search_text.casefold()
-    matches = [
+    by_name = [
         descriptor
         for descriptor in descriptors
         if search_key in str(getattr(descriptor, "name", "") or "").casefold()
     ]
-    page = matches[offset : offset + limit]
+    location = location.strip()
+    key = location.casefold()
+    matches = by_name
+    if key:
+        matches = [
+            d
+            for d in by_name
+            if str(getattr(d, "location", "") or "").strip().casefold() == key
+        ]
     category_scope = target_category.strip()
-    items = [
-        _with_outside_project(_descriptor_to_dict(entity_type, descriptor), category_scope)
-        for descriptor in page
-    ]
+    items = []
+    # Pi truncates large tool responses mid-JSON. Return complete candidates
+    # and use the actual number returned as the next cursor, even for limit=200.
+    remaining = 4000
+    for descriptor in matches[offset : offset + limit]:
+        item = _with_outside_project(
+            _descriptor_to_dict(entity_type, descriptor), category_scope
+        )
+        if compact:
+            description = item["description"] or ""
+            if len(description) > 200:
+                item["description"] = description[:200]
+                item["description_truncated"] = True
+            remaining -= len(json.dumps(item, ensure_ascii=False, indent=2).encode())
+            if items and remaining < 0:
+                break
+        items.append(item)
     next_offset = offset + len(items)
     has_more = next_offset < len(matches)
-    return {
+    result = {
         "ok": True,
         "endpoint": endpoint,
         "entity_type": entity_type,
@@ -206,6 +231,19 @@ def query_descriptors(
         "next_offset": next_offset if has_more else None,
         "items": items,
     }
+    if location:
+        result["location"] = location
+        result["name_matches"] = len(by_name)
+    if compact:
+        if location and by_name and not matches:
+            result["hint"] = (
+                "名称有匹配，地区不符或缺失。去掉 location 查看库内地区码。"
+            )
+        elif has_more:
+            result["hint"] = (
+                f"可用 location 筛选地区，或保持查询条件并传 offset={next_offset} 续页。"
+            )
+    return result
 
 
 def get_process_details(
@@ -426,7 +464,9 @@ def validate_providers_batch(host, port, requirements, target_category: str = ""
             )
             expected = str(item.get("expected_geography") or "").casefold()
             process_payload = (
-                _with_outside_project(_process_to_dict(process), target_category.strip())
+                _with_outside_project(
+                    _process_to_dict(process), target_category.strip()
+                )
                 if process is not None
                 else None
             )
