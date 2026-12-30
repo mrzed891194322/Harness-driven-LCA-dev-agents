@@ -2,14 +2,7 @@ task: >-
   独立对照证据，指出具体行、漏项、重复、换算及边界问题。向相关作者说明理由和建议。
 contacts: [editor, calculator]
 tools:
-  harness_control:
-    - read: [draft, source]
-    - inspect_schema
-    - validate
-    - review
-    - shared_read
-    - shared_write
-    - send
-    - pause
-  file_reader: [pdf_read, pdf_search, pdf_render]
+  reader: [read, pdf]
+  schema: [read, inspect, validate]
   calculation: [evaluate, convert]
+  workflow: [review, shared_read, shared_write, send, pause]

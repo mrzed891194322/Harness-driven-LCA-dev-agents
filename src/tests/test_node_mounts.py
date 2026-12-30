@@ -248,3 +248,96 @@ def test_old_plan_cannot_hide_another_node(tmp_path):
     )
     with pytest.raises(ValueError, match="冲突"):
         Catalog(tmp_path)
+
+
+def test_three_public_nodes_share_the_same_group_names_and_selective_grants():
+    from backend.lca import tool_groups
+
+    catalog = Catalog(ROOT)
+    active = catalog.public()["nodes"]
+    assert {node["id"] for node in active} == {"foreground", "model", "impact_analysis"}
+    groups = set()
+    for node in active:
+        key = node["id"]
+        assigned = _assignment(
+            ROOT,
+            catalog.nodes[key],
+            Plan(workflow=key),
+            schema=catalog.schemas[key],
+            sources=[dict(id="source-a")],
+        )
+        for actor, role in assigned["agents"].items():
+            operations = role["operations"]
+            assert len(operations) == len(set(operations))
+            assert "reader.read" in operations and "schema.read" in operations
+            assert not any(
+                t in role["prompt"]
+                for t in ("harness_control", "map_record", "file_reader", "map_select")
+            )
+            assert ("workflow.deliver" in operations) == (
+                actor == assigned["delivery"]["by"]
+            )
+            assert ("openlca.build_model" in operations) == (
+                key == "model" and actor == "editor"
+            )
+            groups.update(op.split(".")[0] for op in operations)
+    assert groups == {
+        "reader",
+        "schema",
+        "workflow",
+        "calculation",
+        "mapping",
+        "openlca",
+    }
+    for invalid in (
+        {"reader": ["pdf"]},
+        {"schema": ["map_record"]},
+        {"file_reader": ["read"], "reader": ["read"]},
+    ):
+        with pytest.raises(ValueError):
+            tool_groups.compile_groups(invalid)
+
+
+def test_grouped_reader_is_bound_once_and_does_not_grant_draft_access():
+    from backend.lca import tool_groups
+
+    role = dict(controls=["read_source"], tools=[], grouped=True)
+    spec = dict(
+        agents={"r": role}, delivery={"by": "writer"}, sources=[dict(id="source-a")]
+    )
+    tools = descriptors(spec, "r")
+    assert tool_groups.offered_controls(role, tools) == {}
+    assert tool_groups.routes(role, tools) == {"file_reader.read": "reader.read"}
+    spec["sources"] = []
+    assert not tool_groups.routes(role, descriptors(spec, "r"))
+    role["controls"] = ["read_receipt"]
+    tools = descriptors(spec, "r")
+    read = tool_groups.offered_controls(role, tools)["read"]
+    assert (
+        "主稿" not in read["description"]
+        and "source" not in read["inputSchema"]["properties"]
+    )
+
+
+def test_feedback_only_rewrites_help_and_limits_failures():
+    from backend.lca.tool_groups import feedback, hint
+
+    assert (
+        hint("请 read()，再尝试 map_record。")
+        == "请 schema.read()，再尝试 mapping.record。"
+    )
+    assert (
+        hint("schema.read() mapping.record 记录") == "schema.read() mapping.record 记录"
+    )
+    denied = Control.denied()
+    assert feedback("read", denied) == denied
+    rows = [dict(path=f"/{i}", message="请核对单位。") for i in range(9)]
+    result = feedback(
+        "validate", dict(ok=True, valid=False, errors=rows, data={"next": "map_record"})
+    )
+    assert (
+        len(result["errors"]) == 3
+        and result["error_count"] == 9
+        and "/0" in result["tips"]
+    )
+    assert result["data"]["next"] == "map_record"

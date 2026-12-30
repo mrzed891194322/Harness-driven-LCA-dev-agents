@@ -1,15 +1,8 @@
-task: >-
-  核对计量基准和单位，在同一清单中补充换算式、输入引用及结果，缺少参数时标记未知。
+task: |-
+  核对计量基准和单位，用 calculation.evaluate 或 calculation.convert 计算，按回执补全清单。缺参数时保留未知。
 contacts: [editor, reviewer]
 tools:
-  harness_control:
-    - read: [draft, source, receipt]
-    - inspect_schema
-    - validate
-    - edit
-    - shared_read
-    - shared_write
-    - send
-    - pause
-  file_reader: [pdf_read, pdf_search, pdf_render]
+  reader: [read, pdf]
+  schema: [read, receipt, inspect, validate, edit]
   calculation: [evaluate, convert]
+  workflow: [shared_read, shared_write, send, pause]

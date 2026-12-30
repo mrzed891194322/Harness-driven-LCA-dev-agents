@@ -122,6 +122,11 @@ function validationDiagnostic(text: string): string {
   if (!text.startsWith("Validation failed for tool ")) return text;
   // Keep one field path only, never echo a submitted value or the argument block.
   const field = /^\s*- ([a-zA-Z_][\w.]{0,79}):/m.exec(text.split("\n\n", 1)[0])?.[1];
+  const first = text.split("\n\n", 1)[0];
+  const missing = /required property ['"]([a-zA-Z_]\w{0,60})['"]/.exec(first)?.[1];
+  if (missing) return `请补填 ${missing}。`;
+  const expected = /must be (integer|object|array|boolean|string|number)\b/.exec(first)?.[1];
+  if (field && expected) return `${field} 请传 ${expected}。`;
   return field ? `${field} 参数不符合工具定义。` : "参数不符合工具定义。";
 }
 
@@ -129,7 +134,9 @@ function validationDiagnostic(text: string): string {
 export function modelDiagnostic(text: string): string {
   const result = parseAuditText(text);
   if (result && typeof result === "object" && "error" in result && typeof result.error === "string") {
-    return result.error;
+    if ("code" in result && result.code === "permission_denied") return "当前角色无权限。";
+    const tip = "tips" in result && typeof result.tips === "string" ? result.tips.slice(0, 160) : "";
+    return tip && !result.error.includes(tip) ? result.error + " " + tip : result.error;
   }
   return validationDiagnostic(text);
 }

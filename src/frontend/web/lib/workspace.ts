@@ -1,6 +1,6 @@
 export type Source = { id: string; name: string; size: number; note: string };
 export type Role = {
-  controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[];
+  operations?: string[]; controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[];
   task?: string; prompt?: string; model?: string; write?: string[];
 };
 export type NodeSpec = {
@@ -174,6 +174,7 @@ const readCalls = [
 ];
 
 export function agentOperations(role: Role, preview = false) {
+  if (role.operations) return role.operations;
   const names = preview ? role.actions : role.controls ?? role.actions;
   const tools = new Set([...(names ?? []), ...(role.tools ?? [])]);
   const calls = readCalls.filter(([grant, target]) => preview

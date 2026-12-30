@@ -1,37 +1,46 @@
 # 角色如何获得操作
 
-## 控制服务
+## 三个研究节点使用同一套名称
 
-`src/backend/lca/control.py` 按角色生成 `harness_control` 的操作和参数约束。项目 ID、节点、身份、主文件和最近读取的修订由服务绑定。模型不能通过工具参数改写这些权限。
+节点配置、岗位提示和工作区预览都按用途显示 `分组.操作`。Pi 在 MCP 协议中使用 `mcp__分组__操作`。不要授权整个工具组。工具未挂载时，提示词、交接或重连都不能增加操作权限。
 
-| 操作 | 用途 |
-|---|---|
-| `read()` | 读取主文件。用 `source` 读取本轮非 PDF 资料，用 `input` 读取已绑定的只读输入。 |
-| `inspect_schema()`、`validate()` | 查看类型或主动预检。预检没有正式接收效力。 |
-| `edit(changes)` | 授权写者执行 JSON Patch 的 add、replace、remove。空路径允许替换整份 JSON 对象。 |
-| `build_model()` | [建模与基准计算](ARTIFACTS.md#建模与基准计算)。仅授权的建模者能用。服务依据本轮稿件和本机授权创建对象，不接受外部指定的对象、路径或求解结果。 |
-| `review(verdict, note, item_ids?)` | 仅授权复核者可以登记意见，绑定最近读取的主稿修订。 |
-| `send(to, message)` | 联系许可范围内的同事。成功后结束本回合。 |
-| `pause(reason)` | 描述缺项并等待补料。再次启动时沿用已回存的稿件。 |
-| `deliver(unreviewed_reason?)` | 仅本节点交卷人可以发起。主动交接后修订未变，允许交卷人直接提交自己已核对的稿件。已复核后改稿，须再次复核或显式填写不再复核的理由。未送审时无需理由。拒收后可自行修正、联系他人或请求补充。 |
+| 工具组 | 使用方式 | 权限边界 |
+|---|---|---|
+| `reader` 读取原件 | `read(source="S1")` 自动判断文本、表格、Office 和 PDF。PDF 分页、检索、看图都在这里 | 只读本次绑定副本。PDF 另需 `pdf` 授权，图片需要模型支持 |
+| `schema` 主稿与证据 | `read()` 读主稿，按回执编号读证据。`inspect` 查字段，`edit` 填稿，`validate` 预检 | `receipt` 只增加回执读取权。主稿修订与角色绑定。预检不会交卷 |
+| `mapping` 映射判断 | `record` 登记用量，`candidates` 补备选，`select` 选择，`defer` 暂缓，`summary` 管理人工缺口 | 操作当前稿，不修改数据库。候选登记不等于选定 |
+| `openlca` 数据库和求解 | `query_descriptors` 查找，`inspect_provider` 核实供方，`build_model` 实建并计算，系统分析用 `inspect_system`、`solve_system` 等 | 逐项授权。写库必须有已确认的本机工作副本和完整证据。中断后先查记录 |
+| `calculation` 数值计算 | `evaluate` 算式，`convert` 同量纲换算 | 签发本轮计算回执，不代替专业判断 |
+| `workflow` 协作与提交 | `shared_write`、`shared_read` 共享临时材料，`send` 交接，`review` 复核，`pause` 暂停，`deliver` 交卷 | 只联系本岗位获准的成员，复核对应实读修订，只有交卷人可正式提交 |
 
-## 挂载和可见范围
+按需挂载。例如一名只读复核员可用以下配置。
 
-`tools` 的每个键是实际服务名，值是该成员可以调用的操作。`harness_control` 由宿主提供，业务服务如 `calculation` 从注册目录加载。旧版扁平列表仍可读取。同一工具的读取目标可独立挂载，避免为每个目标增加一个模型工具。未声明的操作不会通过岗位名、联系人或提示词获得。路径由工具和本轮工作区绑定，研究 Agent 没有原生 Bash 或任意文件访问。
+```yaml
+tools:
+  reader: [read, pdf]
+  schema: [read, receipt, inspect, validate]
+  workflow: [review, send, pause]
+```
 
-| 挂载项 | 可用范围 |
-|---|---|
-| `read: [draft]` | `read()` 访问主稿。查结构、编辑、复核、校验、映射写入和交卷都需要读稿。 |
-| `read: [source]` | `read(source="S1")` 读取本轮选中且已绑定的非 PDF 资料与用户注释。PDF 内容另挂 `file_reader` 的具体操作。 |
-| `read: [receipt]` | 获准角色可用 `read(provider_receipt_id=…)` 或 `read(calculation_id=…)` 回读本轮回执。 |
-| `shared_read`、`shared_write` | 分别读、写本次协作的共享临时材料。 |
-| `send` | 只可发送给 `contacts` 中的成员。不会自行选择下一人。 |
+`pdf` 和 `receipt` 是授权项，不新增同名调用。未选原件时不挂载阅读器。没有 PDF 时不向模型展示页码等选项。主稿不接收原件参数。原件引用使用正式编号，快捷输入可传短编号，实际写入时展开。
 
-多个目标写在一起，例如 `read: [draft, source, receipt]`。直读建行须有 `source`。单独挂 `map_candidates` 只能加候选。通用 `edit` 允许改整稿，给需要狭窄写入范围的成员时应省略它。证据、复核记录与交卷校验仍独立生效。工具权限控制直接访问，已写入主稿的摘录、主动转发的消息及同事共享的材料可能包含原件信息。
+## 常用操作
+
+- 前景清单直接读数用 `schema.edit(items=[…])`，一次最多 20 行。每行给 id、flow、process、scenario、kind、basis、ref、value、unit，普通流另给 direction、exchange。工具填入原值、来源、作者与采用量。文本行、工作表单元格、Word 或 PPT 段落需要能核对原值。PDF、推算、未知、修正和已有行修改使用完整行。顶层字段用空 path 与 fields。
+- 建模用 `schema.edit(process=…)` 或 `schema.edit(transfer=…)`。查库用 `openlca.inspect_provider(process_id=…)`，工具查唯一的定量参考。另传 flow_id 时必须一致。角色判断供方用途和适用边界，同单位直接匹配可引用未截断的参考流名，覆盖范围仍需独立依据。计划明确限制所有供方时，可设置 provider_name_prefix 和 provider_location。留空时由研究者核对适用性。
+- `mapping.record` 可单行或传 rows 批量登记。拥有选择权且同一供方、单位与边界判断适用时可附 choice 一并选择。不同判断分开登记。幂等重放不会重复写入。具备汇总权限时自动更新行缺口，人工缺口单独保留。核稿后用 `openlca.build_model()` 进行回读和基准求解。
+- 分析时用 `schema.edit(factor_analysis=…)` 从直接因子推算贡献和独立情景，或用 `schema.edit(system_result=…)` 采用本轮实际求解回执。缺项保留原因。引用其他项目的结果时按普通资料处理。
+- 错误先指出字段或缺口，返回可采取的动作。拒权只显示“当前角色无权限。”。不追加自动派工、无依据的代选或写库重试。
+
+## 服务与兼容
+
+`src/backend/lca/tool_groups.py` 将岗位配置编译为原有的细粒度授权。共享控制进程继续持有主稿修订、交接与提交状态。统一原件阅读由 file_reader 执行，openLCA 查询和求解由 control_openlca 执行。建模写入仍由控制进程绑定当前稿和本机授权，不能通过参数选择目录或冒用身份。个人 MCP 沿用服务名。旧配置与冻结会话继续识别原名，同一岗位不混用两种写法。
+
+下文保留底层服务与历史参数名，供维护旧项目和核查回执。当前岗位示例见[建模编辑者](../../harness/nodes/model/agents/editor.yaml)。
 
 ## 读取大清单
 
-`read()` 读主稿，`read(source="S1")` 读取所选原件。两者分开调用。已导出的清单也作为原件读取。
+`schema.read()` 读主稿，`reader.read(source="S1")` 读取所选原件。两者分开调用。已导出的清单也作为原件读取。
 
 小稿件以 `data` 返回。大稿件改为 JSON 字符串分页。用 `read(index=true)` 查行 ID，再用 `read(item_ids=["I1"])` 取条目。清单索引和指定行也可能需要续读。
 

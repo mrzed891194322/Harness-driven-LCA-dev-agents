@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from harness.tools._adapter import load_plugin
 
+from . import tool_groups
 from .contracts import check_shape, validate_index
 from .mapping import validate_mapping
 from .storage import safe_id
@@ -32,6 +33,7 @@ class AgentFile(Definition):
 
 
 class Role(AgentFile):
+    grouped: bool = False
     tools: list[str] = []
     # Compiled from tools. None identifies historical inline roles and frozen runs.
     controls: list[str] | None = None
@@ -70,6 +72,16 @@ class Node(Definition):
     def snapshot(self):
         data = self.model_dump(exclude={"inputs"})
         for role in data["agents"].values():
+            if role.get("grouped"):
+                role["operations"] = list(
+                    tool_groups.public_names(
+                        role["controls"],
+                        role["tools"],
+                        has_source="read_source" in role["controls"],
+                    ).values()
+                )
+            else:
+                role.pop("grouped", None)
             if role["controls"] is not None:
                 for key in ("write", "shared_notes", "mapping_tools", "review"):
                     del role[key]
@@ -186,8 +198,12 @@ def _agent_file(folder: Path, name: str) -> Role:
     if file.resolve() != file.absolute() or not file.is_file():
         raise ValueError(f"请提供本节点的 agents/{name}.yaml，不能使用符号链接")
     raw = _definition(file)
+    grouped = False
     if isinstance(raw.get("tools"), dict):
-        raw["tools"] = _mounts(raw["tools"])
+        grouped = bool(raw["tools"].keys() & tool_groups.GROUPS)
+        raw["tools"] = (tool_groups.compile_groups if grouped else _mounts)(
+            raw["tools"]
+        )
     agent = AgentFile.model_validate(raw)
     controls = [tool for tool in agent.tools if "." not in tool]
     unknown = set(controls) - _CONTROLS
@@ -203,6 +219,7 @@ def _agent_file(folder: Path, name: str) -> Role:
         raise ValueError(f"{name}: 主稿操作需要挂载 read")
     return Role(
         **agent.model_dump(exclude={"tools"}),
+        grouped=grouped,
         controls=controls,
         tools=[t for t in agent.tools if "." in t],
     )
@@ -236,7 +253,7 @@ def _node(file: Path, shared: str) -> Node:
                 ):
                     raise ValueError("角色引用必须为 agents/<id>.yaml")
                 agents[name] = role = _definition(ref)
-            if isinstance(role, dict) and "controls" in role:
+            if isinstance(role, dict) and ("controls" in role or "grouped" in role):
                 raise ValueError("请通过 agents 列表和工具挂载声明权限")
     raw["common_prompt"] = "\n".join(filter(None, (shared, _prompt_file(file.parent))))
     return Node.model_validate(raw)
@@ -293,8 +310,12 @@ def _check_node(node: Node, schemas: dict, root: Path):
             )
         if set(agent.contacts) - (set(node.agents) - {key}):
             raise ValueError(f"{node.id}/{key}: 联系人未知或指向自己")
+        if "file_reader.read" in agent.tools:
+            raise ValueError("统一阅读入口请用 reader 组授权。")
         if agent.tools:
             business_bindings(root, agent.tools)
+        if agent.grouped and "read_source" in (agent.controls or ()):
+            business_bindings(root, ["file_reader.read"])
 
     # Static reachability only. Never prescribe the route taken in a run.
     def reach(start):

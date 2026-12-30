@@ -59,6 +59,21 @@ def _quote_matches(quote, receipt, *, scope=False):
     )
 
 
+def _provider_constraint(plan, record):
+    """Only enforce explicit purchase constraints. Do not interpret free-text geography."""
+    prefix = plan.get("provider_name_prefix", "").strip()
+    name = record.get("process_name") or ""
+    if prefix and not name.casefold().startswith(prefix.casefold()):
+        return f"需供方名称以 {prefix[:85]} 开头，实为 {name[:100] or '未注明'}。请改选或暂缓。"
+    place = plan.get("provider_location", "").strip()
+    if not place:
+        return
+    location = record.get("location") or {}
+    values = [location[k] for k in ("name", "code", "id") if location.get(k)]
+    if not any(place.casefold() == value.casefold() for value in values):
+        return f"需供方地区 {place[:60]}，实为 {' / '.join(values)[:100] or '未注明'}。请改选或暂缓。"
+
+
 def _check_calculation(
     folder,
     row,
@@ -332,6 +347,10 @@ def collect(project, run, data, metadata, calculations_used, export):
             )
         if adoption["status"] != "ready":
             continue
+        if row.get("exchange", "external") == "external":
+            if reason := _provider_constraint(metadata.get("plan_fields", {}), record):
+                error(path + "/selected", "provider", reason)
+                continue
         if required_type and record.get("process_type") != required_type:
             error(
                 path + "/adoption/provider_receipt_id",

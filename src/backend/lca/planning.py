@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from backend.core.agents.assignment_models import load_default_model
 
-from . import annotations
+from . import annotations, tool_groups
 from .control import descriptors
 from .definitions import Catalog, Node
 from .storage import Project, load_json, safe_id
@@ -70,7 +70,7 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
     result = node.snapshot()
     result.pop("inputs", None)
     common = result.pop("common_prompt")
-    context = {**result, "schema": schema or {}, "sources": sources}
+    context = {**result, "schema": schema or {}, "sources": sources, "key": node.output}
     for name, role in result["agents"].items():
         enabled = descriptors(context, name)
         actions = list(enabled)
@@ -82,90 +82,104 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
             targets.append("source")
         if "provider_receipt_id" in reads:
             targets.append("receipt")
+        if role.get("grouped"):
+            role["operations"] = list(tool_groups.routes(role, enabled).values())
         prompt = [
-            common,
+            tool_groups.hint(common) if role.get("grouped") else common,
             f"岗位 {name}（{node.title}）。{role['task']}",
-            "本次工具：" + ", ".join(actions + role["tools"]),
         ]
-        if role["contacts"]:
-            prompt.append("可联系：" + ", ".join(role["contacts"]))
-        if "provider_receipt_id" in reads:
-            prompt.append(
-                "长回执用 read(provider_receipt_id=编号) 或 read(calculation_id=编号) 分页。"
-            )
         edits = enabled.get("edit", {}).get("inputSchema", {}).get("properties", {})
-        if "factor_analysis" in edits:
-            prompt.append(
-                "已有活动量和直接因子时，先 read()，再一次 edit(factor_analysis={unit,method,items,excluded,scenarios})。"
-                "items 每项给 id、activity、unit、activity_ref、factor、factor_unit、factor_ref。"
-                "excluded 缺项逐条给 id、reason、ref，无缺项传 []。引用可用 S1#L2。"
-                "情景给 id、changed_id、changed_field（factor 或 activity）、ref，另给 after 或 change_pct（如 -10）。"
-                "工具自动计算贡献、基准、小计和情景，保留计划及依据。"
-            )
-        if "system_result" in edits:
-            hint = (
-                "已实际求解时先 read()，再 edit(system_result={system_receipt_id,targets,coverage,upstream,evidence})。"
-                "targets 数组用 {impact_id} 或 {flow_id,direction,location_id}。"
-                "upstream 是资料定位数组，evidence 是说明数组，partial 要另给 gaps。"
-            )
-            if "factor_analysis" in edits:
-                hint += (
-                    "分析只选一项目标，另给 conclusions、limitations 两个文字数组。"
-                    "有参数重算时给 parameter_unit 和 held_fixed，自动填写占比与变化量。"
+        if not role.get("grouped"):
+            prompt.append("本次工具：" + ", ".join(actions + role["tools"]))
+            if role["contacts"]:
+                prompt.append("可联系：" + ", ".join(role["contacts"]))
+            if "provider_receipt_id" in reads:
+                prompt.append(
+                    "长回执用 read(provider_receipt_id=编号) 或 read(calculation_id=编号) 分页。"
                 )
-            else:
-                hint += "清单另给 provenance 说明模型来源与边界。"
-            prompt.append(hint)
-        if edits.keys() & {"system_result", "factor_analysis"}:
-            prompt.append(
-                "采用快捷写入时，不必手抄计算回执、计划或结果索引。"
-                "已有结果时先核对，确认整组替换才在参数内传 replace=true。写入后 read()、validate() 核实再交卷。"
-            )
-        if "map_record" in actions:
-            prompt.append(
-                "map_record 记录来源，默认 pending。给 id、flow 和 observations。每项用 source 配 cell 或 line/quote，数值须有单位，文本另给 value。未知目标量给观察命名 field。推算量传 calculation_id。"
-            )
-        if "map_candidates" in actions:
-            prompt.append("只补备选用 map_candidates，未建行可先传回执编号。")
-        if "map_select" in actions:
-            prompt.append(
-                "map_select 选定供方时自动登记候选。reason 说明口径与边界。basis_quote 和 scope_quote 用原文或 @字段名，兼容单位自动换算，口径不同另给 conversion_id。"
-            )
-        if "map_summary" in actions:
-            prompt.append(
-                "map_summary 汇总缺口与库状态，库身份须另核。无数据传 no_data=true、evidence 和 gaps。"
-            )
-        if "calculation.evaluate" in role["tools"]:
+            if "factor_analysis" in edits:
+                prompt.append(
+                    "已有活动量和直接因子时，先 read()，再一次 edit(factor_analysis={unit,method,items,excluded,scenarios})。"
+                    "items 每项给 id、activity、unit、activity_ref、factor、factor_unit、factor_ref。"
+                    "excluded 缺项逐条给 id、reason、ref，无缺项传 []。引用可用 S1#L2。"
+                    "情景给 id、changed_id、changed_field（factor 或 activity）、ref，另给 after 或 change_pct（如 -10）。"
+                    "工具自动计算贡献、基准、小计和情景，保留计划及依据。"
+                )
+            if "system_result" in edits:
+                hint = (
+                    "已实际求解时先 read()，再 edit(system_result={system_receipt_id,targets,coverage,upstream,evidence})。"
+                    "targets 数组用 {impact_id} 或 {flow_id,direction,location_id}。"
+                    "upstream 是资料定位数组，evidence 是说明数组，partial 要另给 gaps。"
+                )
+                if "factor_analysis" in edits:
+                    hint += (
+                        "分析只选一项目标，另给 conclusions、limitations 两个文字数组。"
+                        "有参数重算时给 parameter_unit 和 held_fixed，自动填写占比与变化量。"
+                    )
+                else:
+                    hint += "清单另给 provenance 说明模型来源与边界。"
+                prompt.append(hint)
+            if edits.keys() & {"system_result", "factor_analysis"}:
+                prompt.append(
+                    "采用快捷写入时，不必手抄计算回执、计划或结果索引。"
+                    "已有结果时先核对，确认整组替换才在参数内传 replace=true。写入后 read()、validate() 核实再交卷。"
+                )
             if "map_record" in actions:
                 prompt.append(
-                    "折算用 calculation.evaluate(expression,unit,inputs)，输入列 name、quantity、unit、ref 或已绑定 item_id。禁止裸数字算式。"
+                    "map_record 记录来源，默认 pending。给 id、flow 和 observations。每项用 source 配 cell 或 line/quote，数值须有单位，文本另给 value。未知目标量给观察命名 field。推算量传 calculation_id。"
                 )
-            else:
+            if "map_candidates" in actions:
+                prompt.append("只补备选用 map_candidates，未建行可先传回执编号。")
+            if "map_select" in actions:
                 prompt.append(
-                    "计算用 expression、unit。具名变量用 values 或含来源的 inputs。连续计算用 {name,calculation_id}。quantity 保留计算值，rounded_quantity 仅供显示。"
+                    "map_select 选定供方时自动登记候选。reason 说明口径与边界。basis_quote 和 scope_quote 用原文或 @字段名，兼容单位自动换算，口径不同另给 conversion_id。"
                 )
-        if "calculation.convert" in role["tools"]:
-            prompt.append(
-                "同量纲换算用 calculation.convert(quantity,from_unit,to_unit)，中间结果可传 calculation_id 和 to_unit。"
-            )
-        if (
-            context["schema"].get("x-lca-row-calculation")
-            and "edit" in actions
-            and "calculation.evaluate" in role["tools"]
-        ):
-            prompt.append(
-                "跨行计算在 inputs 只传 {name,item_id}，工具读取采用量并绑定依据。"
-            )
-        if "review" in actions:
-            prompt.append(
-                "用 review(verdict,note,item_ids?) 记录复核依据，结论选 checked、disputed 或 uncertain，绑定所读版本。"
-            )
-        if "deliver" in actions:
-            prompt.append(
-                "核对当前稿后自主决定何时调用 deliver()，收到成功回执才算完成。"
-            )
-        if "pause" in actions:
-            prompt.append("确实需要研究者介入时用 pause(reason)。")
+            if "map_summary" in actions:
+                prompt.append(
+                    "map_summary 汇总缺口与库状态，库身份须另核。无数据传 no_data=true、evidence 和 gaps。"
+                )
+            if "calculation.evaluate" in role["tools"]:
+                if "map_record" in actions:
+                    prompt.append(
+                        "折算用 calculation.evaluate(expression,unit,inputs)，输入列 name、quantity、unit、ref 或已绑定 item_id。禁止裸数字算式。"
+                    )
+                else:
+                    prompt.append(
+                        "计算用 expression、unit。具名变量用 values 或含来源的 inputs。连续计算用 {name,calculation_id}。quantity 保留计算值，rounded_quantity 仅供显示。"
+                    )
+            if "calculation.convert" in role["tools"]:
+                prompt.append(
+                    "同量纲换算用 calculation.convert(quantity,from_unit,to_unit)，中间结果可传 calculation_id 和 to_unit。"
+                )
+            if (
+                context["schema"].get("x-lca-row-calculation")
+                and "edit" in actions
+                and "calculation.evaluate" in role["tools"]
+            ):
+                prompt.append(
+                    "跨行计算在 inputs 只传 {name,item_id}，工具读取采用量并绑定依据。"
+                )
+            if "review" in actions:
+                prompt.append(
+                    "用 review(verdict,note,item_ids?) 记录复核依据，结论选 checked、disputed 或 uncertain，绑定所读版本。"
+                )
+            if "deliver" in actions:
+                prompt.append(
+                    "核对当前稿后自主决定何时调用 deliver()，收到成功回执才算完成。"
+                )
+            if "pause" in actions:
+                prompt.append("确实需要研究者介入时用 pause(reason)。")
+        else:
+            if role["contacts"]:
+                prompt.append("可联系 " + "、".join(role["contacts"]))
+            if "deliver" in actions:
+                prompt.append(
+                    "核对后用 workflow.deliver {} 交卷，收到成功回执才算完成。"
+                )
+            if "read_receipt" in role["controls"]:
+                prompt.append(
+                    "schema.read 可按 calculation_id 或 provider_receipt_id 取回执。"
+                )
         prompt.append(
             "本轮计划："
             + json.dumps(

@@ -329,6 +329,7 @@ class Project:
         actor: str = "user",
         *,
         skip_unchanged: bool = False,
+        refresh_gaps: bool = False,
     ) -> Document:
         """Apply an all-or-nothing JSON Patch against the last seen revision."""
         if not isinstance(changes, list) or not changes:
@@ -355,6 +356,17 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
+            if not refresh_gaps and "model@1" in (
+                data.get("type"),
+                updated.get("type"),
+            ):
+                if data.get("auto_gaps", ...) != updated.get("auto_gaps", ...):
+                    raise ValueError("auto_gaps 由工具维护，补充说明请改 gaps。")
+                if "auto_gaps" in updated and data.get("gaps") != updated.get("gaps"):
+                    # A direct rewrite is a user-authored list, even if it repeats
+                    # a previous automatic finding verbatim.
+                    updated.pop("auto_gaps")
+                    changes = [*changes, dict(op="remove", path="/auto_gaps")]
             if data.get("type") in ("mapping@4", "model@1"):
                 from .mapping import check_receipt_placement
 

@@ -16,5 +16,7 @@ fields:
       UNIT_PROCESS: 单元过程（U）
       LCI_RESULT: 系统过程（S）
   - {id: geography, label: 地域与时间, placeholder: 优先选取的市场与代表年份}
+  - {id: provider_name_prefix, label: 统一限定的供方过程名称前缀, placeholder: 可选。仅当全部外购过程须满足同一前缀时填写}
+  - {id: provider_location, label: 统一限定的供方地区, placeholder: 可选。按库内地区核对。多地区采购请留空}
   - {id: proxies, label: 代理选择依据, placeholder: 直接匹配不可用时的处理要求}
   - {id: impact_method_id, label: 影响评价方法 UUID, placeholder: 留空计算基准 LCI，填写后同时计算该方法各指标}

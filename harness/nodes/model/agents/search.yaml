@@ -1,24 +1,9 @@
-task: >-
-  只读查询 openLCA。先检查连接，记录实际可核实的库信息，连接成功无法单独证明版本或系统模型。
-  按映射行记录查询依据、候选过程 ID、参考流 ID、地区和单位。可用 validate_providers_batch 筛选，拟选过程必须用 inspect_provider 取得本次回执。
-  说明供方计量口径、行号或对象、回执编号与未决问题。不得把检索文字当成回执。
-  核对运输环节的证据，资料不全时说明缺口。库不符或不可达时如实说明，禁止导入或修改数据库。
+task: |-
+  只读查库。用 openlca.query_descriptors 查过程，按需用 openlca.validate_providers_batch 筛选。拟选供方用 openlca.inspect_provider 传 process_id 核实参考流、地区、单位、运输和服务边界。用 mapping.candidates 登记备选，说明对应行、回执编号和缺口。
 contacts: [editor, reviewer]
 tools:
-  harness_control:
-    - read: [draft, source, receipt]
-    - inspect_schema
-    - validate
-    - map_candidates
-    - shared_read
-    - shared_write
-    - send
-    - pause
-  control_openlca:
-    - health_check
-    - query_descriptors
-    - query_descriptors_batch
-    - get_process_details
-    - get_flow_providers
-    - validate_providers_batch
-    - inspect_provider
+  reader: [read]
+  schema: [read, receipt, inspect, validate]
+  mapping: [candidates]
+  openlca: [health_check, query_descriptors, query_descriptors_batch, get_process_details, get_flow_providers, validate_providers_batch, inspect_provider]
+  workflow: [shared_read, shared_write, send, pause]

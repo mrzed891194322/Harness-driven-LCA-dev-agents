@@ -235,10 +235,13 @@ def query_descriptors(
         result["location"] = location
         result["name_matches"] = len(by_name)
     if compact:
-        if location and by_name and not matches:
-            result["hint"] = (
-                "名称有匹配，地区不符或缺失。去掉 location 查看库内地区码。"
-            )
+        if not by_name:
+            result["tips"] = "未匹配名称，改用库内原文的短词查找。"
+        elif location and not matches:
+            result["hint"] = "名称匹配，location 不符或缺失。"
+            result["tips"] = "省略 location，确认地区码后再筛选。"
+        elif not items:
+            result["tips"] = "已超出结果范围，重新查找时省略 offset。"
         elif has_more:
             result["hint"] = (
                 f"可用 location 筛选地区，或保持查询条件并传 offset={next_offset} 续页。"

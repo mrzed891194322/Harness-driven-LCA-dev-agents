@@ -1,7 +1,7 @@
 """Read selected evidence by its contents, independently of the workflow choice.
 
-Source files stay byte-for-byte intact. The text projection is for inspection,
-not conversion into LCA records. PDF access lives in the opt-in file_reader MCP.
+Source files stay byte-for-byte intact. The text projection is for inspection.
+The same reader dispatches authorized PDF operations to the PDF parser.
 """
 
 from __future__ import annotations
@@ -114,19 +114,48 @@ def _xlsx(raw: bytes) -> str:
         formulas.close()
 
 
-def _docx(archive: ZipFile) -> str:
-    """Include tables in paragraph order. Paragraph numbers are per XML part."""
-    body = "word/document.xml"
-    sections = [body] + sorted(
-        name
-        for name in archive.namelist()
-        if name.startswith(
-            ("word/header", "word/footer", "word/footnotes", "word/endnotes")
-        )
-        and name.endswith(".xml")
-    )
-    lines: list[str] = []
-    for section in sections:
+def _parts(archive: ZipFile):
+    """Walk only package-internal text parts, in the actual presentation order."""
+    names = set(archive.namelist())
+    if "word/document.xml" in names:
+        yield "word/document.xml", "word/document.xml"
+        for name in sorted(names):
+            if re.fullmatch(r"word/(?:header|footer|footnotes|endnotes)\d*\.xml", name):
+                yield name, name
+        return
+    if "ppt/presentation.xml" not in names:
+        return
+    slides = fromstring(archive.read("ppt/presentation.xml"), forbid_dtd=True)
+    rels = fromstring(archive.read("ppt/_rels/presentation.xml.rels"), forbid_dtd=True)
+    targets = {}
+    for rel in rels:
+        if rel.get("TargetMode", "Internal") != "Internal":
+            continue
+        if not rel.get("Type", "").endswith("/slide"):
+            continue
+        target = rel.get("Target", "").removeprefix("/ppt/")
+        if re.fullmatch(r"slides/slide[0-9]+\.xml", target):
+            key = rel.attrib["Id"]
+            if key in targets:
+                raise ValueError("幻灯片关系编号重复。")
+            targets[key] = "ppt/" + target
+    seen = set()
+    for n, slide in enumerate(slides.findall("./{*}sldIdLst/{*}sldId"), 1):
+        # r:id is the relationship, whereas id is only a slide number.
+        rid = next((v for k, v in slide.attrib.items() if k.endswith("}id")), None)
+        part = targets.get(rid)
+        if not part or part in seen:
+            raise ValueError("无法核实幻灯片顺序。")
+        seen.add(part)
+        yield f"Slide{n}", part
+
+
+def office_paragraphs(archive: ZipFile) -> dict[str, str]:
+    """Use exactly the same paragraph anchors for inspection and evidence checks."""
+    if sum(item.file_size for item in archive.infolist()) > _MAX_OFFICE_EXPANSION:
+        raise ValueError("Office preview budget exceeded")
+    result = {}
+    for label, section in _parts(archive):
         root = fromstring(archive.read(section), forbid_dtd=True)
         for i, paragraph in enumerate(root.iterfind(".//{*}p"), 1):
             text = []
@@ -137,8 +166,8 @@ def _docx(archive: ZipFile) -> str:
                 elif tag in {"br", "cr", "tab"}:
                     text.append("\t" if tag == "tab" else "\n")
             if text:
-                lines.append(f"[{section}#P{i}] " + "".join(text))
-    return "\n".join(lines)
+                result[f"{label}#P{i}"] = "".join(text)
+    return result
 
 
 def _text(raw: bytes) -> str | None:
@@ -166,7 +195,7 @@ def _preview(raw: bytes) -> tuple[str, str, bool]:
         if b"%PDF-" in raw[:1024]:
             return (
                 "pdf",
-                "PDF 请改用独立工具 file_reader.pdf_read 或 pdf_search；无权限时请请求补充。",
+                "PDF 请用 reader.read 传 source 和 page，底层由 file_reader 处理。",
                 False,
             )
         if is_zipfile(BytesIO(raw)):
@@ -184,9 +213,10 @@ def _preview(raw: bytes) -> tuple[str, str, bool]:
                 if "xl/workbook.xml" in names:
                     fmt = "xlsx"
                     return fmt, _xlsx(raw), True
-                if "word/document.xml" in names:
-                    fmt = "docx"
-                    return fmt, _docx(archive), True
+                if "word/document.xml" in names or "ppt/presentation.xml" in names:
+                    fmt = "docx" if "word/document.xml" in names else "pptx"
+                    parts = office_paragraphs(archive)
+                    return fmt, "\n".join(f"[{k}] {v}" for k, v in parts.items()), True
         elif (text := _text(raw)) is not None:
             return "text", text, True
     except Exception as exc:

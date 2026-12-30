@@ -33,7 +33,7 @@ def options(aliases):
             final={"type": "boolean"},
         ),
         "transfer": form(
-            "厂内交接。provider 为生产工序 ID，process 为接收工序 ID。外购用 map_record。",
+            "厂内交接。provider 为生产工序 ID，process 为接收工序 ID。外购另行登记。",
             provider=text,
             process=text,
         ),

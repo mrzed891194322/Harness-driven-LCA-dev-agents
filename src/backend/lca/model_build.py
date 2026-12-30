@@ -69,6 +69,13 @@ def execute(control):
         if doc.get("coverage") != "complete" or any(
             k in doc for k in contract.RESULT_FIELDS
         ):
+            if spec["agents"][control.actor].get("grouped"):
+                if any(k in doc for k in contract.RESULT_FIELDS):
+                    raise ValueError("已有回读或求解字段，请核对本轮记录，勿重复建模。")
+                gaps = doc.get("gaps") or []
+                if gaps:
+                    raise ValueError("建模前请核实缺口。" + str(gaps[0])[:100])
+                raise ValueError("先用 mapping.summary {} 核对缺项，确认完整后再建模。")
             raise ValueError(
                 "建模前须完成 map_summary，清除已解决的缺口，不能手填回读与求解字段。"
             )
@@ -77,7 +84,7 @@ def execute(control):
         if errors:
             return dict(ok=False, errors=errors)
         plan = contract.build_plan(doc, export)
-        log = dict(
+        log: dict = dict(
             status="writing",
             owner=owner,
             actor=control.actor,

@@ -347,3 +347,26 @@ def test_block_and_manual_sharing_count_only_observed_actions(journal, tmp_path)
     assert row["共享新建失败数"] == row["共享读取失败数"] == 0
     assert not any("转交" in field or "转存" in field for field in row)
     assert SECRET not in str(row)
+
+
+def test_grouped_calls_are_comparable_to_historical_events(journal, tmp_path):
+    call(journal, "a", "read", {"ok": True}, server="reader")
+    call(journal, "b", "read", {"ok": True}, server="schema")
+    call(journal, "c", "record", {"ok": True}, server="mapping", repeat=True)
+    call(
+        journal,
+        "d",
+        "select",
+        {"ok": False, "code": "permission_denied"},
+        server="mapping",
+        ok=False,
+    )
+    call(journal, "e", "send", {"ok": True}, server="workflow")
+    call(journal, "f", "inspect_provider", {"ok": True}, server="openlca")
+    journal.append("run_end", status="needs_attention")
+    row = stats.summarize(tmp_path, PROJECT, RUN)
+    assert row["读取调用数"] == 2
+    assert (
+        row["map_record调用数"] == row["map_select失败数"] == row["工具明确拒权数"] == 1
+    )
+    assert row["主动交接调用数"] == row["inspect_provider次数"] == 1

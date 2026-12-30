@@ -202,3 +202,10 @@ test("deselection is by ID and persists across reloads and supplemental uploads"
   restored.source_ids.push("e");
   assert.deepEqual(selectedSourceIds(files, restored), ["b","d","e"]);
 });
+
+test("grouped role displays only its active public operations", () => {
+  const operations = ["reader.read", "schema.read", "mapping.record"];
+  const role = { ...catalog.nodes[0].agents.editor, operations, tools: ["file_reader.pdf_read"] };
+  assert.deepEqual(agentOperations(role), operations);
+  assert.deepEqual(agentOperations(role, true), operations);
+});

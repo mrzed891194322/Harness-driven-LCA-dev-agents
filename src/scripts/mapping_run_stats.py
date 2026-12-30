@@ -54,6 +54,24 @@ LOOKUP = {
 STATUS = {"committed", "needs_attention", "paused", "waiting_input", "setup_error"}
 
 
+def _historical_name(name: str) -> str:
+    """Compare historical and grouped calls without modifying the journal."""
+    match name.split("__"):
+        case ["mcp", "reader", "read"]:
+            return "mcp__harness_control__read"
+        case ["mcp", "schema", action]:
+            return "mcp__harness_control__" + (
+                "inspect_schema" if action == "inspect" else action
+            )
+        case ["mcp", "workflow", action]:
+            return "mcp__harness_control__" + action
+        case ["mcp", "mapping", action]:
+            return "mcp__harness_control__map_" + action
+        case ["mcp", "openlca", action]:
+            return "mcp__control_openlca__" + action
+    return name
+
+
 def _operation(name: str) -> str:
     match name.split("__"):
         case ["mcp", "harness_control", "review"]:
@@ -236,6 +254,8 @@ def summarize(root: Path, project: str, run_id: str) -> dict:
                 if turn not in turns or not key[1] or not isinstance(name, str):
                     complete = False
                     continue
+                name = _historical_name(name)
+                e = {**e, "tool": name}
                 if kind == "tool_call":
                     if calls.setdefault(key, name) != name:
                         complete = False

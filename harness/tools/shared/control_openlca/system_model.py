@@ -209,7 +209,11 @@ def inspect_system(
         result = []
         for p in definitions[offset : offset + limit]:
             if context is None:
+                if not isinstance(p, o.Ref) or not isinstance(p.id, str):
+                    raise ValueError("Parameter requires an exact UUID")
                 p = exact(client, o.Parameter, p.id)
+            if not isinstance(p, o.Parameter):
+                raise ValueError("Expected a parameter definition")
             effective = overrides.get(p.name, p)
             result.append(
                 dict(

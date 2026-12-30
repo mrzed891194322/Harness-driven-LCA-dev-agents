@@ -77,39 +77,63 @@ def _transport_inputs(exchanges: list) -> dict:
 
 
 def inspect_provider(
-    host: str, port: int, process_id: str, flow_id: str, target_category: str
+    host: str,
+    port: int,
+    process_id: str,
+    flow_id: str | None = None,
+    target_category: str = "",
 ) -> dict[str, Any]:
     """Require one actual reference exchange. Never infer the basis from kg or a name."""
     _validate_identifier("process_id", process_id)
-    _validate_identifier("flow_id", flow_id)
+    if flow_id is not None:
+        _validate_identifier("flow_id", flow_id)
+    pair = {"process_id": process_id, "flow_id": flow_id}
+
+    def fail(reason: str, tip: str) -> dict[str, Any]:
+        return {**pair, "ok": False, "error": reason, "tips": tip}
+
     client = create_ipc_client(host, port)
     try:
         process = client.get(olca.Process, process_id)
-        flow = client.get(olca.Flow, flow_id)
+        if not process or process.id != process_id:
+            return fail("未核实过程。", "process_id 填候选过程的 id。")
+        exchanges = list(process.exchanges or [])
+        refs = [ex for ex in exchanges if ex.is_quantitative_reference is True]
+        if len(refs) != 1:
+            return fail("定量参考缺失或不唯一。", "核对另一候选或保留缺口。")
+        ref = refs[0]
+        actual = getattr(ref.flow, "id", None)
+        if not isinstance(actual, str) or not actual.strip():
+            return fail("定量参考缺少流编号。", "核对另一候选或保留缺口。")
+        if flow_id is not None and flow_id != actual:
+            return fail(
+                "flow_id 与过程定量参考不符。",
+                "核对候选过程及其参考流，勿把过程编号填入 flow_id。",
+            )
+        pair["flow_id"] = actual
+        flow = client.get(olca.Flow, actual)
+        if not flow or flow.id != actual:
+            return fail("未核实参考流。", "核对数据库中的参考流或保留缺口。")
+        # Use the same location code as descriptor search. A process location's
+        # display name is not necessarily its code. Never derive it from a name.
+        loc = process.location
+        code = None
+        lookup = getattr(client, "get_descriptor", None)
+        if loc and lookup:
+            descriptor = lookup(olca.Process, process_id)
+            if descriptor and descriptor.id == process_id:
+                code = descriptor.location
     finally:
         close_ipc_client(client)
 
-    pair = {"process_id": process_id, "flow_id": flow_id}
-
-    def fail(reason: str) -> dict[str, Any]:
-        return {**pair, "ok": False, "error": reason}
-
-    if not process or process.id != process_id or not flow or flow.id != flow_id:
-        return fail("Process or Flow could not be verified by ID")
     flow_type = _flow_type_name(flow)
     if flow_type not in ("PRODUCT_FLOW", "WASTE_FLOW"):
-        return fail("Unknown or ineligible provider flow type")
-    exchanges = list(process.exchanges or [])
-    refs = [ex for ex in exchanges if ex.is_quantitative_reference is True]
-    if len(refs) != 1:
-        return fail("Expected one quantitative reference")
-    ref = refs[0]
-    if (
-        getattr(ref.flow, "id", None) != flow_id
-        or not _is_provider_exchange(ref, flow_type)
-        or _flow_type_name(ref.flow) not in (None, flow_type)
+        return fail("参考流类型不适用。", "核对产品流或废物流，直接环境流不挂供方。")
+    if not _is_provider_exchange(ref, flow_type) or _flow_type_name(ref.flow) not in (
+        None,
+        flow_type,
     ):
-        return fail("Flow is not the process's supplying or treatment reference")
+        return fail("参考流类型或方向不符。", "产品选供应输出，废物选处理输入。")
     unit = getattr(ref.unit, "name", None)
     if (
         not isinstance(unit, str)
@@ -118,12 +142,9 @@ def inspect_provider(
         or not _finite(ref.amount)
         or ref.amount <= 0
     ):
-        return fail(
-            "A reference unit and positive finite reference amount are required"
-        )
+        return fail("参考单位或数量无效。", "选择有单位、参考量为正的过程。")
 
     doc = process.process_documentation
-    loc = process.location
     result = {
         **pair,
         "ok": True,
@@ -131,14 +152,18 @@ def inspect_provider(
         "database_identity": database_identity(),
         "project_scope": category_project_scope(process.category, target_category),
         "process_name": _text(process.name, 512),
+        "process_name_truncated": bool(process.name and len(process.name) > 512),
         "process_type": getattr(process.process_type, "value", None),
+        "process_category": _text(process.category, 256),
+        "process_tags": [_text(tag, 80) for tag in (process.tags or [])[:6]],
         "process_library": process.library,
         "process_version": process.version,
         "flow_name": _text(flow.name, 512),
+        "flow_name_truncated": bool(flow.name and len(flow.name) > 512),
         "flow_type": flow_type,
         "flow_library": flow.library,
         "flow_version": flow.version,
-        "location": {"id": loc.id, "name": loc.name} if loc else None,
+        "location": {"id": loc.id, "name": loc.name, "code": code} if loc else None,
         "period": {
             "valid_from": getattr(doc, "valid_from", None),
             "valid_until": getattr(doc, "valid_until", None),
@@ -161,6 +186,58 @@ def inspect_provider(
         result[key] = _text(value, size)
         result[key + "_truncated"] = bool(value and len(value) > size)
     return result
+
+
+def preview(record: dict, *, flow_id=None, **_) -> dict:
+    """Only shorten the MCP response to a process-only lookup with a saved receipt."""
+    if flow_id is not None or not record.get("provider_receipt_id"):
+        return record
+    fields = (
+        "ok",
+        "provider_receipt_id",
+        "process_id",
+        "process_name",
+        "process_type",
+        "process_category",
+        "process_tags",
+        "location",
+        "flow_id",
+        "flow_name",
+        "flow_type",
+        "provider_direction",
+        "reference_amount",
+        "unit",
+        "reference_formula",
+        "period",
+    )
+    info: dict[str, Any] = {k: record[k] for k in fields if record.get(k) is not None}
+    for key in ("process_name_truncated", "flow_name_truncated"):
+        if record[key]:
+            info[key] = True
+    transport = record["transport_inputs"]
+    info["transport_inputs"] = {
+        k: transport[k] for k in ("status", "count", "unknown_units")
+    }
+    scope = ("process_description", "reference_description", "technology_description")
+
+    def quotable(keys):
+        return ["@" + k for k in keys if record.get(k) and not record[k + "_truncated"]]
+
+    info["scope_quotes"] = quotable(scope)
+    info["basis_quotes"] = quotable(("flow_name", "flow_description", *scope))
+    info["excerpts"] = {}
+    for key in ("flow_description", *scope):
+        value = record.get(key)
+        if not value:
+            continue
+        limited = record[key + "_truncated"]
+        info["excerpts"][key] = value[:180] + (
+            "…" if limited or len(value) > 180 else ""
+        )
+    info["tips"] = (
+        "计量看 basis_quotes，边界看 scope_quotes，长摘录按回执编号核对全文。"
+    )
+    return info
 
 
 def with_receipt(function):

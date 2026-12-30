@@ -151,14 +151,71 @@ def _target_category(target_category: str) -> str:
     return locked_category(target_category)
 
 
-@mcp.tool(
-    description=(
-        "Check whether the configured openLCA IPC Server and active database "
-        "respond, retrying with three fresh clients after the first failed probe. "
-        "Call it before the first other openLCA tool; if it fails, report and stop."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+def _read_tool(description: str, tip: str, *, preview=None):
+    """Keep IPC exceptions and lock semantics intact for Python callers. At
+    the MCP boundary return one actionable, path-free message for a failed read.
+    """
+
+    def register(function):
+        @functools.wraps(function)
+        def invoke(*args, **kwargs):
+            try:
+                result = function(*args, **kwargs)
+            except PermissionError:
+                return {
+                    "ok": False,
+                    "code": "permission_denied",
+                    "error": "当前角色无权限。",
+                }
+            except ValueError:
+                return {"ok": False, "error": "未通过核验。", "tips": tip}
+            except (RuntimeError, OSError):
+                return {
+                    "ok": False,
+                    "error": "openLCA 未完成操作。",
+                    "tips": "核对 IPC 服务及活动库，未取得回执时保留缺口。",
+                }
+            if (
+                result.get("ok") is False
+                or result.get("found") is False
+                or result.get("status") == "failed"
+            ):
+                if result.get("code") != "permission_denied":
+                    result.setdefault("tips", tip)
+            if preview:
+                return preview(
+                    result,
+                    **inspect.signature(function).bind(*args, **kwargs).arguments,
+                )
+            return result
+
+        mcp.add_tool(
+            invoke,
+            description=description,
+            annotations=READ_ONLY_ANNOTATIONS,
+            structured_output=True,
+        )
+        return function
+
+    return register
+
+
+def _health_preview(record):
+    """Keep low-level connection diagnostics available to local callers only."""
+    info = {
+        k: record[k]
+        for k in ("ok", "attempt_count", "database_identity", "error_kind", "tips")
+        if k in record
+    }
+    if not info.get("ok"):
+        info["error"] = "openLCA IPC 或活动库未响应。"
+    return info
+
+
+@_read_tool(
+    "检查 IPC 与活动库是否响应，库名需另核。",
+    "核对 openLCA 当前库及 IPC 端口。",
+    preview=_health_preview,
 )
 @ipc_tool("health_check")
 def health_check() -> dict[str, Any]:
@@ -167,14 +224,9 @@ def health_check() -> dict[str, Any]:
     return run_health_check(host, port)
 
 
-@mcp.tool(
-    description=(
-        "按名称片段 search 查库。查供方用 entity_type=Process，地区码单填 location，"
-        "留空 target_category。limit 是上限，续页传 offset=next_offset。"
-        "用 get_process_details(process_id) 核对参考流，再用 inspect_provider 查证。"
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "查库用 search 名称片段和可选 location 地区码，供方填 entity_type=Process。按 next_offset 续页。",
+    "留空 target_category，名称填 search，地区码填 location。",
 )
 @ipc_tool("query_descriptors")
 def query_descriptors(
@@ -206,7 +258,7 @@ def query_descriptors(
     except ValueError:
         return {
             "ok": False,
-            "error": "请留空 target_category。地区码填 location，名称片段填 search。",
+            "error": "target_category 不能筛选地区，请用 location。",
         }
     return run_query_descriptors(
         host=host,
@@ -221,15 +273,9 @@ def query_descriptors(
     )
 
 
-@mcp.tool(
-    description=(
-        "Read one exact openLCA Process UUID and return compact process metadata, "
-        "location, quantitative-reference exchanges, and outside_project relative "
-        "to target_category. Optional timeout_sec (300-7200) sets the IPC session "
-        "budget."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "查过程的地区、参考交换和项目归属。",
+    "process_id 填候选过程的 id，留空 target_category。",
 )
 @ipc_tool("get_process_details")
 def get_process_details(
@@ -244,22 +290,16 @@ def get_process_details(
     )
 
 
-@mcp.tool(
-    description=(
-        "Inspect the intended process_id and flow_id before adopting a provider. "
-        "Read the actual flow definition, quantitative reference unit and amount, "
-        "location, period and direct mass-distance inputs. Confirm the amount basis "
-        "and leg coverage independently. Missing evidence is not a negative finding. "
-        "Returns provider_receipt_id on a verified pair in a configured run."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "只填 process_id，自动核对唯一定量参考并返回供方回执。可附 flow_id 交叉核验。",
+    "用候选过程的 id 填 process_id，核对该过程的参考流。",
+    preview=provider.preview,
 )
 @provider.with_receipt
 @ipc_tool("inspect_provider")
 def inspect_provider(
     process_id: str,
-    flow_id: str,
+    flow_id: str | None = None,
     timeout_sec: int | None = None,
 ) -> dict[str, Any]:
     """Query a single quantitative reference with its supporting evidence."""
@@ -269,14 +309,9 @@ def inspect_provider(
     )
 
 
-@mcp.tool(
-    description=(
-        "List the exact openLCA Process providers for one Flow UUID, with compact "
-        "provider UUID, name, category, location, flow reference, and pagination. "
-        "Optional timeout_sec (300-7200) sets the IPC session budget."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "按流编号查供方，可按地区过滤。",
+    "flow_id 填流编号，分页按 next_offset。",
 )
 @ipc_tool("get_flow_providers")
 def get_flow_providers(
@@ -400,15 +435,9 @@ def get_import_operation(
     )
 
 
-@mcp.tool(
-    description=(
-        "Read a Product System model graph from the active database and report "
-        "nodes (with category/outside_project when known), edges, broken links, "
-        "and disconnected nodes. Optional timeout_sec (300-7200) sets the IPC "
-        "session budget and the Product System HTTP read."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "查看产品系统的过程、连接和断链。",
+    "product_system 填已有产品系统的编号。",
 )
 @ipc_tool("get_model_graph")
 def get_model_graph(
@@ -499,14 +528,9 @@ def cleanup_output(
     return run_cleanup_output(host, port, category, confirm=False)
 
 
-@mcp.tool(
-    description=(
-        "Search up to 50 keywords in one descriptor scan; serial and paginated per "
-        "keyword (a page without a match does not mean absence). Prefer this over "
-        "repeated query_descriptors calls. Optional timeout_sec (300-7200) sets the IPC session budget."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "一次检索同一类实体的 1 至 50 个名称片段，各自分页。",
+    "searches 填 1 至 50 个名称片段。",
 )
 @ipc_tool("query_descriptors_batch")
 def query_descriptors_batch(
@@ -528,15 +552,9 @@ def query_descriptors_batch(
     )
 
 
-@mcp.tool(
-    description=(
-        "Validate up to 200 exact process_id/flow_id pairs (use it when exact Provider "
-        "UUIDs are known; use get_flow_providers to discover candidates); repeated processes are "
-        "read once. Geography is diagnostic. Optional timeout_sec (300-7200) sets "
-        "the IPC session budget."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "批量核对过程与流的对应关系，最多 200 组。",
+    "requirements 各填 process_id 和 flow_id。",
 )
 @ipc_tool("validate_providers_batch")
 def validate_providers_batch(
@@ -549,15 +567,9 @@ def validate_providers_batch(
     )
 
 
-@mcp.tool(
-    description=(
-        "Inspect an exact product system UUID and its target unit and model graph. "
-        "Optional impact_method_id lists its impact categories. Parameters default "
-        "to the reference process, or specify context_id for another member process. "
-        "Use scope=global without context_id to inspect database globals."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "查询已有产品系统、目标单位及参数，可附影响方法。全局参数用 scope=global，省略 context_id。",
+    "系统编号填 product_system_id，过程编号填 context_id。",
 )
 @ipc_tool("inspect_system")
 def inspect_system(
@@ -580,17 +592,9 @@ def inspect_system(
     )
 
 
-@mcp.tool(
-    description=(
-        "Read-only calculation of full LCI for amount in the product system target unit, "
-        "plus LCIA if impact_method_id is provided. Select up to 10 flow_ids and/or "
-        "impact_ids for direct process contributions. For a non-unique environmental flow "
-        "use {flow_id,direction,location_id}. A single parameter with name, baseline, "
-        "low, high and optional process context_id recalculates these targets. "
-        "No context_id means global. Read all rows via read_system_result."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "按目标单位的 amount 求 LCI，可附方法。最多选 10 个流或指标查直接贡献，同名流补方向和地点。敏感性指定一个参数及上下限。",
+    "核对系统、目标及正数 amount，参数需 low < baseline < high。",
 )
 @ipc_tool("solve_system")
 def solve_system(
@@ -613,14 +617,9 @@ def solve_system(
     )
 
 
-@mcp.tool(
-    description=(
-        "Page through a system calculation receipt in this run, using section, "
-        "offset and limit (1-50). Optional search filters names and IDs. "
-        "The contributions table omits exactly zero terms."
-    ),
-    annotations=READ_ONLY_ANNOTATIONS,
-    structured_output=True,
+@_read_tool(
+    "按回执、分区和关键词查结果，limit 为 1 至 50。省略零贡献。",
+    "核对本轮 system_receipt_id 和 section，limit 用 1 至 50。",
 )
 def read_system_result(
     system_receipt_id: str,

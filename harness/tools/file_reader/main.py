@@ -38,8 +38,7 @@ def _manifest() -> dict:
     return json.loads(manifest.read_bytes())
 
 
-def _load(source: str) -> tuple[dict, bytes]:
-    spec = _manifest()
+def _bound(spec: dict, source: str) -> tuple[dict, Path]:
     matches = [s for s in spec["sources"] if source in (s["alias"], s["id"])]
     if len(matches) != 1:
         aliases = ", ".join(s["alias"] for s in spec["sources"][:30])
@@ -54,6 +53,11 @@ def _load(source: str) -> tuple[dict, bytes]:
     path = root / "sources" / sid / "raw"
     if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
         raise ReaderError("资料副本无效，请重新装入。")
+    return entry, path
+
+
+def _load(source: str) -> tuple[dict, bytes]:
+    entry, path = _bound(_manifest(), source)
     with path.open("rb") as stream:
         raw = stream.read(_MAX_FILE + 1)
     if len(raw) > _MAX_FILE:
@@ -234,7 +238,7 @@ TOOLS = {
 }
 
 
-def call(name: str, args: dict) -> types.CallToolResult:
+def call(name: str, args: dict, *, unified=False) -> types.CallToolResult:
     try:
         if name not in TOOLS or not Draft202012Validator(
             TOOLS[name].input_schema
@@ -259,7 +263,7 @@ def call(name: str, args: dict) -> types.CallToolResult:
             raise ReaderError(
                 f"请使用整数页码 1 至 {len(pdf.pages)} 和非负整数 offset。"
             )
-        result = dict(
+        result: dict = dict(
             ok=True,
             id=entry["id"],
             alias=entry["alias"],
@@ -274,6 +278,8 @@ def call(name: str, args: dict) -> types.CallToolResult:
             _search(pdf, result, args.get("offset", 0), args["query"])
         else:
             image = _render(raw, result, args.get("region"))
+        if unified and "warning" in result:
+            result["warning"] = result["warning"].replace("pdf_render", "render=true")
         text = _encode(result)
         if len(text.encode()) > _MAX_TEXT:
             raise ReaderError("返回内容过长，请缩小范围。")
@@ -298,11 +304,106 @@ def call(name: str, args: dict) -> types.CallToolResult:
         )
 
 
+def unified_tool(manifest):
+    props = {
+        "source": {
+            "type": "string",
+            "minLength": 1,
+            "description": "本次资料编号，如 S1。",
+        },
+        "offset": _OFFSET,
+        "limit": {"type": "integer", "minimum": 1, "maximum": 64000},
+    }
+    guide = "读原件。默认自动识别文本、表格和办公文档。按 next_offset 续读。"
+    if manifest["pdf_ops"] and any(s["pdf"] for s in manifest["sources"]):
+        guide += " PDF 用 page，query 查词，render=true 看图，region 局部放大。"
+        for name in manifest["pdf_ops"]:
+            props.update(TOOLS[name].input_schema["properties"])
+        if "pdf_render" in manifest["pdf_ops"]:
+            props["render"] = {"type": "boolean"}
+    return types.Tool(
+        name="read",
+        description=guide,
+        annotations=TOOLS["pdf_read"].annotations,
+        input_schema={
+            "type": "object",
+            "properties": props,
+            "required": ["source"],
+            "additionalProperties": False,
+        },
+    )
+
+
+def read_material(manifest, tool, args):
+    """Use the same checked workspace manifest for every format, including notes."""
+    try:
+        if not Draft202012Validator(tool.input_schema).is_valid(args):
+            raise ReaderError("请传 source 资料编号，核对页码和可用参数。")
+        entry, path = _bound(manifest, args["source"])
+        if entry["pdf"]:
+            params = dict(args)
+            render = params.pop("render", False) or "region" in params
+            if render and "query" in params:
+                raise ReaderError("查词和看图请分两次调用。")
+            name = (
+                "pdf_render"
+                if render
+                else "pdf_search"
+                if "query" in params
+                else "pdf_read"
+            )
+            if name not in manifest["pdf_ops"]:
+                return denied()
+            if "limit" in params:
+                raise ReaderError("PDF 请按 page 和 next_offset 续读，省略 limit。")
+            return call(name, params, unified=True)
+        if set(args) - {"source", "offset", "limit"}:
+            raise ReaderError("这份原件只需 source，续读可加 offset、limit。")
+        from backend.lca.sources import read_source
+
+        result = read_source(
+            {**entry, "path": str(path)}, args.get("offset", 0), args.get("limit", 4000)
+        )
+        if not result["supported"]:
+            result = {"ok": False, "error": result["text"][:180]}
+    except (ReaderError, ValueError) as exc:
+        result = {"ok": False, "error": str(exc)[:180]}
+    except OSError:
+        result = {"ok": False, "error": "原件读取失败，请核对资料绑定。"}
+    return types.CallToolResult(
+        is_error=not result["ok"],
+        content=[types.TextContent(type="text", text=_encode(result))],
+    )
+
+
+def denied():
+    return types.CallToolResult(
+        is_error=True,
+        content=[
+            types.TextContent(
+                type="text",
+                text=_encode(
+                    {
+                        "ok": False,
+                        "code": "permission_denied",
+                        "error": "当前角色无权限。",
+                    }
+                ),
+            )
+        ],
+    )
+
+
 async def serve() -> None:
     server = Server("file_reader")
-    tools = [t.model_copy(deep=True) for t in TOOLS.values()]
-    if os.environ.get("LCA_READER_MANIFEST"):
-        choices = [v for s in _manifest()["sources"] for v in (s["alias"], s["id"])]
+    manifest = _manifest() if os.environ.get("LCA_READER_MANIFEST") else {}
+    if manifest.get("unified"):
+        tools = [unified_tool(manifest)]
+    else:
+        tools = [t.model_copy(deep=True) for t in TOOLS.values()]
+        choices = [
+            v for s in manifest.get("sources", []) for v in (s["alias"], s["id"])
+        ]
         if choices:
             for tool in tools:
                 tool.input_schema["properties"]["source"]["enum"] = choices
@@ -311,6 +412,10 @@ async def serve() -> None:
         return types.ListToolsResult(tools=tools)
 
     async def call_tool(_req, params):
+        if manifest.get("unified"):
+            if params.name != "read":
+                return denied()
+            return read_material(manifest, tools[0], params.arguments or {})
         return call(params.name, params.arguments or {})
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, list_tools)

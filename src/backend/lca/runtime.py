@@ -42,6 +42,23 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         for s in source_catalog(spec)
         if sources or (pdf and s["id"] != (spec.get("annotations") or {}).get("id"))
     ]
+    if role.get("grouped"):
+        lines = []
+        if "read" in (grants or ()):
+            lines.append("先用 schema.read {} 读主稿。")
+        if sources and catalog:
+            lines.append(
+                '原件用 reader.read {"source":"S1"}，长结果按 next_offset 续读。引用用完整 ID#位置。'
+            )
+        lines.extend(
+            [
+                json.dumps(
+                    {"主稿": spec["key"], "授权资料": catalog}, ensure_ascii=False
+                ),
+                message,
+            ]
+        )
+        return "\n".join(lines)
     model = "build_model" in (grants or ())
     context = {"主稿": spec["key"], "授权资料": catalog}
     prompt = []
@@ -195,7 +212,12 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         control = Control(project, turn_spec, actor, folder)
         prompt = _prompt(spec, state["message"], actor)
         if prior is not None:
-            prompt += f"\n交接前已核对修订 {prior}。若版本未变可直接 deliver()，编辑或复核前仍需 read()。"
+            deliver = (
+                "workflow.deliver"
+                if spec["agents"][actor].get("grouped")
+                else "deliver"
+            )
+            prompt += f"\n交接前已核对修订 {prior}。若版本未变可直接 {deliver}()，编辑或复核前仍需读稿。"
         if budget - number <= 2:
             prompt += (
                 f"\n本次节点在你之后还可开启 {budget - number} 个协作回合，请考虑收尾。"
@@ -251,6 +273,17 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                     root, control, prompt, transcript, sequence, emit, audit, stopped
                 )
             else:
+                # The offline driver does not receive Pi's system section.
+                if (
+                    spec["agents"][actor].get("grouped")
+                    and spec.get("annotations")
+                    and "read_source" in spec["agents"][actor]["controls"]
+                ):
+                    prompt = (
+                        annotations.instruction(spec["annotations"], True)
+                        + "\n"
+                        + prompt
+                    )
                 driver(actor, prompt, call)
         except Exception as exc:
             if driver is not None:

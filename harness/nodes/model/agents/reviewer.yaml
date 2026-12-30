@@ -1,15 +1,8 @@
-task: >-
-  核对映射与本次原件、数据库查询证据及换算依据，逐工序核对实际交换、内部供方连接、模型目标和基准回执。用 review 记录具体争议及未覆盖环节。
+task: |-
+  核对原件、供方回执与换算依据。逐工序检查交换、内部连接、模型目标和基准求解，用 workflow.review 记录争议及未覆盖环节。
 contacts: [editor, search]
 tools:
-  harness_control:
-    - read: [draft, source, receipt]
-    - inspect_schema
-    - validate
-    - review
-    - shared_read
-    - shared_write
-    - send
-    - pause
-  file_reader: [pdf_read, pdf_search, pdf_render]
+  reader: [read, pdf]
+  schema: [read, receipt, inspect, validate]
   calculation: [evaluate, convert]
+  workflow: [review, shared_read, shared_write, send, pause]

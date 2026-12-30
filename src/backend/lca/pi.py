@@ -29,7 +29,7 @@ from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
 from harness.tools.shared.control_openlca import system_receipts
 
-from . import calculations, mapping_receipts, output_evidence
+from . import calculations, mapping_receipts, output_evidence, tool_groups
 from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
@@ -102,7 +102,9 @@ def business_bindings(root: Path, tools: list[str]) -> dict[str, McpBinding]:
                 raise ValueError(
                     "创建产品系统须单独指定本机授权的参考过程 UUID。"
                 ) from None
-            bindings[name]["env"]["HARNESS_CREATE_SYSTEM_PROCESS"] = approved
+            bindings[name].setdefault("env", {})["HARNESS_CREATE_SYSTEM_PROCESS"] = (
+                approved
+            )
             continue
         if (
             operation not in p.readonly_tools
@@ -141,7 +143,15 @@ def launch_spec(
         *(f"mcp__harness_control__{action}" for action in actions),
         *("mcp__" + tool.replace(".", "__") for tool in cfg.get("tools", [])),
     ]
-    bindings = business_bindings(root, cfg.get("tools", []))
+    services = cfg.get("tools", [])
+    routes = {}
+    if cfg.get("grouped"):
+        routes = tool_groups.registered(cfg, control.tools)
+        policies = list(routes.values())
+        services = [x for x in services if not x.startswith("file_reader.")]
+        if "mcp__file_reader__read" in routes:
+            services = [*services, "file_reader.read"]
+    bindings = business_bindings(root, services)
     if "calculation" in bindings:
         folder = calculations.directory(control.project, spec["run_id"])
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -182,10 +192,26 @@ def launch_spec(
         entries = [
             {k: s[k] for k in ("id", "alias", "name", "sha256")}
             for s in source_catalog(spec)
-            if s["id"] != (spec.get("annotations") or {}).get("id")
+            if routes or s["id"] != (spec.get("annotations") or {}).get("id")
         ]
+        extra = {}
+        if routes:
+            # Detect by header, never by file extension. The reader checks the hash again.
+            for entry, source in zip(entries, readable_sources(spec), strict=True):
+                with Path(source["path"]).open("rb") as stream:
+                    entry["pdf"] = b"%PDF-" in stream.read(1024)
+                entry["note"] = source.get("note", "")
+            extra = {
+                "unified": True,
+                "pdf_ops": [
+                    op.split(".")[1]
+                    for op in cfg.get("tools", [])
+                    if op.startswith("file_reader.pdf_")
+                ],
+            }
         atomic_json(
-            manifest, {"workspace": str(control.project.path), "sources": entries}
+            manifest,
+            {"workspace": str(control.project.path), "sources": entries, **extra},
         )
         reader = bindings["file_reader"]
         reader["env"] = {
@@ -213,7 +239,14 @@ def launch_spec(
         )
         ctl["env"]["HARNESS_MODEL_COPY"] = os.environ.get("HARNESS_MODEL_COPY", "")
         ctl["timeout_ms"] = 900000
-    handoffs = "、".join(k for k in ("send", "deliver", "pause") if k in actions)
+    if cfg.get("grouped") and not any(
+        key.startswith("mcp__harness_control__") for key in routes
+    ):
+        bindings.pop("harness_control", None)
+    prefix = "workflow." if cfg.get("grouped") else ""
+    handoffs = "、".join(
+        prefix + k for k in ("send", "deliver", "pause") if k in actions
+    )
     policy = {
         "node": spec["node_id"],
         "agent": actor,
@@ -247,6 +280,7 @@ def launch_spec(
         ],
         turn_context={
             "engine": "lca",
+            **({"tool_routes": routes} if routes else {}),
             "settle": policy,
             "workspace_root": str(control.project.path),
         },
@@ -283,6 +317,10 @@ def _verified_receipt(control: Control, tool: str, result: object) -> str | None
     """Share only a verified handle from a successful, authorized call in this run."""
     if not isinstance(result, dict) or result.get("ok") is not True:
         return None
+    if tool.startswith("mcp__openlca__") and control.spec["agents"][control.actor].get(
+        "grouped"
+    ):
+        tool = tool.replace("mcp__openlca__", "mcp__control_openlca__", 1)
     if tool not in {
         "mcp__control_openlca__inspect_provider",
         "mcp__control_openlca__solve_system",

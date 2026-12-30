@@ -13,9 +13,9 @@
 
 ## 资料阅读
 
-需要处理 PDF 的岗位显式加入 `file_reader: [pdf_read, pdf_search, pdf_render]`，也可只选其中几项。没有原生路径读取权限。文字和办公文档沿用 `read(source=短编号)`。资料只选本轮项目，引用使用返回的完整 ID。按页读取与按偏移量续读的参数见[工具说明](../../../../harness/tools/file_reader/README.md)。
+按[六组授权说明](../../../../docs/architecture/MCP_TOOLS.md)配置岗位。文本和 Office 用 `reader: [read]`，支持 PDF 用 `reader: [read, pdf]`。统一调用 `reader.read(source="S1")`，不传文件路径。用返回的正式编号和定位引用原件。主稿、回执、临时材料分别通过 `schema.read()`、带回执编号的 `schema.read` 和 `workflow.shared_read` 读取。
 
-小字和易混的子图可调用 `pdf_render(source,page,region)`，保留 `region_ref`。纯文字模型无法核对图内读数时要记录缺口。
+PDF 查词传 query，按页传 page，局部放大传 region。保留 region_ref。纯文字模型无法核对图内读数时记录缺口。详见[阅读工具](../../../../harness/tools/file_reader/README.md)。
 
 ## 计算工具
 

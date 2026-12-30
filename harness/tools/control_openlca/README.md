@@ -1,4 +1,4 @@
-# control_openlca MCP
+# openlca 工具组与 control_openlca MCP
 
 `main.py` 是连接 openLCA IPC 的 stdio 服务。在仓库根目录可用
 `uv run python harness/tools/control_openlca/main.py` 启动。
@@ -9,9 +9,9 @@
 ## 角色怎样使用查询
 
 岗位在 `agents/<id>.yaml` 的 `tools` 下声明获准的操作，例如
-`control_openlca: [health_check, query_descriptors]`。`harness.yaml` 的 `readonly_tools`
+`openlca: [health_check, query_descriptors]`。`harness.yaml` 的 `readonly_tools`
 限定可选操作，Pi 只向角色开放已声明且获准的操作。查询角色没有本地导入目录或日志的读写权限。
-映射节点默认给 `search` 分配下表前七项。
+建模节点默认给 `search` 分配下表前七项。
 
 | 操作 | 用途 |
 |---|---|
@@ -21,7 +21,7 @@
 | `get_process_details` | 查询过程的地域、定量参考和项目归属 |
 | `get_flow_providers` | 按流查找供应过程，可按地域过滤 |
 | `validate_providers_batch` | 核对最多 200 个过程与流的组合，返回提供方单位 |
-| `inspect_provider` | 核对单组过程和流，获取参考量、定义、时期和直接运输输入线索，并在本轮保存回执 |
+| `inspect_provider` | 只填过程编号即可核对唯一的定量参考，返回供方、流、单位、地区及本轮回执编号 |
 | `get_model_graph` | 查看产品系统的节点、边和断链 |
 | `inspect_system` | 按产品系统 UUID 核对参考交换、目标单位、图连接及输入参数，可附方法 UUID 查影响类别 |
 | `solve_system` | 只读求解 LCI，可同时求 LCIA、目标的过程直接贡献与一个参数的低、高情景 |
@@ -29,16 +29,18 @@
 
 ## 采用前如何核对
 
-单次检索供方用 `query_descriptors(entity_type="Process", search="名称片段", location="地区码")`。名称片段与地区码均忽略大小写。地区码按库内原值精确匹配，未知时留空。保留默认 `target_category`，该参数仅用于判断项目归属。用 `get_process_details(process_id)` 查参考流 ID，再核对供方与流的配对。
+单次检索供方用 `query_descriptors(entity_type="Process", search="名称片段", location="地区码")`。名称片段与地区码均忽略大小写。地区码按库内原值精确匹配，未知时留空。保留默认 `target_category`，该参数仅用于判断项目归属。查到候选后可直接用 `inspect_provider(process_id)` 核对供方。
 
 MCP 默认每页最多 6 条，允许请求 1 至 200 条。长结果按候选记录分页，描述超过 200 字符时标注 `description_truncated`。按实际返回的 `next_offset` 续页。指定地区时，`name_matches` 为名称匹配数，`total_matches` 为地区过滤后的匹配数。地区缺失的条目不属于任何指定地区。
 
 1. 用 `health_check` 验证 IPC 响应。当前 IPC 客户端没有经核实的活动库标识，`database_identity.status` 返回 `unknown`。在 openLCA 中另行确认库名、版本和系统模型。不要把实体的 `library` 或 `version`、有效期和库版本混用。
-2. 按名称检索候选，用 `validate_providers_batch` 批量初筛。在准备采用某一组合时调用 `inspect_provider(process_id, flow_id)`。仅当过程、流、唯一的定量参考交换、供应方向、正有限参考量和单位均可核实时，才可取得配对回执。产品按输出核对，废物处理按输入核对。取不到证据或配对失败时保留缺口。
+2. 选定候选后用 `inspect_provider(process_id)` 核实。若已有流编号，可传 `flow_id` 交叉核对，编号不符时不会改用其他流。批量初筛可用 `validate_providers_batch`。仅当过程、流、唯一的定量参考交换、供应方向、正有限参考量和单位均可核实时，才可取得配对回执。产品按输出核对，废物处理按输入核对。取不到证据或配对失败时保留缺口。
 3. 对照 `flow_description`、`reference_description`、`reference_amount` 和 `unit`，辨明现场数量与供应过程针对的量。单凭相同单位无法确认计量基准一致。查阅 `process_description`、`technology_description`、`period` 和 `location` 评估代表性。缺失说明会保留空值，长说明的截断由同名 `_truncated` 字段标记。
 4. `transport_inputs` 扫描此过程直接输入中的质量×距离单位，`count` 记录检出数，`items` 最多提供 12 条，`truncated` 表示仅返回样本。`detected` 需核实哪些路线与独立配送相交。`none_detected` 仅表示没有发现上述单位，不能排除其他单位、上游过程或隐含配送。`unknown` 表示没有命中且存在单位不明的输入。配对回执不裁定边界或代理的适用性。
 
-启用回执时由宿主预建并通过 `HARNESS_PROVIDER_DIR` 指定本轮专属目录。MCP 在该目录原子保存与返回内容一致的 `<provider_receipt_id>.json`，包含来源描述和局部交换摘要，使用及分享时遵守数据库授权。角色不能传入存储路径。独立服务未配置目录时只读查询，不发放回执 ID。
+启用回执时由宿主预建并通过 `HARNESS_PROVIDER_DIR` 指定本轮专属目录。MCP 在该目录原子保存完整的 `<provider_receipt_id>.json`，包含来源描述和局部交换摘要，使用及分享时遵守数据库授权。角色不能传入存储路径。独立服务未配置目录时只读查询，不发放回执 ID。
+
+只传过程编号并成功保存回执时，工具返回摘要。地区码取自同一过程的描述符，过程类别和标签按数据库原文展示，不推断市场角色。`basis_quotes` 和 `scope_quotes` 分别列出可用于计量和边界的完整字段引用，例如 `@flow_name`。引用前应根据原文确认适用性。`excerpts` 中的省略号表示仅展示开头，可用 `schema.read(provider_receipt_id=编号)` 查看回执。显式传入过程与流编号或未配置回执目录时仍返回完整记录。
 
 ## 产品系统和结果
 
@@ -69,5 +71,5 @@ MCP 默认每页最多 6 条，允许请求 1 至 200 条。长结果按候选�
 独立调用方应自行指定受控的 `lci_dir` 和 `operation_dir`。路径权限由
 `path_scope.py` 读取调用进程提供的范围，未设置范围时不启用该项检查。
 
-在仓库根目录运行 `uv run pytest src/tests/t_harness/tools/control_openlca src/tests/test_provider_evidence.py src/tests/test_system_solver.py -q`
+在仓库根目录运行 `uv run pytest src/tests/t_harness/tools/control_openlca src/tests/test_provider_evidence.py src/tests/test_provider_lookup.py src/tests/test_system_solver.py -q`
 可执行离线回归测试，无需连接数据库。

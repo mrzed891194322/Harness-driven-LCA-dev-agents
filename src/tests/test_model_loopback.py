@@ -10,7 +10,7 @@ import pytest
 from backend.lca import pi
 from backend.lca.planning import Plan, resolve
 from backend.pi_client.process import PiRuntimeClient
-from tests.test_mapping_loopback import CONTROL, ROOT, _job, _loopback, _profiles
+from tests.test_mapping_loopback import ROOT, _job, _loopback, _profiles
 from tests.test_model_node import COPY, METHOD, ModelDB
 
 
@@ -35,7 +35,7 @@ def _ipc(db):
 
 
 @pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
-@pytest.mark.parametrize("compact", [True, False])
+@pytest.mark.parametrize("compact", [True, False, "batch"])
 def test_model_loopback(tmp_path, monkeypatch, compact):
     db = ModelDB()
     job = _job(tmp_path, b"meter 10 kWh\nProduct 2 kg\n")
@@ -103,7 +103,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
     ]
     if compact:
         calls = [
-            ("read", {"source": "model"}),
+            ("read", {}),
             ("read", {"source": "S1"}),
             (
                 "edit",
@@ -142,6 +142,53 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
             ("build_model", {}),
             ("deliver", {}),
         ]
+    if compact == "batch":
+
+        def batch(last):
+            choice = select(last)
+            del choice["basis_quote"], choice["id"]
+            return dict(
+                rows=[
+                    dict(
+                        id="e",
+                        process="p",
+                        flow="power",
+                        source="S1",
+                        line=1,
+                        value=10,
+                        unit="kWh",
+                    )
+                ],
+                choice=choice,
+            )
+
+        calls = [
+            *calls[:3],
+            (
+                "mcp__control_openlca__inspect_provider",
+                dict(process_id=db.power["provider"]),
+            ),
+            ("map_record", batch),
+            *calls[-3:],
+        ]
+    names = {
+        "read": "schema__read",
+        "edit": "schema__edit",
+        "map_record": "mapping__record",
+        "map_select": "mapping__select",
+        "map_summary": "mapping__summary",
+        "build_model": "openlca__build_model",
+        "deliver": "workflow__deliver",
+        "mcp__control_openlca__inspect_provider": "openlca__inspect_provider",
+    }
+    calls = [
+        (
+            "mcp__"
+            + ("reader__read" if op == "read" and "source" in args else names[op]),
+            args,
+        )
+        for op, args in calls
+    ]
     requests = []
     with _ipc(db) as ipc, _loopback(calls, requests) as model:
         _profiles(tmp_path, model)
@@ -199,9 +246,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
     results = [e for e in map(json.loads, logs) if e["type"] == "tool_result"]
     errors = [e for e in results if not e["ok"]]
     assert state["status"] == "committed" and not errors, (state["reason"], errors)
-    assert [e["tool"] for e in results] == [
-        op if op.startswith("mcp__") else CONTROL + op for op, _ in calls
-    ]
+    assert [e["tool"] for e in results] == [op for op, _ in calls]
     assert len(requests) == len(calls) and len(db.writes) == 3 and db.disposed
     doc = job.p.version("model", "v1")
     assert doc["inventory"][0]["quantity"] == 5 and doc["impacts"][0]["quantity"] == 10
@@ -212,8 +257,109 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
     )
     assert manifest["build"]["status"] == "verified"
     issued = {e["tool"]: e["result"] for e in results}
-    inspection = issued["mcp__control_openlca__inspect_provider"]
+    offered = {t["function"]["name"]: t["function"] for t in requests[0]["tools"]}
+    assert set(offered).issuperset(n for n, _ in calls)
+    assert not any("harness_control" in n or "file_reader" in n for n in offered)
+    assert "source" not in offered["mcp__schema__read"]["parameters"]["properties"]
+    assert "page" not in offered["mcp__reader__read"]["parameters"]["properties"]
+    inspection = issued["mcp__openlca__inspect_provider"]
     assert list(manifest["provider_receipts"]) == [inspection["provider_receipt_id"]]
     assert list(manifest["systems"]) == [
-        issued[CONTROL + "build_model"]["system_receipt_id"]
+        issued["mcp__openlca__build_model"]["system_receipt_id"]
     ]
+
+
+@pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
+@pytest.mark.parametrize("workflow", ["foreground", "impact_analysis"])
+def test_grouped_author_delivers_through_pi(tmp_path, monkeypatch, workflow):
+    job = _job(tmp_path, b"water 4 kg\nwater factor 3 L/kg\n")
+    if workflow == "foreground":
+        fields = dict(product="Product", basis="1 kg")
+        edits = [
+            dict(
+                items=[
+                    dict(
+                        id="w",
+                        flow="water",
+                        process="workshop",
+                        scenario="base",
+                        kind="water",
+                        basis="1 kg",
+                        direction="input",
+                        exchange="external",
+                        ref="S1#L1",
+                        value=4,
+                        unit="kg",
+                    )
+                ]
+            ),
+            dict(
+                path="",
+                fields=dict(
+                    coverage="complete",
+                    reference_flow=dict(name="Product", quantity=1, unit="kg"),
+                ),
+            ),
+        ]
+        actor = "editor"
+    else:
+        fields = dict(metric="water", baseline="1 kg", scope="contribution")
+        edits = [
+            dict(
+                factor_analysis=dict(
+                    unit="L",
+                    method="direct",
+                    items=[
+                        dict(
+                            id="w",
+                            activity=4,
+                            unit="kg",
+                            activity_ref="S1#L1",
+                            factor=3,
+                            factor_unit="L/kg",
+                            factor_ref="S1#L2",
+                        )
+                    ],
+                    excluded=[],
+                )
+            )
+        ]
+        actor = "analyst"
+    calls = [
+        ("mcp__schema__read", {}),
+        ("mcp__reader__read", {"source": "S1"}),
+        *[("mcp__schema__edit", edit) for edit in edits],
+        ("mcp__workflow__deliver", {}),
+    ]
+    requests = []
+    with _loopback(
+        calls + [("mcp__workflow__pause", dict(reason="fixture failed"))], requests
+    ) as model:
+        _profiles(tmp_path, model)
+        monkeypatch.setenv("PI_RUNTIME_MOCK", "0")
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+        runtime = PiRuntimeClient(ROOT, private=True)
+        monkeypatch.setattr(pi, "shared_runtime", lambda root: runtime)
+        plan = Plan(
+            workflow=workflow,
+            fields=fields,
+            source_ids=["meter"],
+            models={actor: "fixture"},
+        )
+        plan.token = resolve(tmp_path, job.p, plan)["token"]
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        try:
+            state = job.launch(plan, background=False)
+        finally:
+            runtime.close()
+            model.shutdown()
+    assert state["status"] == "committed", (
+        state.get("reason"),
+        [str(req["messages"][-1]["content"])[:250] for req in requests[-3:]],
+    )
+    assert len(requests) == len(calls)
+    offered = {item["function"]["name"] for item in requests[0]["tools"]}
+    assert {name for name, _ in calls} <= offered
+    assert not any("mapping" in name or "harness_control" in name for name in offered)
+    assert ("mcp__openlca__solve_system" in offered) == (workflow == "impact_analysis")
+    assert job.p.version(workflow, "v1")["coverage"] == "complete"

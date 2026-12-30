@@ -1,5 +1,4 @@
-按 foreground@5 交付。非空稿顶层填 reference_flow={name,quantity,unit}。对应该基准的量用 flow 独立流、total 汇总、component 分项。小计也是 total，和分项一样用 parent_id 指向直接上级。每级 map_as=total 取本级并排除全部下级，components 展开直接子项。其他基准的原始台账流用 observation，保留方向和交换类型。时长、速率等 parameter 参数省略 direction 和 exchange。两者可供计算，均不直接映射。原值冲突且未定量时填 unknown，保留各自读数和缺口。原件每个读数单列 origin=source，fields 只填一个名称，ref 精确定位，raw={value,unit} 照录，不要把修正写回原值。如有分歧，在同一条 trace 另写 correction={value,actor,reason,decision}，沿用原单位。decision 为 proposed、adopted 或 rejected，只有 adopted 使用修正值。无法判断时留缺口。直接采用的总量用 fields=["quantity"]。日耗、功率、组分等分别命名。换算时，同行读数用 observation 指向字段名，跨行用 item_id 指向已知行，勿重复抄成同行读数。不同表或工况有冲突要分开记录。写明有争议的 exchange 依据。known 只表示有值。读取受阻时先纠正参数或请求补料。查证后确无可交付行才填 no_data，并列出 evidence 和 gaps。
-复核记录独立保存，勿把 trace.review 设为 verified。认可缺口不等于证实数值。
-已查证但仅部分可用时填 partial 和 gaps。无可支持条目用 no_data、空 data.items、evidence 查证记录及 gaps。读取出错应先纠正，不能据此断言没有数据。
-按计划边界判断是否完成。任务之外的后续步骤不用列为缺口。partial 仅说明哪些证据尚缺，已有数量、单位、引用和计算仍逐项核对。引用纯文本时，物理行号从 1 开始，写完整资料 ID#L起始行-L结束行。XLSX 单格写完整资料 ID#工作表!单元格。已有修正时仍用原件核对 raw。不同页、不同口径或含义未明时保留具体定位及人工核对说明。
-采用本轮计算时，用 edit(path="data.items[]",fields=整行) 新增，或用 changes 整行替换。在 trace 数组中加入 {origin:"derived",fields:["quantity"],actor:"editor",ref:依据定位,calculation_id:回执编号}，省略该项 formula、inputs 和行 quantity、unit，系统从回执补齐。复核用 read(item_ids=[行ID])。手填值须与回执一致，rounded_quantity 只供展示。无回执的推算须写出 formula 和具名 inputs 及行数量、单位。外来回执无法核实时请重算。
+按 foreground@5 交付。非空稿填 reference_flow 的 name、quantity、unit。能支持部分条目时填 partial 和 gaps。查证后确无可用行才填 no_data，保留 evidence、gaps 和空 data.items。
+独立流用 flow，汇总或小计用 total，分项用 component。子项用 parent_id 指向直接上级。汇总用 map_as 选 total 或 components，避免重复。其他基准的流用 observation，参数用 parameter 并省略方向和交换类型。两者都不直接映射。
+每个原始读数单列 source 记录，raw 保留原值和单位。文本用 #L行号，表格用 #工作表!单元格，其他资料用返回的定位。修正另填 correction 的 value、actor、reason、decision，只有 adopted 生效。冲突未决填 unknown 并保留各自来源。复核单独登记。
+推算引用同行字段用 observation，跨行用 item_id。采用本次回执时，完整行的 trace 加 origin=derived、fields=["quantity"]、actor、ref 和 calculation_id，工具补齐公式、输入、数量与单位。

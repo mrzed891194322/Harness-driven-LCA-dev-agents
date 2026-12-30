@@ -248,7 +248,10 @@ def test_stdio_reader_delivers_image_as_image(bind):
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()
             tools = (await client.list_tools()).tools
-            assert {t.name for t in tools} == set(server.permissions.readonly_tools)
+            assert {t.name for t in tools} == {"pdf_read", "pdf_render", "pdf_search"}
+            assert {t.name for t in tools} | {"read"} == set(
+                server.permissions.readonly_tools
+            )
             assert all(t.annotations.read_only_hint for t in tools)
             for tool in tools:
                 assert tool.input_schema["properties"]["source"]["enum"] == [

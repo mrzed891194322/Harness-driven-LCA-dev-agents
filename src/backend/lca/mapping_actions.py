@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 
 from . import calculations, mapping_receipts
@@ -37,12 +38,12 @@ OPERATIONS = frozenset(
 )
 
 
-def descriptors(aliases, schema, mode="legacy", *, bound=False):
+def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=False):
     definitions = schema["$defs"]
     adoption = definitions["adoption"]["properties"]
     state = definitions["row"]["properties"]["state"]
     database = schema["properties"]["context"]["properties"]["database_status"]
-    observation = dict(
+    observation: dict = dict(
         _object(
             source=_choices(*aliases) if aliases else _TEXT,
             cell={**_TEXT, "description": "工作表!单元格，自动取值，省略 value。"},
@@ -222,7 +223,9 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
     if not bound and "process" in props:
         # Keep the original evidence form for sheets, conversions and multiple observations.
         record = tools["map_record"][1]
-        record["required"].remove("observations")
+        # Check the single vs. batch shape before editing. Keep both on one
+        # operation without duplicating the full observation/selection grammar.
+        record.pop("required")
         record["properties"].update(
             {
                 k: observation["properties"][k]
@@ -232,13 +235,67 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
                 "type": "boolean",
                 "description": "缺本批量时传 true，省略 value 和 unit。",
             },
+            flow={**_TEXT, "description": "材料或能源名称，不填数据库 ID。"},
+        )
+        parts = record["properties"]
+        parts["rows"] = dict(
+            type="array",
+            minItems=1,
+            maxItems=20,
+            items=dict(
+                _object(
+                    **{
+                        k: parts[k]
+                        for k in (
+                            "id",
+                            "process",
+                            "flow",
+                            "source",
+                            "line",
+                            "unit",
+                            "value",
+                            "unknown",
+                            "reason",
+                            "exchange",
+                            "state",
+                        )
+                    }
+                ),
+                required=["id", "process", "flow", "source", "line"],
+            ),
         )
         tools["map_record"] = (
-            "外购或废物逐行登记。直接填 process、source、line、value、unit。复杂来源单独用 observations。",
+            "外购或废物，填 id、process、flow、source、line、value、unit、reason。多行放 rows。"
+            + ("同一供方可附 choice 共用选用理由。" if allow_choice else ""),
             record,
         )
         selection = tools["map_select"][1]
         selection["required"].remove("id")
+        selection["properties"]["basis_quote"]["description"] = (
+            "同单位直接匹配可省，默认引用回执流名。"
+        )
+        if allow_choice:
+            select_fields = selection["properties"]
+            parts["choice"] = dict(
+                _object(
+                    **{
+                        k: select_fields[k]
+                        for k in (
+                            "receipt",
+                            "state",
+                            "reason",
+                            "boundary",
+                            "fulfillment",
+                            "scope_quote",
+                            "covered_by",
+                            "basis_quote",
+                            "transport_review",
+                        )
+                    }
+                ),
+                required=selection["required"],
+                description="仅同单位。选用条件与 mapping.select 相同。",
+            )
         selection["properties"]["ids"] = dict(
             type="array",
             items=_TEXT,
@@ -248,7 +305,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             description="同一供方、单位及选用理由的多行可用 ids 代替 id，逐行核验。",
         )
         tools["map_summary"] = (
-            "汇总并检查。一般传 {}，已核实的供方回执可确认查询服务可用。仍有缺口时传 gaps，禁止写库。",
+            "复查或补充人工缺口。gaps 替换人工列表，未决行自动跟踪。",
             tools["map_summary"][1],
         )
     if bound:
@@ -470,6 +527,14 @@ def _choose(control, row, args):
             if k in args
         },
     )
+    if not ready:
+        if not args.get("basis_quote"):
+            return "缺计量依据，核实后补 basis_quote。"
+        if boundary != "clear" or scope in ("unknown", "missing"):
+            return "边界或覆盖未核实，补证或保留暂缓。"
+        if needs_transport and not transport or transport == "unresolved":
+            return "运输可能重复，核实后补 transport_review。"
+        return "已暂缓，确认依据后再改选。"
 
 
 def _validation_error(problem, rows, index=None):
@@ -482,7 +547,7 @@ def _validation_error(problem, rows, index=None):
     return ValueError(f"{path} {problem['message']}")
 
 
-def _item(control, doc, args):
+def _item(control, doc, args, *, replay=False, source_reason=None):
     rows = doc["data"]["items"]
     index = next((i for i, r in enumerate(rows) if r["id"] == args["id"]), None)
     old = rows[index] if index is not None else None
@@ -493,7 +558,7 @@ def _item(control, doc, args):
     if (
         old
         and (change_source or ("selected" in old and not only_offers))
-        and not args.get("replace")
+        and not (args.get("replace") or replay)
     ):
         raise ValueError("更换来源或覆盖已选供方须显式 replace=true。")
     if old and not change_source:
@@ -509,6 +574,9 @@ def _item(control, doc, args):
             ]
     else:
         row = _source_row(control, args)
+        if source_reason:
+            row["trace"][0]["reason"] = source_reason
+    tip = None
     for alt in args.get("alternatives", []):
         if alt["receipt"] == args.get("provider_receipt_id"):
             raise ValueError("备选与本次选定回执须分开。")
@@ -522,7 +590,7 @@ def _item(control, doc, args):
                 raise ValueError(
                     "选择供方需要本次回执及明确用量，资料不足请传 pending。"
                 )
-            _choose(control, row, args)
+            tip = _choose(control, row, args)
         elif {
             "provider_receipt_id",
             "conversion_id",
@@ -538,8 +606,17 @@ def _item(control, doc, args):
             "hold",
         }.intersection(args):
             raise ValueError("选择供方请写 state=matched 或 proxy。")
+        elif row["state"] == "pending":
+            if row["quantity"] is None:
+                tip = "缺本批量，保留缺口。"
+            elif "map_select" in control.tools:
+                tip = "待选供方，核实后用 mapping.select。"
+            else:
+                tip = "供方待核。"
     if row["state"] == "unmatched" and not row["candidates"]:
         raise ValueError("查无合适候选请用 edit 补全检索依据，尚未检索请保留 pending。")
+    if replay and old and old != row and not args.get("replace"):
+        raise ValueError(f"id={row['id']} 内容不同，核对后单行传 replace=true。")
     if index is None:
         index = len(rows)
         rows.append(row)
@@ -561,14 +638,53 @@ def _item(control, doc, args):
         "unit": row["unit"],
         "conversion": row.get("conversion"),
         "candidate_count": len(row["candidates"]),
+        **(
+            {"tips": f"{row['id'][:42]} {tip}"}
+            if tip and doc["type"] == "model@1"
+            else {}
+        ),
     }
 
 
-def _summary(control, doc, args):
+def _sync_gaps(doc, rows, args):
+    """Only remove system-generated entries. Legacy gaps have unknown ownership."""
+    manual = list(args.get("gaps", doc["gaps"]))
+    previous = doc.pop("auto_gaps", [])
+    if "gaps" not in args:
+        for gap in previous:
+            if gap in manual:
+                manual.remove(gap)
+    generated = []
+    for row in rows:
+        held = row.get("adoption", {}).get("status") == "held"
+        if row.get("state") in ("pending", "unmatched") or held:
+            label = (
+                "供方暂缓"
+                if held
+                else "数量未知"
+                if row.get("quantity") is None
+                else "供方待核"
+            )
+            gap = f"{row['id']} — {label}，{row['reason']}"
+            if gap not in manual:
+                generated.append(gap)
+    if generated:
+        doc["auto_gaps"] = generated
+    doc["gaps"] = manual + generated
+
+
+def _summary(control, doc, args, *, refresh=False):
     rows = doc["data"]["items"]
     role = control.spec["agents"][control.actor]
     compact = role.get("controls") is not None or role.get("mapping_tools") == "compact"
-    if compact and "gaps" not in args:
+    auto = (
+        compact
+        and doc["type"] == "model@1"
+        and "auto_gaps" in control.spec["schema"]["properties"]
+    )
+    if auto:
+        _sync_gaps(doc, rows, args)
+    elif compact and "gaps" not in args:
         for r in rows:
             if (
                 r.get("state") in ("pending", "unmatched")
@@ -596,7 +712,7 @@ def _summary(control, doc, args):
         # this run before this copy can be saved. This does not identify the DB.
         context["database_status"] = "available"
     for k in ("gaps", "evidence"):
-        if k in args:
+        if k in args and not (auto and k == "gaps"):
             doc[k] = args[k]
     if compact and args.get("no_data") and "evidence" in args:
         sources = control.spec.get("sources", [])
@@ -625,6 +741,7 @@ def _summary(control, doc, args):
         doc["reference_flow"] = dict(
             name=basis["name"], ref=ref, quantity=value, unit=unit
         )
+    unresolved = []
     if args.get("no_data"):
         if rows or not doc.get("evidence") or not doc["gaps"]:
             raise ValueError(
@@ -645,7 +762,9 @@ def _summary(control, doc, args):
                 "请在 gaps 中说明待核项及影响范围：" + ", ".join(unresolved[:6])
             )
         doc["coverage"] = "partial" if doc["gaps"] else "complete"
-    problems = control.validate(doc, preparing=True)
+    # During row entry allow forward links. Explicit summary, build and
+    # submission all recheck the complete document, including those links.
+    problems = control.validate(doc, preparing=True, draft_row=refresh)
     if problems:
         raise _validation_error(problems[0], rows)
     result: dict = dict(coverage=doc["coverage"], rows=len(rows), ready=ready)
@@ -659,16 +778,25 @@ def _summary(control, doc, args):
         result["next"] = (
             "仍有缺口，不调用 build_model。核对主稿和 gaps 后交付已核实部分。"
         )
+        if unresolved:
+            result["tips"] = "待核行 " + "、".join(unresolved[:4])[:96]
+        elif doc["coverage"] == "partial":
+            result["tips"] = "复核人工缺口，全部解决后用 gaps=[]。"
     if compact:
         result["database_status"] = context.get("database_status", "unknown")
-        if inferred:
+        if inferred or (
+            auto
+            and ready
+            and context.get("database_status") == "available"
+            and "database_status" not in args
+        ):
             result["database_status_source"] = "selected_receipts"
             result["database_notice"] = "查询服务可用，库名、版本与系统模型仍须另核。"
     return result
 
 
 def _receipt_quotes(choice, provider):
-    """Only quote the specific field the author explicitly identified."""
+    """Resolve field references from the verified provider without guessing scope."""
     for field, allowed in (
         ("basis_quote", mapping_receipts.BASIS_FIELDS),
         ("scope_quote", mapping_receipts.SCOPE_FIELDS),
@@ -702,6 +830,11 @@ def _receipt_quotes(choice, provider):
 
 
 def _record_args(args):
+    if re.fullmatch(
+        r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        args.get("flow", "").strip(),
+    ):
+        raise InvalidArguments("flow 用原件中的材料或能源名称，选供方只传 receipt。")
     keys = {"source", "line", "value", "unit", "unknown"}
     if keys.intersection(args):
         if "observations" in args or "calculation_id" in args:
@@ -729,6 +862,79 @@ def _record_args(args):
     return args
 
 
+def _selection(control, doc, args, unit):
+    choice = {**args, "boundary_reason": args["reason"]}
+    key = choice["provider_receipt_id"] = choice.pop("receipt")
+    try:
+        provider = mapping_receipts.read_provider(
+            mapping_receipts.directory(control.project, control.spec["run_id"]), key
+        )
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        raise ValueError("请使用本次运行的供方回执编号。") from exc
+    if (
+        doc["type"] == "model@1"
+        and choice["state"] == "matched"
+        and not choice.get("hold")
+        and "conversion_id" not in choice
+        and unit == provider["unit"]
+        and provider.get("flow_name")
+        and not provider.get("flow_name_truncated")
+    ):
+        choice.setdefault("basis_quote", "@flow_name")
+    _receipt_quotes(choice, provider)
+    return choice, provider["unit"]
+
+
+def _record_model(control, doc, args):
+    """One or more source rows and an optional explicit, shared supply decision."""
+    choice = args.get("choice")
+    if choice and "map_select" not in control.tools:
+        return control.denied()
+    batch = "rows" in args
+    if batch and set(args) - {"rows", "choice"}:
+        raise InvalidArguments("多行只传 rows 和可选的 choice。")
+    entries = (
+        args["rows"] if batch else [{k: v for k, v in args.items() if k != "choice"}]
+    )
+    ids = {e.get("id") for e in entries}
+    if len(ids) != len(entries):
+        raise InvalidArguments("rows 中每一笔须有独立 id。")
+    existing = [r["id"] for r in doc["data"]["items"] if r["id"] in ids]
+    if len(existing) != len(set(existing)):
+        raise InvalidArguments("主稿已有重复 id，请先核对映射行。")
+    if choice:
+        if len({e.get("exchange", "external") for e in entries}) > 1:
+            raise InvalidArguments("外购和送处理须分别选供方。")
+        decision, unit = _selection(control, doc, choice, entries[0].get("unit"))
+    results = []
+    for entry in entries:
+        if not entry.get("id") or not entry.get("flow"):
+            raise InvalidArguments("单行需 id 和 flow，多行传 rows。")
+        try:
+            part = _record_args(entry)
+            if choice:
+                if "state" in part or entry.get("unknown"):
+                    raise InvalidArguments("待核、排除或缺量行单独登记，不传 choice。")
+                if unit != entry.get("unit"):
+                    raise InvalidArguments(
+                        "与供方单位不一致或来源复杂。先登记，再用 mapping.select。"
+                    )
+                part = {**part, **decision}
+            if "reason" not in part:
+                raise InvalidArguments("请填 reason。")
+            source_reason = entry.get("reason") if choice else None
+            result = _item(control, doc, part, replay=True, source_reason=source_reason)
+        except ValueError as exc:
+            if f"id={entry['id']}" in str(exc):
+                raise
+            error = (
+                InvalidArguments if isinstance(exc, InvalidArguments) else ValueError
+            )
+            raise error(f"id={entry['id'][:42]} {exc}") from exc
+        results.append(result)
+    return {"rows": results} if batch else results[0]
+
+
 def _select_rows(control, doc, args):
     """One explicit decision, independent evidence per row and one atomic draft write."""
     if {"id", "inventory_id", "conversion_id"}.intersection(args):
@@ -754,7 +960,7 @@ def _compact(control, doc, name, args):
     rows = doc["data"]["items"]
     if name == "map_record":
         if doc["type"] == "model@1":
-            args = _record_args(args)
+            return _record_model(control, doc, args)
         if "id" not in args:
             args = {**args, "id": args["inventory_id"]}
         if args.get("inventory_id") and any(
@@ -786,11 +992,14 @@ def _compact(control, doc, name, args):
             )
     found = [r for r in rows if r.get(field) == args[field]]
     if not found:
-        return {
+        result = {
             "ok": False,
             "code": "mapping_row_missing",
             "error": "未找到映射行，请核对行 ID。",
         }
+        if doc["type"] == "model@1" and "read" in control.tools and rows:
+            result["tips"] = "已有行 id 如 " + "、".join(r["id"][:40] for r in rows[:3])
+        return result
     row = found[0]
     if len(found) != 1 or sum(r.get("id") == row.get("id") for r in rows) != 1:
         raise ValueError("行编号重复，请先核对主稿。")
@@ -805,16 +1014,7 @@ def _compact(control, doc, name, args):
         raise ValueError("目标量未知。")
     if row.get("selected") and not args.get("replace"):
         raise ValueError("改选须明确 replace=true。")
-    choice = {**args, "boundary_reason": args["reason"]}
-    key = choice["provider_receipt_id"] = choice.pop("receipt")
-    try:
-        provider = mapping_receipts.read_provider(
-            mapping_receipts.directory(control.project, control.spec["run_id"]), key
-        )
-    except (OSError, ValueError, TypeError, KeyError) as exc:
-        raise ValueError("请使用本次运行的供方回执编号。") from exc
-    _receipt_quotes(choice, provider)
-    unit = provider["unit"]
+    choice, unit = _selection(control, doc, args, row["unit"])
     # An explicitly unresolved selection can be retained without computing an
     # incompatible conversion or requesting access to an unnecessary tool.
     if (
@@ -890,6 +1090,7 @@ def write(control, name, args):
     doc = current["data"]
     if doc["type"] not in ("mapping@4", "model@1"):
         raise ValueError("只可操作 mapping@4 或 model@1 工作稿。")
+    result: dict
     if name == "map_summary":
         if (implicit or control.implicit_read) and (
             any(
@@ -913,13 +1114,24 @@ def write(control, name, args):
         result = _compact(control, doc, name, args)
         if result.get("ok") is False:
             return result
+    model = doc["type"] == "model@1"
+    refresh = (
+        model
+        and "map_summary" in control.tools
+        and name in ("map_record", "map_select", "map_defer")
+        and "auto_gaps" in spec["schema"]["properties"]
+    )
+    if refresh:
+        summary = _summary(control, doc, {}, refresh=True)
+        result.update(coverage=summary["coverage"], ready=summary["ready"])
     updated = control.project.edit(
         spec["key"],
         spec["owner"],
         revision,
         [dict(op="replace", path="", value=doc)],
         control.actor,
-        skip_unchanged=name == "map_candidates",
+        skip_unchanged=model or name == "map_candidates",
+        refresh_gaps=refresh or (model and name == "map_summary"),
     )
     if implicit:
         control.implicit_read = True

@@ -16,6 +16,7 @@ from . import (
     mapping_receipts,
     output_evidence,
     shared_notes,
+    tool_groups,
 )
 from .pages import document, encode, fits
 from .storage import REVIEW_WARNING, Project, atomic_json, load_json, safe_id
@@ -79,6 +80,15 @@ def _edit_options(spec: dict, role: dict, contract: str | None) -> dict:
     """Mount only operations allowed by the frozen output contract and role."""
     grants = set(role.get("controls") or ())
     tools = set(role.get("tools", ()))
+    if (
+        contract == "foreground@5"
+        and role.get("grouped")
+        and {"edit", "read", "read_source"} <= grants
+        and spec.get("sources")
+    ):
+        from . import foreground_edit
+
+        return foreground_edit.options(spec["schema"])
     if not {"edit", "read", "read_source", "read_receipt"} <= grants:
         return {}
     if contract == "model@1":
@@ -217,6 +227,8 @@ def descriptors(spec: dict, actor: str) -> dict:
                     spec["schema"],
                     mode,
                     bound="inventory" in spec.get("inputs", {}),
+                    allow_choice=allowed("map_select", False)
+                    and allowed("read_receipt", False),
                 )
             )
             if not allowed("read_input" if spec.get("inputs") else "read_source"):
@@ -228,7 +240,9 @@ def descriptors(spec: dict, actor: str) -> dict:
             spec, role, type_rule.get("const") if isinstance(type_rule, dict) else None
         )
         hint = "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。"
-        if "process" in options:
+        if "items" in options:
+            hint = "原件读数批量新增用 items。顶层字段用 path 空串和 fields。修正或推算用完整行。"
+        elif "process" in options:
             hint = "文本工序用 process，厂内流转用 transfer。外购、废物用 map_record。其他资料或修订用 path 和 fields 或 changes。"
         elif options:
             hint += "也可单独传 " + " 或 ".join(options) + "，自动填写结果和计算依据。"
@@ -408,12 +422,19 @@ class Control:
         try:
             if name not in self.tools:
                 return self.denied()
+            if (
+                name == "map_record"
+                and "choice" in args
+                and "choice" not in self.tools[name]["inputSchema"]["properties"]
+            ):
+                return self.denied()
             if name == "edit":
                 special = {
                     "system_result",
                     "factor_analysis",
                     "process",
                     "transfer",
+                    "items",
                 } & args.keys()
                 if not special <= self.tools[name]["inputSchema"]["properties"].keys():
                     return self.denied()
@@ -440,7 +461,9 @@ class Control:
                 if name == "read" and error.validator == "additionalProperties":
                     raise ValueError("read 参数未绑定，请按本轮工具定义选择读取目标。")
                 hint = "参数不符合工具定义。"
-                if name == "edit" and special:
+                if (name == "edit" and special) or self.spec["agents"][self.actor].get(
+                    "grouped"
+                ):
                     if error.validator == "required":
                         fields = [
                             k for k in error.validator_value if k not in error.instance
@@ -454,8 +477,10 @@ class Control:
                         )
                     elif error.validator == "oneOf":
                         hint = "请按工具定义只选择一种目标或扰动方式。"
-                    elif error.validator in {"type", "enum"}:
-                        hint = f"所需类型或可选值为 {error.validator_value}。"
+                    elif error.validator == "enum":
+                        hint = f"请选择 {error.validator_value[:8]}。"
+                    elif error.validator == "type":
+                        hint = f"请传 {error.validator_value}。"
                 result = {
                     "ok": False,
                     "code": "invalid_arguments",
@@ -614,6 +639,8 @@ class Control:
 
                     path, guide = inspect_path(self.spec, args)
                     if guide:
+                        if self.spec["agents"][self.actor].get("grouped"):
+                            guide["hint"] = tool_groups.hint(guide["hint"])
                         return document(guide, args, field="schema")
                 try:
                     info = preview(
@@ -678,7 +705,13 @@ class Control:
                 from . import solver_edit
 
                 return solver_edit.write(self, args["system_result"])
-            if set(args) in ({"process"}, {"transfer"}):
+            if set(args) == {"items"}:
+                from . import foreground_edit
+
+                patch = foreground_edit.plan(self, args["items"])
+                if not patch:
+                    return {"ok": True, "revision": self.revision}
+            elif set(args) in ({"process"}, {"transfer"}):
                 from . import model_edit
 
                 patch = model_edit.plan(self, args)
@@ -793,13 +826,25 @@ async def serve(control: Control) -> None:
 
     server = Server("harness_control")
 
+    role = control.spec["agents"][control.actor]
+    grouped = role.get("grouped")
+    offered = (
+        tool_groups.offered_controls(role, control.tools) if grouped else control.tools
+    )
+
     async def list_tools(_req, _params):
-        return types.ListToolsResult(
-            tools=[types.Tool(**d) for d in control.tools.values()]
-        )
+        return types.ListToolsResult(tools=[types.Tool(**d) for d in offered.values()])
 
     async def call_tool(_req, params):
-        result = control.call(params.name, **(params.arguments or {}))
+        args = params.arguments or {}
+        if params.name not in offered or (
+            grouped and params.name == "read" and "source" in args
+        ):
+            result = control.denied()
+        else:
+            result = control.call(params.name, **args)
+            if grouped and result.get("code") != "permission_denied":
+                result = tool_groups.feedback(params.name, result)
         return types.CallToolResult(
             is_error=not result["ok"],
             content=[types.TextContent(type="text", text=encode(result))],

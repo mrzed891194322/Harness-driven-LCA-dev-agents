@@ -1,4 +1,4 @@
-"""Bind verbatim excerpts to physical lines of a selected plain-text original."""
+"""Bind verbatim excerpts to physical text lines or original Office paragraphs."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import csv
 import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
-from zipfile import is_zipfile
+from zipfile import ZipFile, is_zipfile
 
 from . import evidence_units, sources
 from .storage import Project
@@ -16,6 +16,7 @@ _NOTE = r"(?:[\s:：].*)?"
 _LINES = re.compile(r"L([0-9]+)(?:-L?([0-9]+))?" + _NOTE, re.I)
 _CHINESE = re.compile(r"第\s*([0-9]+)(?:\s*[-至–]\s*([0-9]+))?\s*行" + _NOTE)
 _PREFIX = re.compile(r"行\s*([0-9]+)(?:\s*[-至–]\s*行?\s*([0-9]+))?" + _NOTE)
+_PARAGRAPH = re.compile(r"(?:word/\w+\.xml|Slide[0-9]+)#P[0-9]+")
 _NUMBER = re.compile(
     r"[+−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+|(?=\.[0-9]))(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
 )
@@ -29,11 +30,17 @@ def _normalize(text):
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _original(project, metadata, sid) -> str | None:
-    # Do not use the synthetic DOCX/XLSX previews as plain-text evidence.
+def _original(project, metadata, sid) -> str | dict[str, str] | None:
+    # Labels added for preview must never count as text evidence.
     with sources.staged_file(project, metadata, sid) as stream:
-        if b"%PDF-" in stream.read(1024) or is_zipfile(stream):
+        if b"%PDF-" in stream.read(1024):
             return None
+        if is_zipfile(stream):
+            try:
+                with ZipFile(stream) as archive:
+                    return sources.office_paragraphs(archive) or None
+            except Exception:
+                raise ValueError("无法核实文档段落，请检查原件。") from None
         stream.seek(0)
         text = sources._text(stream.read())
     return _normalize(text) if text is not None else None
@@ -89,8 +96,23 @@ def locate(
 ) -> dict:
     """Resolve a unique excerpt or a supplied one-based line span, not a path."""
     text = _original(project, metadata, source_id)
+    if isinstance(text, dict):
+        if (
+            line is not None
+            or end_line is not None
+            or not isinstance(quote, str)
+            or not quote.strip()
+        ):
+            raise ValueError("Word 或 PPT 请用 quote 摘录唯一的段内原文，省略行号。")
+        quote = _normalize(quote).strip("\n")
+        matches = [key for key, block in text.items() if quote in block]
+        if len(matches) != 1:
+            raise ValueError("段落原文缺失或重复，请给出唯一的段内引文。")
+        if value is not None and not _contains(quote, value):
+            raise ValueError("引用片段未含该原始读数，请连同数字照录原文。")
+        return {"ref": f"{source_id}#{matches[0]}", "quote": quote}
     if text is None or not text.strip():
-        raise ValueError("请指定本轮可读取的纯文本原件。")
+        raise ValueError("请指定本轮可读取的文本原件。")
     if line is None and (quote is None or end_line is not None):
         raise ValueError("请提供原文片段或起始行号。")
     if quote is not None and (not isinstance(quote, str) or not quote.strip()):
@@ -167,17 +189,21 @@ def line_locator(address):
     )
 
 
+def paragraph_locator(address):
+    return _PARAGRAPH.fullmatch(address.strip())
+
+
 def check_lines(
-    project: Project, metadata: dict, claims, *, direct_model=False
+    project: Project, metadata: dict, claims, *, direct_model=False, strict_lines=False
 ) -> list[dict]:
-    """Compare explicit line citations. Do not reinterpret page or record labels."""
+    """Only a verified text file can supply physical lines for direct entry."""
     bound = {s["id"] for s in metadata.get("sources", [])}
     pending = defaultdict(list)
     for claim in claims:
         sid, _, address = claim.ref.partition("#")
-        if sid not in bound:
+        if sid not in bound and not strict_lines:
             continue
-        match = line_locator(address)
+        match = line_locator(address) or paragraph_locator(address)
         if match:
             pending[sid].append((claim, match))
     errors = []
@@ -195,14 +221,19 @@ def check_lines(
                 )
             )
             continue
-        if text is None:
-            continue
-        lines = _physical_lines(text)
-        columns = _csv_columns(metadata, sid, text)
+        lines = _physical_lines(text) if isinstance(text, str) else []
+        columns = _csv_columns(metadata, sid, text) if isinstance(text, str) else 0
         for claim, match in entries:
-            first, last = match.groups()
             try:
-                block = _excerpt(lines, int(first), int(last or first))
+                if match.re is _PARAGRAPH:
+                    if not isinstance(text, dict) or match[0] not in text:
+                        raise ValueError
+                    block = text[match[0]]
+                elif text is None and not strict_lines:
+                    continue
+                else:
+                    first, last = match.groups()
+                    block = _excerpt(lines, int(first), int(last or first))
                 if not isinstance(claim.value, str):
                     block = _numeric_block(block, columns)
                 if _contains(
@@ -213,11 +244,11 @@ def check_lines(
                     direct_model=direct_model,
                 ):
                     continue
-                msg = "所引行未见该原始读数或文字，请按原文片段定位，换算另记。"
+                msg = "所引位置未见该原始读数或文字，请按原文片段定位，换算另记。"
             except _UnitConflict as exc:
                 msg = str(exc)
             except ValueError:
-                msg = "所引用的物理行号无效，请核对原文位置。"
+                msg = "所引用的行号或段落无效，请核对原文位置。"
             errors.append(dict(path=claim.path, code="text_evidence", message=msg))
             if len(errors) >= 40:
                 return errors

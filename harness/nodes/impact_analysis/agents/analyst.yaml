@@ -1,25 +1,11 @@
-task: 按研究要求计算贡献、独立情景与变化，说明结论适用范围及证据。需重算时用 inspect_system 核实参考单位、参数作用域和方法，solve_system 按需指定 flow_ids 或 impact_ids。每次 parameter 只变更一个参数，分别填写 baseline、low 和 high。
+task: |-
+  已有活动量和直接因子用 schema.edit 的 factor_analysis 一次提交 unit、method、items、excluded 和可选 scenarios。用 S1#L2 等定位，缺因子列入 excluded，无缺项传 []。
+  分析已有系统用 openlca.inspect_system 核实参数和方法，openlca.solve_system 指定 flow_ids 或 impact_ids。采用本轮回执用 schema.edit 的 system_result。
 contacts:
 - checker
 tools:
-  harness_control:
-  - read:
-    - draft
-    - source
-    - receipt
-  - inspect_schema
-  - validate
-  - shared_read
-  - shared_write
-  - send
-  - pause
-  - edit
-  - deliver
-  calculation:
-  - evaluate
-  - convert
-  file_reader:
-  - pdf_read
-  - pdf_search
-  - pdf_render
-  control_openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result, solve_system]
+  reader: [read, pdf]
+  schema: [read, receipt, inspect, validate, edit]
+  calculation: [evaluate, convert]
+  openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result, solve_system]
+  workflow: [shared_read, shared_write, send, pause, deliver]

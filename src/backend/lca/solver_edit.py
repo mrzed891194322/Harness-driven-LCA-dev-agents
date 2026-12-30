@@ -190,6 +190,7 @@ def _analysis(record, selected, payload, plan, folder):
         raise ValueError("请说明分析结论 conclusions 与适用限制 limitations。")
     ((path, row),) = selected.items()
     total = _value(record, path, row)
+    metric: dict[str, object]
     if "flow_id" in row:
         metric = dict(
             kind="elementary",

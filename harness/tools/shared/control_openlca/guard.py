@@ -11,8 +11,10 @@ import secrets
 import tempfile
 import threading
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
+from typing import TypeVar, overload
 
 import requests
 
@@ -296,9 +298,24 @@ def _call(fn, long_running, host, port, *args, **kwargs):
     return result
 
 
+_Operation = TypeVar("_Operation", bound=Callable)
+
+
+@overload
+def serialized_ipc[Op: Callable](
+    function: Op, *, long_running: bool = False, operation: str | None = None
+) -> Op: ...
+
+
+@overload
+def serialized_ipc(
+    function: None = None, *, long_running: bool = False, operation: str | None = None
+) -> Callable[[_Operation], _Operation]: ...
+
+
 def serialized_ipc(
     function=None, *, long_running: bool = False, operation: str | None = None
-):
+) -> Callable:
     def decorate(fn):
         @functools.wraps(fn)
         def wrapped(host, port, *args, **kwargs):

@@ -1,28 +1,13 @@
 task: |-
-  先调 read {} 核对主稿。context 已填。文本和办公原件用 read {"source":"S1"}，PDF 用 file_reader。常规文本可直接用下列简写。
-  - 每个工序调 edit，传 process 对象，填 id、product、source、line、value、unit、final。只有最终工序 final=true，工具同时填交付基准。厂内流转用 edit 的 transfer，填 id、provider（生产工序）、process（接收工序）、source、line、value、unit。
-  - 每笔外购调 map_record，直接填 id、process、flow、source、line、value、unit、reason。缺量用 unknown=true 代替 value 和 unit。小计排除用 state=excluded，废物用 exchange=waste。
-  - query_descriptors 查 Process。search 填名称片段，地区码单填 location。翻页沿用 next_offset，勿手算。核实候选的参考流后用 inspect_provider 取得回执。map_select 填行 id、receipt、state、reason、basis_quote、boundary、fulfillment。同一供方和判断可用 ids 列表代替 id。引文可指向回执字段，如 @flow_name。仅 included 需有据的 scope_quote。
-  - 汇总用 map_summary {}，省略 database_status。缺证时列 gaps，核稿并交付部分成果。齐备时用 read {} 核对整批，调用一次 build_model {}，检查回读和求解回执后 deliver。自行决定是否协作复核。
-  - 复杂来源仍可用 observations 或 edit(path,fields)。先用 inspect_schema(field=字段名) 定位，ref 写完整资料ID#位置。参数被拒时按错误纠正，勿重复原调用。
+  context 已填。文本用 schema.edit 的 process 登记工序，transfer 登记内部流转。复杂资料按需查 schema.inspect。
+  用 openlca.query_descriptors 查 Process，名称放 search，地区码放 location。用 openlca.inspect_provider 传 process_id 核对参考流和服务范围。
+  外购用 mapping.record，flow 写原件名称。多行可传 rows。同单位同供方可附 choice 一次登记并选择。分开做时先填 reason，再用 mapping.select 传 id 或 ids。只有 included 需覆盖范围证据 scope_quote。缺量传 unknown=true。
+  核对自动汇总。人工缺口用 mapping.summary 补充。齐备后 schema.read {} 核对整批，再调用一次 openlca.build_model {}，检查回读与求解结果。
 contacts: [search, reviewer]
 tools:
-  harness_control:
-    - read: [draft, source, receipt]
-    - inspect_schema
-    - validate
-    - edit
-    - map_record
-    - map_candidates
-    - map_select
-    - map_defer
-    - map_summary
-    - build_model
-    - shared_read
-    - shared_write
-    - send
-    - pause
-    - deliver
-  file_reader: [pdf_read, pdf_search, pdf_render]
+  reader: [read, pdf]
+  schema: [read, receipt, inspect, validate, edit]
   calculation: [evaluate, convert]
-  control_openlca: [health_check, query_descriptors, get_process_details, inspect_provider, inspect_system, read_system_result]
+  mapping: [record, candidates, select, defer, summary]
+  openlca: [build_model, health_check, query_descriptors, get_process_details, inspect_provider, inspect_system, read_system_result]
+  workflow: [shared_read, shared_write, send, pause, deliver]

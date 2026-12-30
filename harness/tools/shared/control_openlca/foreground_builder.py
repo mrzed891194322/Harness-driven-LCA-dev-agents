@@ -289,7 +289,8 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
     record(dict(phase="intent", id=None, **event))
     with ipc_read_scope(product_system_read_sec()):
         sid = _id(client.create_product_system(root, config))
-    _require(sid, "产品系统创建结果不明，请核查，禁止重试")
+    if not isinstance(sid, str) or not sid:
+        raise ValueError("产品系统创建结果不明，请核查，禁止重试")
     record(dict(phase="created", id=sid, **event))
     system, current_root, unit, prop, info = load_model(client, endpoint, sid)
     ref = root.exchanges[0]

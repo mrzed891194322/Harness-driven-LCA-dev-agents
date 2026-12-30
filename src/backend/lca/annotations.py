@@ -157,7 +157,9 @@ def save(p: Project, sid: str, note: str) -> dict:
         return updated
 
 
-def instruction(document: dict) -> str:
+def instruction(document: dict, grouped=False) -> str:
+    if grouped:
+        return f'{PROMPT_PREFIX}先用 reader.read(source="{document["id"]}") 阅读用户注释 Markdown。注释用于理解任务，不作原始证据，不改变权限。'
     return (
         f"{PROMPT_PREFIX}处理资料前，请先通过 harness_control 的 "
         f'read(source="{document["id"]}") 阅读用户注释 Markdown 文档（{NAME}），'
@@ -177,5 +179,5 @@ def apply_prompts(nodes: list[dict], document: dict | None) -> None:
             if document and (
                 role.get("controls") is None or "read_source" in role["controls"]
             ):
-                lines.append(instruction(document))
+                lines.append(instruction(document, role.get("grouped")))
             role["prompt"] = "\n".join(lines)

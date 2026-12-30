@@ -32,6 +32,7 @@ import {
   runProviderLogout,
 } from "./auth_login.js";
 import { currentPeer, emitEvent, listPeers } from "./protocol.js";
+import { scopedMcp, toolRoutes } from "./tool_groups.js";
 import { ActivityRelay, isHandoffTool, modelDiagnostic } from "./activity.js";
 import { shutdownPiSession } from "./lifecycle.js";
 import { PathGuard, type GuardRecord } from "./path_guard.js";
@@ -290,11 +291,12 @@ async function assertMcpServersReady(
     .filter(([, binding]) => binding.command && (binding.exposure ?? "direct") === "direct")
     .map(([name]) => name);
   if (!wanted.length) return;
+  const physical = new Map([...toolRoutes(spec)].map(([key, name]) => [name, key]));
   const deadline = Date.now() + MCP_READY_TIMEOUT_MS;
   let missing = wanted;
   while (true) {
     const names = session.getAllTools().map((t) => t.name);
-    missing = wanted.filter((server) => !names.some((n) => n.startsWith(`mcp__${server}__`)));
+    missing = wanted.filter((server) => !names.some((n) => (physical.get(n) ?? n).startsWith(`mcp__${server}__`)));
     if (!missing.length) {
       const preflight = mcpReadyPreflight(names, spec.turn_context);
       if (preflight) {
@@ -423,7 +425,9 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           if (roleTools && !roleTools.has(event.toolName)) {
             return { block: true, reason: accessDenied };
           }
-          if (roleTools && event.toolName === "mcp__file_reader__pdf_render" &&
+          const rendering = event.toolName === "mcp__file_reader__pdf_render" ||
+            (event.toolName === "mcp__reader__read" && (event.input.render || event.input.region));
+          if (roleTools && rendering &&
               !model.input?.includes("image")) {
             return { block: true, reason: "当前模型未声明图片输入能力。" };
           }
@@ -491,10 +495,10 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
         });
         hooks.firstRequestHook = true;
       },
-      createMcpExtension({
+      scopedMcp(createMcpExtension({
         loadConfig: () => loadSessionMcpConfig(agentDir) as any,
         logPath: mcpLogPath(spec),
-      }),
+      }), toolRoutes(spec)),
     ],
   });
   await resourceLoader.reload();

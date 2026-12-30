@@ -200,13 +200,16 @@ def read_cell(
     raise ValueError("未找到可直接照录的 XLSX 文本或数字，空白、日期及公式请另行核实。")
 
 
-def check_cells(project: Project, data: dict, metadata: dict) -> list[dict]:
+def check_cells(
+    project: Project, data: dict, metadata: dict, *, strict_lines=False
+) -> list[dict]:
     """Run after output structure and binding checks. Never read archived originals."""
     return _check_claims(
         project,
         metadata,
         list(_claims(data)),
         direct_model=data.get("type") == "model@1",
+        strict_lines=strict_lines,
     )
 
 
@@ -227,14 +230,14 @@ def check_calculation_inputs(
     return _check_claims(project, metadata, claims)
 
 
-def _check_claims(project, metadata, claims, *, direct_model=False):
+def _check_claims(project, metadata, claims, *, direct_model=False, strict_lines=False):
     if not project.workspace:
         return []
     available = {s["id"] for s in metadata.get("sources", [])}
     allowed = set(metadata.get("source_ids", available))
     pending = {}
     errors = text_evidence.check_lines(
-        project, metadata, claims, direct_model=direct_model
+        project, metadata, claims, direct_model=direct_model, strict_lines=strict_lines
     )
 
     def reject(claim, message):
@@ -247,7 +250,11 @@ def _check_claims(project, metadata, claims, *, direct_model=False):
         sid, _, address = claim.ref.partition("#")
         parsed = _address(address)
         if (
-            (parsed or text_evidence.line_locator(address))
+            (
+                parsed
+                or text_evidence.line_locator(address)
+                or text_evidence.paragraph_locator(address)
+            )
             and sid not in allowed
             and not (sid == "notes" and metadata.get("has_notes"))
         ):

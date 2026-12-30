@@ -27,6 +27,8 @@
         "target": {"$ref": "#/$defs/text"},
         "boundary": {"$ref": "#/$defs/text"},
         "geography": {"type": "string"},
+        "provider_name_prefix": {"type": "string"},
+        "provider_location": {"type": "string"},
         "proxies": {"type": "string"},
         "process_type": {"enum": ["", "UNIT_PROCESS", "LCI_RESULT"]},
         "impact_method_id": {"type": "string"}
@@ -50,6 +52,7 @@
       "description": "complete 要逐项处置所声明的范围，不能含 pending 或 unmatched。缺少资料可交 partial 并列明缺口。确无可识别的行才交 no_data。",
       "enum": ["complete", "partial", "no_data"]
     },
+    "auto_gaps": {"readOnly": true, "type": "array", "items": {"$ref": "#/$defs/text"}},
     "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}},
     "evidence": {
       "description": "无行可交时写明已查资料、位置或范围以及查证结果。",
