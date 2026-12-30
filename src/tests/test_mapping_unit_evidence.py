@@ -155,7 +155,12 @@ def test_linked_primary_receipt_works_without_retyping_derived_quantity(editor):
     assert [x["quantity"] for x in receipt["accounting"]] == [6.2]
 
 
-def test_link_does_not_silently_replace_rounded_adopted_quantity(editor):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_link_does_not_silently_replace_rounded_adopted_quantity(editor, legacy):
+    import json
+
+    from backend.lca import calculations
+
     ok(editor, "read")
     qty = compute(
         expression="received/3",
@@ -163,8 +168,18 @@ def test_link_does_not_silently_replace_rounded_adopted_quantity(editor):
         unit="kg",
         places=1,
     )
+    folder = calculations.directory(editor.project, editor.spec["run_id"])
+    path = folder / (qty + ".json")
+    value = json.loads(path.read_bytes())
+    assert value["quantity"] == 13 / 3 and value["rounded_quantity"] == 4.3
+    if legacy:
+        value["quantity"] = value.pop("rounded_quantity")
+        path.write_text(json.dumps(value))
     result = editor.call("map_item", **recorded(qty, scaled(qty)))
-    assert not result["ok"] and "未舍入" in result["error"]
+    if legacy:
+        assert not result["ok"] and "未舍入" in result["error"]
+    else:
+        assert result["ok"]
 
 
 def test_shared_direct_cell_is_a_warning_not_a_denial_of_independent_uses(editor):

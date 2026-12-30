@@ -61,14 +61,16 @@ def test_basis_sum_difference_and_rounding():
     ]
     formula = "(feed - loss + extra) * target / base"
     result = invoke(expression=formula, inputs=inputs, places=3, unit="kg")
-    assert result["quantity"] == 1.714
+    assert result["quantity"] == 12 / 7 and result["rounded_quantity"] == 1.714
     assert result["decimal"].startswith("1.71428571428")
     assert result["inputs"] == inputs and result["formula"] == formula
     assert result["places"] == 3 and result["unit"] == "kg"
     assert invoke(expression="0.1+0.2-0.3", unit="kg")["quantity"] == 0
     assert invoke(expression="(1/3)*3-1", unit="kg")["quantity"] == 0
-    assert invoke(expression="-(2.125)", unit="kg", places=2)["quantity"] == -2.12
-    assert invoke(expression="2.135", unit="kg", places=2)["quantity"] == 2.14
+    assert (
+        invoke(expression="-(2.125)", unit="kg", places=2)["rounded_quantity"] == -2.12
+    )
+    assert invoke(expression="2.135", unit="kg", places=2)["rounded_quantity"] == 2.14
     assert invoke(expression="1e-3 * 3.5", unit="kg")["quantity"] == 0.0035
 
 
@@ -149,7 +151,8 @@ def test_short_form_and_unused_inputs():
 def test_reuse_uses_exact_not_displayed_or_binary_value(tmp_path, monkeypatch):
     monkeypatch.setenv("LCA_CALC_DIR", str(tmp_path))
     first = invoke(expression="1/3", unit="g", places=2)
-    assert first["exact"] == "1/3" and first["quantity"] == 0.33
+    assert first["exact"] == "1/3" and first["quantity"] == 1 / 3
+    assert first["rounded_quantity"] == 0.33
     assert first["decimal"] == "0." + "3" * 34
     ref = {
         "name": "part",
@@ -306,7 +309,8 @@ def test_stdio_calculation_round_trip(tmp_path):
             )
             assert not energy.is_error
             converted = _data(energy)
-            assert converted["quantity"] == 0.22 and converted["exact"] == "279/1250"
+            assert converted["rounded_quantity"] == 0.22
+            assert converted["quantity"] == 0.2232 and converted["exact"] == "279/1250"
             assert converted["inputs"][0]["item_id"] == "i-meter"
             key = converted["calculation_id"]
             assert json.loads((tmp_path / f"{key}.json").read_bytes()) == converted
@@ -410,7 +414,7 @@ def test_live_row_exact_chain_and_conversion(foreground):
             output = await client.call_tool("evaluate", args)
             assert not output.is_error, output.content
             value = _data(output)
-            assert source["quantity"] == 0.33 and value["exact"] == "1"
+            assert source["quantity"] == 1 / 3 and value["exact"] == "1"
             assert value["inputs"] == [
                 dict(
                     name="s",
@@ -568,3 +572,46 @@ def test_convert_unrounded_intermediate_and_archive_upstream(foreground):
     assert set(records) == {key, result["calculation_id"]}
     invoke("convert", calculation_id=key, to_unit="g", quantity=0.33, fails=True)
     invoke("convert", calculation_id=result["calculation_id"], to_unit="kg", fails=True)
+
+
+def test_historical_display_and_modern_exact_values(tmp_path, monkeypatch):
+    monkeypatch.setenv("LCA_CALC_DIR", str(tmp_path))
+    v = invoke(expression="1/7", unit="kg", places=0)
+    assert v["rounded_quantity"] == 0 and v["quantity"] == 1 / 7
+    path = tmp_path / (v["calculation_id"] + ".json")
+    args = dict(
+        expression="a*7",
+        unit="kg",
+        inputs=[dict(name="a", calculation_id=v["calculation_id"])],
+    )
+    path.write_text(json.dumps({**v, "quantity": 0}))
+    invoke(fails=True, **args)
+    path.write_text(json.dumps({**v, "rounded_quantity": 1}))
+    invoke(fails=True, **args)
+    v["quantity"] = v.pop("rounded_quantity")
+    path.write_text(json.dumps(v))
+    assert invoke(**args)["exact"] == "1"
+    assert json.loads(path.read_bytes()) == v
+    path.write_text(json.dumps({**v, "quantity": 0.01}))
+    invoke(fails=True, **args)
+
+
+def test_minimal_receipt_requires_full_projection(tmp_path, monkeypatch):
+    monkeypatch.setenv("LCA_CALC_DIR", str(tmp_path))
+    receipt = invoke(expression="1/7", unit="kg")
+    key = receipt["calculation_id"]
+    path = tmp_path / (key + ".json")
+    minimal = {k: v for k, v in receipt.items() if k not in ("decimal", "places")}
+    args = dict(
+        expression="a*7", unit="kg", inputs=[dict(name="a", calculation_id=key)]
+    )
+    path.write_text(json.dumps(minimal))
+    assert invoke(**args)["exact"] == "1"
+    for bad in (
+        {"quantity": 0.143},
+        {"places": 2},
+        {"decimal": "0.143"},
+        {"rounded_quantity": 0},
+    ):
+        path.write_text(json.dumps({**minimal, **bad}))
+        invoke(fails=True, **args)

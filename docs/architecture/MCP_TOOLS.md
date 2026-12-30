@@ -53,7 +53,7 @@
 - `evaluate` 只要求 `expression` 和结果 `unit`。纯数字直接列式。具名变量可用 `values` 字典简写，输入单位默认 `"1"`。需要单位、来源或前次结果时改用 `inputs` 数组，不能同时传两者。
 - `convert` 限同量纲，传 `quantity`、`from_unit`、`to_unit`，也可传前景工作稿的 `item_id` 与 `to_unit`。未入稿的中间结果可用 `calculation_id` 和 `to_unit` 直接换算，保留原计算依据。
 
-成功调用返回 `calculation_id`，`exact` 保存精确分数或整数。`places` 仅舍入返回的 `quantity`。例如计算 `20 / 3` 时指定 `places=1`，得到 6.7。下一步 `evaluate` 的 `inputs` 用 `name` 和上一步的 `calculation_id` 引用 20/3，再乘 3 得 20。这是未写入清单的中间结果。前景跨行只传 `inputs=[{"name":"x","item_id":"I1"}]`，工具从同一版工作稿读取采用值并关联适用回执。
+成功调用返回 `calculation_id`，`exact` 保存精确分数或整数。`quantity` 使用未按小数位舍入的数值，`places` 仅生成 `rounded_quantity`。例如计算 `20 / 3` 时指定 `places=1`，展示值为 6.7。下一步 `evaluate` 的 `inputs` 用 `name` 和上一步的 `calculation_id` 引用 20/3，再乘 3 得 20。这是未写入清单的中间结果。前景跨行只传 `inputs=[{"name":"x","item_id":"I1"}]`，工具从同一版工作稿读取采用值并关联适用回执。
 
 宿主提供本轮回执目录 `LCA_CALC_DIR`。前景工作区另以 `LCA_CALC_DRAFT` 绑定当前任务，Agent 不能指定项目、文件路径或修订号。工具将成功结果保存为 `<calculation_id>.json`。调用仅表示试算，清单通过显式 ID 采用结果。详见[计算回执与归档](ARTIFACTS.md#计算回执)。
 
@@ -128,3 +128,13 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 ## 系统建模与分析
 
 用 `inspect_system` 检查产品系统、方法和参数。用 `solve_system` 获取环境流清单，按需增加影响方法、贡献目标及单参数情景。用 `read_system_result` 分区读取本轮回执。创建系统需单独授权，默认关闭。详见 [openLCA 操作及限制](../../harness/tools/control_openlca/README.md)。
+
+## 从依据填写主稿
+
+编辑工具按当前输出类型和角色权限开放写入方式。先读取当前稿件，选一种方式提交。提交成功只推进主稿修订号，核对时用 `read`、`validate`，交卷仍使用 `deliver`。没有相应授权的岗位无法使用快捷写入。通用字段编辑和 JSON Patch 保留。
+
+- 前景整行写入在 `derived` 的数量依据中传本次 `calculation_id`，保留 `fields`、`actor`、`ref`。可以省略行数量及单位和该依据中的公式及输入。展开前核验本轮回执，冲突不予代填。
+- 映射沿用 `map_record`、`map_select` 和 `map_summary`。同量纲自动换算复用推算主量的计算编号，保留从计入量到原始依据的完整链条。
+- 系统清单和分析可用 `edit(system_result=...)`。提交本轮求解回执号、选择的目标、覆盖范围、资料位置和证据说明。清单补充模型边界。分析选取单个目标，另给结论、局限，做参数重算时注明单位和固定条件。工具查找原表索引，按计划装配结果，给占比和变化量生成计算回执。操作不启动新求解，也不修改数据库。
+- 有直接因子时用 `edit(factor_analysis=...)`。各行分别给活动量、因子、单位和两处原件定位。明确列出 `excluded` 缺项及原因。独立情景用 `changed_id` 指向计入项，选择变化的活动量或因子，指定 `after` 或有符号的 `change_pct`。每项变化都从基准开始。工具按明确的单位比和固定范围计算。已有完整贡献表、复杂换算或无法建立关系时仍可按普通字段编辑。
+- 后两种方式要求已授权读主稿、读来源、读回执、编辑和计算。采用求解回执还须有读取系统结果的权限。引用可用 `S1#L2` 等本轮资料别名，工具写入完整 ID。整组替换已有内容前先复核并显式指定 `replace=true`。计划字段不可改写。核对署名、证据覆盖、假设和适用范围仍由研究者负责。

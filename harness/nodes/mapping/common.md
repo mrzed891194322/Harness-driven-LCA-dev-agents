@@ -3,3 +3,4 @@
 已查证但仅部分可用时填 partial 和 gaps。无可支持条目用 no_data、空 data.items、evidence 查证记录及 gaps。读取出错应先纠正，不能据此断言没有数据。
 只有需要保留备选且已有映射行时才补候选，用 read(index=true) 核对行 ID。可直接选供方，尚未建行时保留回执编号，按需交接，不要原样重试。
 按本轮计划范围判断完整度。partial 中已记录的计量、折算与供方回执仍须逐项核对。原件同时列出同一需求的合计、小计和明细时，在 map_record 用 parent_id 指向本映射内直属合计行 ID，可逐级关联。只计入合计或其下级中的一个层级，其他表示保留并注明排除原因。独立订单即使数量相同、供方相同也分别保留原始定位。无法判明是否重叠时暂缓相关行，继续处理独立需求。
+从原件推算主量，在 map_record 提交 observations 和本轮 calculation_id。map_select 的同量纲自动换算会沿用推算回执的精确值。需自行折算推算主量时，用主量 calculation_id 作输入，结果编号作为 conversion_id。推算交付基准用 map_summary 的 reference_flow.calculation_id。rounded_quantity 仅供展示。

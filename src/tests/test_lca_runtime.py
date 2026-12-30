@@ -551,7 +551,7 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert {"values", "inputs"} <= params["properties"].keys()
     assert actions[11]["args"] == calls[11][1]
     for i, value, unit, exact in [
-        (11, 6666.7, "g", "20000/3"),
+        (11, 20000 / 3, "g", "20000/3"),
         (12, 20000, "g", "20000"),
         (13, 20, "kg", "20"),
     ]:

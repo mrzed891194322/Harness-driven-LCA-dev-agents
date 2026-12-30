@@ -155,17 +155,22 @@ def _precision(value: Fraction, places: int | None) -> dict:
         raise CalculationError("结果超出支持的数量级。")
     with localcontext(Context(prec=34)):
         decimal = Decimal(value.numerator) / Decimal(value.denominator)
-    rounded = round(value, places) if places is not None else value
     return {
         "exact": str(value),
         "decimal": str(decimal),
         "places": places,
-        "quantity": _quantity(rounded),
+        "quantity": _quantity(value),
+        **(
+            {"rounded_quantity": _quantity(round(value, places))}
+            if places is not None
+            else {}
+        ),
     }
 
 
-def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
-    if root is None or not re.fullmatch(_ID, key):
+def read_record(root: Path | None, key: str) -> dict:
+    """Check the stored fraction and both numeric projections before adopting a result."""
+    if root is None or not isinstance(key, str) or not re.fullmatch(_ID, key):
         raise CalculationError("请引用本轮已有的 calculation_id。")
     path = root / f"{key}.json"
     try:
@@ -181,7 +186,18 @@ def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
             or record["ok"] is not True
             or not isinstance(record["formula"], str)
             or not isinstance(record["inputs"], list)
+            or any(
+                not isinstance(i, dict)
+                or type(i.get("quantity")) not in (int, float)
+                or not isinstance(i.get("unit"), str)
+                or not i["unit"].strip()
+                for i in record["inputs"]
+            )
             or type(record["quantity"]) not in (int, float)
+            or (
+                "rounded_quantity" in record
+                and type(record["rounded_quantity"]) not in (int, float)
+            )
         ):
             raise ValueError
         if not re.fullmatch(
@@ -189,18 +205,35 @@ def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
         ):
             raise ValueError
         value = Fraction(record["exact"])
-        places = record["places"]
+        minimal = not {"decimal", "places", "rounded_quantity"}.intersection(record)
+        places = None if minimal else record["places"]
         if places is not None and (type(places) is not int or not 0 <= places <= 12):
+            raise ValueError
+        if places is None and "rounded_quantity" in record:
             raise ValueError
         if not isinstance(record["unit"], str) or not record["unit"].strip():
             raise ValueError
-        if any(record[k] != v for k, v in _precision(value, places).items()):
+        expected = _precision(value, places)
+        # A minimal node receipt has no display fields. Its quantity must
+        # still be the full numeric projection of the stored fraction.
+        if minimal:
+            del expected["places"], expected["decimal"]
+        # Older runs stored a rounded quantity. Reuse their exact fraction only
+        # if the original receipt passes its original consistency check.
+        if places is not None and "rounded_quantity" not in record:
+            expected["quantity"] = expected.pop("rounded_quantity")
+        if any(record[k] != v for k, v in expected.items()):
             raise ValueError
-        return value, record["unit"]
+        return record
     except (OSError, KeyError, ValueError, TypeError, RecursionError, RuntimeError):
         raise CalculationError(
             "未找到本轮有效计算回执，请核对 calculation_id。"
         ) from None
+
+
+def _read(root: Path | None, key: str) -> tuple[Fraction, str]:
+    record = read_record(root, key)
+    return Fraction(record["exact"]), record["unit"]
 
 
 def _arguments(
@@ -340,7 +373,7 @@ def _tool(name: str, description: str, required: list[str], **properties) -> typ
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 12,
-                    "description": "仅对最终 quantity 保留指定小数位，中点取偶。decimal 保留舍入前值（34 位有效数字）。",
+                    "description": "可选。仅 rounded_quantity 按指定位数显示，写稿用 quantity，后续计算用 calculation_id。",
                 },
             },
             "required": required,
@@ -379,20 +412,35 @@ TOOLS = {
 }
 
 
-def convert_record(root: Path, args: dict) -> dict:
-    """Issue the same immutable receipt for an authorized host unit conversion."""
-    if not Draft202012Validator(TOOLS["convert"].input_schema).is_valid(args):
-        raise CalculationError(
-            "当前单位不能自动换算，请核实单位与口径后用具名计算，或暂缓。"
-        )
-    if root.resolve() != root or not root.is_dir():
+def _issue_record(root: Path, name: str, args: dict) -> dict:
+    if not Draft202012Validator(TOOLS[name].input_schema).is_valid(args):
+        if name == "convert":
+            raise CalculationError(
+                "当前单位不能自动换算，请核实单位与口径后用具名计算，或暂缓。"
+            )
+        raise CalculationError("请核对公式、具名输入、单位与参数类型。")
+    if root.resolve() != root:
         raise CalculationError("本轮计算目录不可用。")
-    result = _calculate("convert", args, root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        result = _calculate(name, args, root)
+    except ZeroDivisionError:
+        raise CalculationError("分母为零，请检查输入值。") from None
     payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode()
     if len(payload) > _MAX_BYTES:
         raise CalculationError("输入记录过长。")
     _save(root, result["calculation_id"], payload)
     return result
+
+
+def convert_record(root: Path, args: dict) -> dict:
+    """Issue the same immutable receipt for an authorized host unit conversion."""
+    return _issue_record(root, "convert", args)
+
+
+def evaluate_record(root: Path, args: dict) -> dict:
+    """Issue a run-local receipt for an authorized editor's calculation."""
+    return _issue_record(root, "evaluate", args)
 
 
 def call(name: str, args: dict) -> types.CallToolResult:

@@ -78,7 +78,7 @@ def _check_calculation(
     ref_field = "ref" if basis else "calculation_id"
     key = result[ref_field]
     fields = ("quantity", "unit") if basis else ("formula", "quantity", "unit")
-    pending = [key]
+    pending = [(key, None, path)]
     seen = set()
     original = False
     # A conversion can consume a derived amount by ID. Its individual source
@@ -89,12 +89,19 @@ def _check_calculation(
         if "calculation_id" in trace and "quantity" in trace["fields"]
     }
     while pending:
-        rid = pending.pop()
-        if rid in seen:
-            continue
-        seen.add(rid)
+        rid, operand, location = pending.pop()
         try:
-            rec = calculations.read_record(folder, rid)
+            rec = (
+                records[rid]
+                if rid in seen
+                else calculations.read_record(folder, rid, verify_precision=True)
+            )
+            if operand is not None and not calculations.matches_operand(operand, rec):
+                error(location, "calculation", "请采用上一步的未舍入输入值及单位。")
+                return
+            if rid in seen:
+                continue
+            seen.add(rid)
             inputs = rec["inputs"]
             if (
                 not isinstance(inputs, list)
@@ -128,7 +135,9 @@ def _check_calculation(
                             )
                             return
                         original = True
-                    pending.append(upstream)
+                    pending.append(
+                        (upstream, item, f"/calculations/{rid}/inputs/{idx}")
+                    )
                     continue
                 if basis:
                     sid, _, locator = item.get("ref", "").partition("#")

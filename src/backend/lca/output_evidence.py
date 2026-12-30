@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from fractions import Fraction
-
 from harness.tools.shared.control_openlca import system_receipts
 
 from . import calculations, mapping_receipts
@@ -46,7 +44,7 @@ def collect(project, run, data, metadata, records, exported, *, strict=False):
                 return providers[key]
             if key not in records:
                 records[key] = calculations.read_record(
-                    calculations.directory(project, run), key
+                    calculations.directory(project, run), key, verify_precision=True
                 )
             return records[key]
         except (ValueError, OSError, KeyError, TypeError):
@@ -74,12 +72,13 @@ def collect(project, run, data, metadata, records, exported, *, strict=False):
         if field in ("share_calculation", "relative_calculation"):
             pct = field.removesuffix("_calculation") + "_pct"
             target = {"quantity": parent.get(pct), "unit": "%"}
-        amount = record.get("quantity")
-        if field == "inputs" and "exact" in record:
-            amount = float(Fraction(record["exact"]))
-        if ("quantity" in target and target["quantity"] != amount) or (
-            "unit" in target and target["unit"] != record.get("unit")
-        ):
+        if field == "inputs":
+            matches = calculations.matches_operand(target, record)
+        else:
+            matches = (
+                "quantity" not in target or target["quantity"] == record["quantity"]
+            ) and ("unit" not in target or target["unit"] == record["unit"])
+        if not matches:
             error(path, "采用的结果或单位与计算回执不一致。")
         if key not in checked:
             checked.add(key)

@@ -72,6 +72,28 @@ _READ_TARGETS = {
 }
 
 
+def _edit_options(role: dict, contract: str | None) -> dict:
+    """Mount only operations allowed by the frozen output contract and role."""
+    grants = set(role.get("controls") or ())
+    tools = set(role.get("tools", ()))
+    if not {"edit", "read", "read_source", "read_receipt"} <= grants:
+        return {}
+    if "calculation.evaluate" not in tools:
+        return {}
+    options = {}
+    if contract == "impact_analysis@1":
+        from . import factor_edit
+
+        options["factor_analysis"] = factor_edit.schema()
+    if contract in ("system_lci@1", "impact_analysis@1") and (
+        "control_openlca.read_system_result" in tools
+    ):
+        from . import solver_edit
+
+        options["system_result"] = solver_edit.schema()
+    return options
+
+
 def descriptors(spec: dict, actor: str) -> dict:
     """One declaration for Pi permission policy, MCP discovery and tool enforcement."""
     role = spec["agents"][actor]
@@ -162,12 +184,19 @@ def descriptors(spec: dict, actor: str) -> dict:
             if not allowed("read_source"):
                 tools["map_summary"][1]["properties"].pop("reference_flow", None)
     if allowed("edit", role.get("write")):
+        options = _edit_options(
+            role, type_rule.get("const") if isinstance(type_rule, dict) else None
+        )
+        hint = "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。"
+        if options:
+            hint += "也可单独传 " + " 或 ".join(options) + "，自动填写结果和计算依据。"
         tools["edit"] = (
-            "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。",
+            hint,
             _object(
                 path={"type": "string"},
                 fields={"type": "object", "minProperties": 1},
                 changes={"type": "array", "minItems": 1, "items": _CHANGE},
+                **options,
             ),
         )
     sharing = role.get("shared_notes", [])
@@ -324,6 +353,12 @@ class Control:
         try:
             if name not in self.tools:
                 return self.denied()
+            if name == "edit":
+                special = {"system_result", "factor_analysis"} & args.keys()
+                if not special <= self.tools[name]["inputSchema"]["properties"].keys():
+                    return self.denied()
+                if special and len(args) != 1:
+                    raise ValueError("每次只传一种写入方式。")
             if name == "read":
                 grants = self.spec["agents"][self.actor].get("controls")
                 required = {_READ_TARGETS[k] for k in args if k in _READ_TARGETS} or {
@@ -344,10 +379,27 @@ class Control:
                     )
                 if name == "read" and error.validator == "additionalProperties":
                     raise ValueError("read 参数未绑定，请按本轮工具定义选择读取目标。")
+                hint = "参数不符合工具定义。"
+                if name == "edit" and special:
+                    if error.validator == "required":
+                        fields = [
+                            k for k in error.validator_value if k not in error.instance
+                        ]
+                        hint = "缺少字段 " + "、".join(fields) + "。"
+                    elif error.validator == "additionalProperties":
+                        hint = (
+                            "仅支持字段 "
+                            + "、".join(error.schema.get("properties", {}))
+                            + "。"
+                        )
+                    elif error.validator == "oneOf":
+                        hint = "请按工具定义只选择一种目标或扰动方式。"
+                    elif error.validator in {"type", "enum"}:
+                        hint = f"所需类型或可选值为 {error.validator_value}。"
                 result = {
                     "ok": False,
                     "code": "invalid_arguments",
-                    "error": f"{error.json_path} 参数不符合工具定义。",
+                    "error": f"{error.json_path} {hint}",
                 }
             else:
                 result = self._invoke(name, args)
@@ -497,6 +549,14 @@ class Control:
         if name == "edit":
             if self.revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
+            if set(args) == {"factor_analysis"}:
+                from . import factor_edit
+
+                return factor_edit.write(self, args["factor_analysis"])
+            if set(args) == {"system_result"}:
+                from . import solver_edit
+
+                return solver_edit.write(self, args["system_result"])
             if set(args) == {"path", "fields"}:
                 from .schema_fields import changes, object_path
 
@@ -510,6 +570,16 @@ class Control:
                 patch = args["changes"]
             else:
                 raise ValueError("请传 path 及 fields，或单独传 changes。")
+            rule = self.spec["schema"].get("properties", {}).get("type")
+            role = self.spec["agents"][self.actor]
+            if (
+                isinstance(rule, dict)
+                and rule.get("const") == "foreground@5"
+                and {"read", "read_receipt", "edit"} <= set(role.get("controls") or ())
+            ):
+                from .foreground_edit import expand
+
+                patch = expand(self.project, self.spec["run_id"], patch)
             updated = self.project.edit(key, owner, self.revision, patch, self.actor)
             self.revision = updated["revision"]
             return {"ok": True, "revision": self.revision}

@@ -5,7 +5,7 @@ task: >-
 contacts: [calculator, reviewer]
 tools:
   harness_control:
-    - read: [draft, source]
+    - read: [draft, source, receipt]
     - inspect_schema
     - validate
     - edit

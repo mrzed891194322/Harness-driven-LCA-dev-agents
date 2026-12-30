@@ -93,6 +93,34 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
             prompt.append(
                 "长回执用 read(provider_receipt_id=编号) 或 read(calculation_id=编号) 分页。"
             )
+        edits = enabled.get("edit", {}).get("inputSchema", {}).get("properties", {})
+        if "factor_analysis" in edits:
+            prompt.append(
+                "已有活动量和直接因子时，先 read()，再一次 edit(factor_analysis={unit,method,items,excluded,scenarios})。"
+                "items 每项给 id、activity、unit、activity_ref、factor、factor_unit、factor_ref。"
+                "excluded 缺项逐条给 id、reason、ref，无缺项传 []。引用可用 S1#L2。"
+                "情景给 id、changed_id、changed_field（factor 或 activity）、ref，另给 after 或 change_pct（如 -10）。"
+                "工具自动计算贡献、基准、小计和情景，保留计划及依据。"
+            )
+        if "system_result" in edits:
+            hint = (
+                "已实际求解时先 read()，再 edit(system_result={system_receipt_id,targets,coverage,upstream,evidence})。"
+                "targets 数组用 {impact_id} 或 {flow_id,direction,location_id}。"
+                "upstream 是资料定位数组，evidence 是说明数组，partial 要另给 gaps。"
+            )
+            if "factor_analysis" in edits:
+                hint += (
+                    "分析只选一项目标，另给 conclusions、limitations 两个文字数组。"
+                    "有参数重算时给 parameter_unit 和 held_fixed，自动填写占比与变化量。"
+                )
+            else:
+                hint += "清单另给 provenance 说明模型来源与边界。"
+            prompt.append(hint)
+        if edits.keys() & {"system_result", "factor_analysis"}:
+            prompt.append(
+                "采用快捷写入时，不必手抄计算回执、计划或结果索引。"
+                "已有结果时先核对，确认整组替换才在参数内传 replace=true。写入后 read()、validate() 核实再交卷。"
+            )
         if "map_record" in actions:
             prompt.append(
                 "map_record 记录来源，默认 pending。给 id、flow 和 observations。每项用 source 配 cell 或 line/quote，数值须有单位，文本另给 value。未知目标量给观察命名 field。推算量传 calculation_id。"
@@ -114,7 +142,7 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
                 )
             else:
                 prompt.append(
-                    "计算用 expression、unit。具名变量用 values 或含来源的 inputs。连续计算用 {name,calculation_id}。"
+                    "计算用 expression、unit。具名变量用 values 或含来源的 inputs。连续计算用 {name,calculation_id}。quantity 保留计算值，rounded_quantity 仅供显示。"
                 )
         if "calculation.convert" in role["tools"]:
             prompt.append(

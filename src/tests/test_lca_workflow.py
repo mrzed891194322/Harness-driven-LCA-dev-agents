@@ -575,7 +575,8 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
             )
             del param["direction"], param["exchange"]
             draft["data"]["items"].append(param)
-            assert param["quantity"] == 0.67 and row["quantity"] == 2
+            assert rate["rounded_quantity"] == 0.67
+            assert param["quantity"] == 2 / 3 and row["quantity"] == 2
             for field, bad in [
                 ("formula", "rate*4"),
                 ("calculation_id", "calc_" + "0" * 24),

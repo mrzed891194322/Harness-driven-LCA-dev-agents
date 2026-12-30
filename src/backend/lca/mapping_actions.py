@@ -262,7 +262,9 @@ def _observation(control, obs, default) -> dict:
 def _calc(control, key):
     try:
         rec = calculations.read_record(
-            calculations.directory(control.project, control.spec["run_id"]), key
+            calculations.directory(control.project, control.spec["run_id"]),
+            key,
+            verify_precision=True,
         )
         if not rec.get("inputs"):
             raise ValueError("missing inputs")
@@ -735,11 +737,16 @@ def _compact(control, doc, name, args):
                 (
                     t
                     for t in row["trace"]
-                    if "quantity" in t["fields"] and t["origin"] == "source"
+                    if "quantity" in t["fields"]
+                    and t["origin"] in ("source", "derived")
                 ),
                 None,
             )
-            if trace:
+            if trace and trace.get("calculation_id"):
+                # Preserve the exact fraction as well as the link to the adopted
+                # amount. The row validation below still checks the original unit.
+                units = dict(calculation_id=trace["calculation_id"], to_unit=unit)
+            elif trace:
                 units["ref"] = trace["ref"]
         try:
             auto = convert_record(root, units)["calculation_id"]
