@@ -108,6 +108,7 @@ def descriptors(spec: dict, actor: str) -> dict:
     is_mapping = isinstance(type_rule, dict) and type_rule.get("const") in (
         "mapping@3",
         "mapping@4",
+        "model@1",
     )
     # Advertise only the read targets actually bound for this task.
     targets = {}
@@ -168,7 +169,17 @@ def descriptors(spec: dict, actor: str) -> dict:
                 "required": ["verdict", "note"],
             },
         )
-    if is_mapping and type_rule["const"] == "mapping@4":
+    if (
+        is_mapping
+        and type_rule["const"] == "model@1"
+        and allowed("build_model", False)
+        and {"read", "read_source", "read_receipt", "edit"}.issubset(grants or [])
+    ):
+        tools["build_model"] = (
+            "从核对过的整份稿新建前景和产品系统，写入已授权副本并求解基准。使用前先 read()，写入中断须核查记录。",
+            _object(),
+        )
+    if is_mapping and type_rule["const"] in ("mapping@4", "model@1"):
         mode = "compact" if explicit else role.get("mapping_tools", "legacy")
         if explicit or mode == "candidates" or role.get("write"):
             tools.update(
@@ -261,6 +272,7 @@ class Control:
         mapping_export: dict | None = None,
         *,
         draft_row: bool = False,
+        preparing: bool = False,
     ) -> list[dict]:
         from .definitions import validate
 
@@ -282,6 +294,13 @@ class Control:
         contract = rule.get("const") if isinstance(rule, dict) else None
         used = records if records is not None else {}
         exported = mapping_export if mapping_export is not None else {}
+        model = contract == "model@1"
+        if model:
+            from . import model_contract
+
+            if preparing or draft_row:
+                schema = model_contract.draft_schema(schema)
+            contract = "mapping@4"
         # Historical contracts have dedicated evidence formats. A custom output
         # cannot bypass receipt checks by setting its own editable type field.
         if contract not in ("foreground@4", "foreground@5", "mapping@3", "mapping@4"):
@@ -321,8 +340,11 @@ class Control:
             return errors
         from .cell_evidence import check_calculation_inputs, check_cells
 
+        original = data
+        if model:
+            data = model_contract.mapping_view(original)
         if contract != "foreground@4":
-            errors = check_cells(self.project, data, metadata)
+            errors = check_cells(self.project, original, metadata)
             if errors:
                 return errors
         if contract in ("mapping@3", "mapping@4"):
@@ -341,6 +363,8 @@ class Control:
             errors = check_calculation_inputs(
                 self.project, metadata, used, foreground=contract == "foreground@5"
             )
+        if model and not errors and not (preparing or draft_row):
+            errors = model_contract.verify(self, original, exported)
         return errors
 
     @staticmethod
@@ -547,6 +571,10 @@ class Control:
             if details.get("mapping_warnings"):
                 result["mapping_warnings"] = details["mapping_warnings"]
             return result
+        if name == "build_model":
+            from .model_build import execute
+
+            return execute(self)
         if name in mapping_actions.OPERATIONS:
             return mapping_actions.write(self, name, args)
         if name == "edit":

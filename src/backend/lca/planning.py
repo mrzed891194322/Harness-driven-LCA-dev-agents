@@ -209,6 +209,18 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             raise ValueError(f"{field.label} 取值无效。")
         if field.required and not value.strip():
             raise ValueError("请填写" + field.label)
+    if (
+        cat.schemas[output].get("properties", {}).get("type", {}).get("const")
+        == "model@1"
+    ):
+        from uuid import UUID
+
+        if method := plan.fields.get("impact_method_id"):
+            try:
+                if str(UUID(method)) != method:
+                    raise ValueError
+            except ValueError:
+                raise ValueError("请填写实际的影响方法 UUID 或留空。") from None
     source_ids = list(dict.fromkeys(plan.source_ids))
     if plan.all_sources:
         source_ids = list(

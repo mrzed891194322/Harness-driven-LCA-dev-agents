@@ -397,6 +397,20 @@ def test_panel_empty_optional_values_and_evidence_gaps(tmp_path, workflow, requi
         ignore=shutil.ignore_patterns("__pycache__"),
     )
 
+    plan_id = workflow
+    if workflow == "system_lci":
+        # Older personal templates keep working without advertising two extra
+        # built-in tasks. Exercise the template through the same panel API.
+        import json
+
+        from backend.lca.definitions import Catalog
+
+        plan_id = "personal-lci"
+        template = Catalog(tmp_path).plans[workflow].model_dump()
+        path = tmp_path / ".local/harness/workflows" / f"{plan_id}.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**template, "id": plan_id}), encoding="utf8")
+
     def driver(name, prompt, call):
         d = call("read")["data"]
         assert d["context"] == fields
@@ -417,11 +431,14 @@ def test_panel_empty_optional_values_and_evidence_gaps(tmp_path, workflow, requi
 
     with client(tmp_path, driver) as api:
         catalog = api.get("/api/lca/catalog").json()
-        plan = next(w for w in catalog["workflows"] if w["id"] == workflow)
+        plan = next(w for w in catalog["workflows"] if w["id"] == plan_id)
+        assert plan["nodes"] == [workflow]
+        assert workflow in {n["id"] for n in catalog["nodes"]}
+        assert workflow in catalog["schemas"]
         fields = {f["id"]: required.get(f["id"], "") for f in plan["fields"]}
         assert all(not f["required"] or fields[f["id"]] for f in plan["fields"])
         request = dict(
-            workflow=workflow,
+            workflow=plan_id,
             mode="new",
             notes="仅讨论厂内范围。",
             source_ids=[],

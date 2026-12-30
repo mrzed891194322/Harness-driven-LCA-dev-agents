@@ -9,6 +9,7 @@
 | `read()` | 读取主文件。用 `source` 读取本轮非 PDF 资料，用 `input` 读取已绑定的只读输入。 |
 | `inspect_schema()`、`validate()` | 查看类型或主动预检。预检没有正式接收效力。 |
 | `edit(changes)` | 授权写者执行 JSON Patch 的 add、replace、remove。空路径允许替换整份 JSON 对象。 |
+| `build_model()` | [建模与基准计算](ARTIFACTS.md#建模与基准计算)。仅授权的建模者能用。服务依据本轮稿件和本机授权创建对象，不接受外部指定的对象、路径或求解结果。 |
 | `review(verdict, note, item_ids?)` | 仅授权复核者可以登记意见，绑定最近读取的主稿修订。 |
 | `send(to, message)` | 联系许可范围内的同事。成功后结束本回合。 |
 | `pause(reason)` | 描述缺项并等待补料。再次启动时沿用已回存的稿件。 |

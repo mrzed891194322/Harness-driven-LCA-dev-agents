@@ -114,6 +114,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const nodes = planNodes(catalog, workflow);
   const path = basePath(project);
   const usesDatabase = workflow.fields.some(field => field.id === "database");
+  const buildsModel = nodes.some(node => Object.values(node.agents).some(role => role.controls?.includes("build_model")));
   const connection = useOpenLcaDatabase(usesDatabase);
   const [baselineReady, setBaselineReady] = useState(!base);
   const databaseEdited = useRef(false);
@@ -147,7 +148,8 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }
 
-  const connectedDatabase = connection.status === "ok" ? connection.database : "";
+  // A reachable IPC endpoint does not establish which copy the user authorized.
+  const connectedDatabase = !buildsModel && connection.status === "ok" ? connection.database : "";
   useEffect(() => {
     if (!usesDatabase || !baselineReady || busy || !connectedDatabase || databaseEdited.current) return;
     const current = latestPlan.current;
@@ -260,6 +262,11 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       <div className={step === 0 ? "lca-stack plan-content" : "plan-content-full"}>
       {step === 0 &&
         <div className="lca-path plan-details-heading" role="heading" aria-level={3}><ClipboardList size={16} aria-hidden="true"/>{t("计划细节", "Plan details")}</div>}
+      {buildsModel && (step === 0 || (step === 3 && preview)) && <div className="status-banner warn">
+        <strong>{t("将写入 openLCA 数据库副本", "Writes to an openLCA database copy")}</strong>
+        <p>{t("请在桌面端核对活动副本和 IPC 端口。计划中的副本全名需与启动时设置的 HARNESS_MODEL_COPY 一致。",
+          "Verify the active copy and IPC port in openLCA Desktop. Its full name must match HARNESS_MODEL_COPY at startup.")}</p>
+      </div>}
       {step === 0 && <>
         <div className="lca-fields">
           {workflow.fields.map(field => usesDatabase && field.id === "database" ?

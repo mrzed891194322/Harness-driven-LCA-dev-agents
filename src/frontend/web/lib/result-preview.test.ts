@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculationCounts, mappingPreview, metricSummary, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
+import { calculationCounts, mappingPreview, metricSummary, modelPreview, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -161,6 +161,44 @@ test("v4 eligibility checks fulfillment independently from duplicate coverage", 
     assert.equal(v.rows[0].fulfillment, fulfillment);
     assert.equal(v.rows[0].scopeQuote, quote);
   }
+});
+
+test("model accounting, process exchange readback and baseline receipts are distinct", () => {
+  const row = { ...mapped, process: "mix", adoption: { ...adoption, fulfillment: "not_required" } };
+  const exchange = { id: row.id, process_id: "X", exchange_id: 2, quantity: 3, unit: "kg" };
+  const product_system = {
+    product_system_id: "system", graph: { status: "success" }, exchanges: [exchange],
+    process_ids: { mix: "X", polish: "Y" },
+  };
+  const solver = { product_system_id: "system", system_receipt_id: "S" };
+  const model = { type: "model@1", data: { items: [row] }, product_system, solver };
+  const decisions = mappingPreview(model, committed);
+  assert.ok(decisions && !decisions.legacy);
+  assert.equal(decisions.ready, 1);
+  assert.equal(modelPreview(mapping, {}), null);
+  assert.equal(modelPreview(model)?.built, false);
+  assert.equal(modelPreview(model, { ...committed, systems: {} })?.built, false);
+
+  const build = { status: "verified", system_receipt_id: "S", product_system };
+  assert.equal(modelPreview(model, { build: { ...build, status: "pending" } })?.built, false);
+  const wrongModel = { ...build, product_system: { product_system_id: "other" } };
+  assert.equal(modelPreview(model, { build: wrongModel })?.built, false);
+  const readback = modelPreview(model, { build });
+  assert.ok(readback?.built);
+  assert.equal(readback.processes, 2);
+  assert.equal(readback.solved, false);
+  assert.equal(readback.readback(row)?.amount, "3 kg");
+  assert.equal(readback.readback({ ...row, process: "polish" }), null);
+  const duplicate = { ...product_system, exchanges: [exchange, exchange] };
+  assert.equal(modelPreview({ ...model, product_system: duplicate }, { build })?.readback(row), null);
+  const receipt = { ...solver, operation: "solve_system", ok: true };
+  const solved = modelPreview(model, { build, systems: { S: receipt } });
+  assert.ok(solved?.solved);
+  assert.equal(solved.receiptId, "S");
+  const wrongBuild = { ...build, system_receipt_id: "unrelated" };
+  assert.equal(modelPreview(model, { build: wrongBuild, systems: { S: receipt } })?.solved, false);
+  const other = { ...receipt, product_system_id: "unrelated" };
+  assert.equal(modelPreview(model, { build, systems: { S: other } })?.solved, false);
 });
 
 test("independent result arrays retain zero and negative values and do not require data.items", () => {

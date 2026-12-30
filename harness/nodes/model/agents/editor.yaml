@@ -1,0 +1,24 @@
+task: >-
+  按资料建立工序、计量和连接。自行查库或协作查证后，确认可计入的供方与用量，按研究者授权在工作副本建立模型。
+  校核实际写入结果及求解回执，自主决定是否送审并交付。未解决的缺证保留原始依据。
+contacts: [search, reviewer]
+tools:
+  harness_control:
+    - read: [draft, source, receipt]
+    - inspect_schema
+    - validate
+    - edit
+    - map_record
+    - map_candidates
+    - map_select
+    - map_defer
+    - map_summary
+    - build_model
+    - shared_read
+    - shared_write
+    - send
+    - pause
+    - deliver
+  file_reader: [pdf_read, pdf_search, pdf_render]
+  calculation: [evaluate, convert]
+  control_openlca: [health_check, query_descriptors, get_process_details, inspect_provider, inspect_system, read_system_result]

@@ -43,6 +43,19 @@ def _clear(path: Path) -> None:
 def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
     """Start empty, import only selected inputs and give Pi only staged paths."""
     work = Project(root, archive.path.name, workspace=True)
+    # A terminated worker may have persisted creation intents before publish().
+    previous = work._file(".run.json")
+    if previous.is_file():
+        prior = safe_id(load_json(previous)["run_id"])
+        build = f"records/{prior}--0/build.json"
+        if work._file(build).is_file() and not archive._file(build).exists():
+            atomic_json(archive._file(build), load_json(work._file(build)))
+    if task.get("restart_of"):
+        prior = safe_id(task["restart_of"])
+        if archive._file(f"records/{prior}--0/build.json").exists():
+            raise ValueError(
+                "本轮已有写库记录，先核对归档的 build.json，不能自动重复写入。"
+            )
     _clear(work.path)
     key = safe_id(task["output"])
     with archive._locked():
@@ -125,6 +138,9 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
             if record["owner"] != owner or key != run["output"]:
                 raise ValueError("工作稿归属不匹配")
             writes[f"{prefix}/start.json"] = record
+            build = f"{prefix}/build.json"
+            if work._file(build).is_file():
+                writes[build] = load_json(work._file(build))
             reviews = work._file(f"{prefix}/reviews.json")
             if reviews.is_file():
                 writes[f"{prefix}/reviews.json"] = load_json(reviews)

@@ -355,7 +355,7 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
-            if data.get("type") == "mapping@4":
+            if data.get("type") in ("mapping@4", "model@1"):
                 from .mapping import check_receipt_placement
 
                 check_receipt_placement(data, updated)
@@ -508,6 +508,7 @@ class Project:
                     "provider_receipts",
                     "accounting",
                     "mapping_warnings",
+                    "build",
                     "systems",
                 ):
                     if field in mapping_export:

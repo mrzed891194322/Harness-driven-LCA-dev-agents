@@ -228,8 +228,10 @@ def solve_system(
     flow_ids: list[str | FlowTarget] | None = None,
     impact_ids: list[str] | None = None,
     parameter: Perturbation | None = None,
+    *,
+    receipt_folder=None,
 ) -> dict:
-    folder = directory()
+    folder = directory() if receipt_folder is None else receipt_folder
     started = utc_now()
     amount = number(amount)
     if amount <= 0:

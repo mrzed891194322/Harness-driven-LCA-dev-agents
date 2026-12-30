@@ -55,7 +55,7 @@ def _literal_inputs(path, inputs, unit, foreground):
 
 def _claims(data):
     foreground = data.get("type") == "foreground@5"
-    current = foreground or data.get("type") == "mapping@4"
+    current = foreground or data.get("type") in ("mapping@4", "model@1")
     basis = data.get("reference_flow")
     if basis and isinstance(basis.get("ref"), str):
         yield _Claim(
@@ -64,6 +64,11 @@ def _claims(data):
             basis["quantity"],
             basis.get("unit") if current else None,
         )
+    for key, field in (("processes", "reference_quantity"), ("links", "quantity")):
+        for i, entry in enumerate(
+            data.get(key, []) if data.get("type") == "model@1" else []
+        ):
+            yield _Claim(f"/{key}/{i}/ref", entry["ref"], entry[field], entry["unit"])
     for i, item in enumerate(data["data"]["items"]):
         for j, trace in enumerate(item["trace"]):
             path = f"/data/items/{i}/trace/{j}"

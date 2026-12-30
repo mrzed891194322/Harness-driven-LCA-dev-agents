@@ -1,0 +1,20 @@
+id: model
+order: 20
+title: LCA 建模与计算
+description: 按资料匹配背景供方，创建前景过程与产品系统，回读连接并求解基准。只向本机操作者确认的 openLCA 工作副本新增对象。
+output: model
+entry: editor
+agents: [editor, search, reviewer]
+fields:
+  - {id: target, label: 参考产品与功能单位, required: true, placeholder: 如 1 000 kg 合格产品}
+  - {id: boundary, label: 系统边界与计量口径, required: true, placeholder: 说明涉及的工序、计入范围及排除项}
+  - {id: database, label: 已确认的 openLCA 工作副本全名, required: true, placeholder: 先核对当前打开的库与 IPC 地址，须与本机 HARNESS_MODEL_COPY 一致}
+  - id: process_type
+    label: 背景过程类型
+    placeholder: 不限制过程类型
+    options:
+      UNIT_PROCESS: 单元过程（U）
+      LCI_RESULT: 系统过程（S）
+  - {id: geography, label: 地域与时间, placeholder: 优先选取的市场与代表年份}
+  - {id: proxies, label: 代理选择依据, placeholder: 直接匹配不可用时的处理要求}
+  - {id: impact_method_id, label: 影响评价方法 UUID, placeholder: 留空计算基准 LCI，填写后同时计算该方法各指标}

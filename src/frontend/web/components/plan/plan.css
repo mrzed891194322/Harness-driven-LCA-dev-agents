@@ -224,10 +224,12 @@
   grid-column: 1;
   grid-row: 1;
   align-self: stretch;
+  overflow: auto;
 }
 .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-content {
   grid-column: 2;
   grid-row: 1;
+  overflow: auto;
 }
 .lca-app.runs-workspace .plan-layout .plan-editor > fieldset.plan-split > .plan-template-actions {
   grid-column: 1 / -1;

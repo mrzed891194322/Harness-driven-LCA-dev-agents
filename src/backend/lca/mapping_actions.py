@@ -121,6 +121,9 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
             **_TEXT,
             "description": "仅同一需求的分项或小计填写，指向本映射的直属合计行 ID。",
         }
+    if "process" in definitions["row"]["properties"]:
+        props["process"] = {**_TEXT, "description": "前景工序的本地 ID。"}
+        props["exchange"] = _choices("external", "waste")
     if mode == "legacy":
         return legacy
     # Do not expose the composite row editor on compact or proposal-only roles.
@@ -156,6 +159,8 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
     )
     if "parent_id" in props:
         source_fields.append("parent_id")
+    if "process" in props:
+        source_fields.extend(["process", "exchange"])
     tools["map_record"] = (
         "从 inventory_id 带入用量和来源，省略 id 时沿用清单行 ID。"
         if bound
@@ -311,6 +316,9 @@ def _source_row(control, args) -> dict:
         ):
             raise ValueError("原件行需 flow 和 observations。")
         row["flow"] = args["flow"]
+        for field in ("process", "exchange"):
+            if field in args:
+                row[field] = args[field]
         if "parent_id" in args:
             row["parent_id"] = args["parent_id"]
     calc = args.get("calculation_id")
@@ -601,10 +609,16 @@ def _summary(control, doc, args):
                 "请在 gaps 中说明待核项及影响范围：" + ", ".join(unresolved[:6])
             )
         doc["coverage"] = "partial" if doc["gaps"] else "complete"
-    problems = control.validate(doc)
+    problems = control.validate(doc, preparing=True)
     if problems:
         raise _validation_error(problems[0], rows)
     result: dict = dict(coverage=doc["coverage"], rows=len(rows), ready=ready)
+    if doc["type"] == "model@1" and doc["coverage"] == "complete":
+        result["next"] = (
+            "已汇总供方和计量。请 read() 核对工序与交换，调用 build_model() 完成建模和基准计算。"
+            if "product_system" not in doc
+            else "请核对本次建模回读和求解回执。"
+        )
     if compact:
         result["database_status"] = context.get("database_status", "unknown")
         if inferred:
@@ -778,8 +792,8 @@ def write(control, name, args):
     if current["revision"] != revision:
         raise ValueError("稿件已变更，请用 read() 核对后再修改。")
     doc = current["data"]
-    if doc["type"] != "mapping@4":
-        raise ValueError("只可操作 mapping@4 工作稿。")
+    if doc["type"] not in ("mapping@4", "model@1"):
+        raise ValueError("只可操作 mapping@4 或 model@1 工作稿。")
     if name == "map_summary":
         if (implicit or control.implicit_read) and (
             any(

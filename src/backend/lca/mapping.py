@@ -32,7 +32,7 @@ def _misplaced_receipts(doc):
 
 def check_receipt_placement(data, updated):
     """Do not block unrelated edits while an existing draft is being repaired."""
-    if data.get("type") != "mapping@4":
+    if data.get("type") not in ("mapping@4", "model@1"):
         return
     prior = [(key, trace) for _, _, key, trace in _misplaced_receipts(data)]
     for i, j, key, trace in _misplaced_receipts(updated):

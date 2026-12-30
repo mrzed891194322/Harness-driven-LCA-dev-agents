@@ -35,7 +35,10 @@ def _loopback(calls, requests):
             )
             if callable(args):
                 args = args(body["messages"][-1]["content"])
-            fn = {"name": CONTROL + op, "arguments": json.dumps(args)}
+            fn = {
+                "name": op if op.startswith("mcp__") else CONTROL + op,
+                "arguments": json.dumps(args),
+            }
             delta = {
                 "role": "assistant",
                 "content": None,
@@ -60,17 +63,13 @@ def _loopback(calls, requests):
     return ThreadingHTTPServer(("127.0.0.1", 0), Model)
 
 
-@pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
-@pytest.mark.parametrize("long_return", [False, True])
-def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return):
-    """Use the real LangGraph, role grants, Pi and stdio MCPs, but no external queries."""
+def _job(tmp_path, raw):
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
     (tmp_path / "src").symlink_to(ROOT / "src", target_is_directory=True)
     (tmp_path / "pyproject.toml").touch()
     (tmp_path / "config.toml").touch()
     job = runner.Runner(tmp_path, "offline")
     folder = job.p.path / "sources" / "meter"
-    raw = b"purchased ink: 3750 g"
     atomic_json(
         folder / "info.json",
         dict(
@@ -82,6 +81,42 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
         ),
     )
     (folder / "raw").write_bytes(raw)
+    return job
+
+
+def _profiles(tmp_path, server):
+    endpoint = f"http://127.0.0.1:{server.server_port}/v1"
+    atomic_json(
+        tmp_path / ".local/credentials/pi-models.json",
+        {
+            "providers": {
+                "loopback": dict(
+                    baseUrl=endpoint,
+                    api="openai-completions",
+                    apiKey="local",
+                    models=[{"id": "fixture"}],
+                )
+            }
+        },
+    )
+    atomic_json(
+        tmp_path / ".local/model_profiles.json",
+        {
+            "fixture": dict(
+                provider="loopback",
+                api_type="openai-completions",
+                base_url=endpoint,
+                model_id="fixture",
+            )
+        },
+    )
+
+
+@pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")
+@pytest.mark.parametrize("long_return", [False, True])
+def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return):
+    """Use the real LangGraph, role grants, Pi and stdio MCPs, but no external queries."""
+    job = _job(tmp_path, b"purchased ink: 3750 g")
     stage = runner.stage
 
     def seed(root, archive, task, run_id):
@@ -163,31 +198,7 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
     ]
     requests = []
     with _loopback(calls, requests) as server:
-        endpoint = f"http://127.0.0.1:{server.server_port}/v1"
-        atomic_json(
-            tmp_path / ".local/credentials/pi-models.json",
-            {
-                "providers": {
-                    "loopback": dict(
-                        baseUrl=endpoint,
-                        api="openai-completions",
-                        apiKey="local",
-                        models=[{"id": "fixture"}],
-                    )
-                }
-            },
-        )
-        atomic_json(
-            tmp_path / ".local/model_profiles.json",
-            {
-                "fixture": dict(
-                    provider="loopback",
-                    api_type="openai-completions",
-                    base_url=endpoint,
-                    model_id="fixture",
-                )
-            },
-        )
+        _profiles(tmp_path, server)
         plan = Plan(
             workflow="mapping",
             fields={"database": "synthetic"},

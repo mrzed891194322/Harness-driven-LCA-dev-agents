@@ -183,7 +183,22 @@ def test_menu_order_is_configured_not_an_execution_chain():
         w["id"]
         for w in workflows
         if catalog.origins.get("nodes/" + w["id"]) == "builtin"
-    ] == ["foreground", "mapping", "system_lci", "impact_analysis"]
+    ] == ["foreground", "model", "impact_analysis"]
+    assert {"mapping", "system_lci"} <= catalog.nodes.keys()
+    assert {"mapping", "system_lci"} <= catalog.schemas.keys()
+    public = catalog.public()
+    assert [n["id"] for n in public["nodes"]] == list(
+        dict.fromkeys(w["target"] for w in workflows)
+    )
+    assert not ({"mapping", "system_lci"} & set(public["schemas"]))
+    model = next(w for w in workflows if w["id"] == "model")
+    fields = {f["id"]: f for f in model["fields"]}
+    assert {k for k, v in fields.items() if v["required"]} == {
+        "target",
+        "boundary",
+        "database",
+    }
+    assert "impact_method_id" in fields and "purpose" not in fields
     assert all(w["nodes"] == [w["target"]] and "inventory" not in w for w in workflows)
     catalog.nodes["impact_analysis"].order = -1
     assert catalog.public()["workflows"][0]["target"] == "impact_analysis"

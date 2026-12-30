@@ -82,7 +82,7 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
   if (data.type === "mapping@1" || data.type === "mapping@2") {
     return { type: data.type, legacy: true as const };
   }
-  if (data.type !== "mapping@3" && data.type !== "mapping@4") return null;
+  if (data.type !== "mapping@3" && data.type !== "mapping@4" && data.type !== "model@1") return null;
   const entries = new Map<string, Record<string, unknown> | null>();
   if (Array.isArray(version?.accounting)) {
     for (const entry of version.accounting) {
@@ -134,6 +134,43 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
     reference: text(ref.name) ? { name: text(ref.name), amount: formattedAmount(ref), ref: text(ref.ref) } : null,
     ready: rows.filter(row => row.status === "ready").length,
     held: rows.filter(row => row.status === "held" || row.status === "unconfirmed").length,
+  };
+}
+
+/** Separate a provider decision, an archived model readback and a baseline solve. */
+export function modelPreview(data: Record<string, unknown>, version?: { build?: unknown; systems?: unknown }) {
+  if (data.type !== "model@1") return null;
+  const system = record(data.product_system);
+  const systemId = text(system.product_system_id);
+  const graph = record(system.graph);
+  const processIds = record(system.process_ids);
+  const build = record(version?.build);
+  const built = !!systemId && graph.status === "success" && build.status === "verified" &&
+    record(build.product_system).product_system_id === systemId;
+  const solver = record(data.solver);
+  const receiptId = text(solver.system_receipt_id);
+  const receipt = record(record(version?.systems)[receiptId]);
+  const solved = built && !!receiptId && build.system_receipt_id === receiptId && solver.product_system_id === systemId &&
+    receipt.product_system_id === systemId && receipt.operation === "solve_system" &&
+    receipt.system_receipt_id === receiptId && receipt.ok === true;
+  const exchanges = new Map<string, Record<string, unknown> | null>();
+  if (built && Array.isArray(system.exchanges)) {
+    for (const raw of system.exchanges) {
+      const ex = record(raw);
+      const id = text(ex.id);
+      if (id) exchanges.set(id, exchanges.has(id) ? null : ex);
+    }
+  }
+  return {
+    systemId, built, solved, receiptId: solved ? receiptId : "",
+    processes: Object.keys(processIds).length,
+    readback(value: unknown) {
+      const row = record(value);
+      const ex = exchanges.get(text(row.id));
+      const process = text(row.process);
+      if (!ex || !process || !text(ex.process_id) || processIds[process] !== ex.process_id) return null;
+      return { amount: formattedAmount(ex), exchange: String(ex.exchange_id), details: ex };
+    },
   };
 }
 

@@ -30,6 +30,7 @@ export type Version = {
   version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string;
   reviews?: unknown; revision?: number; accounting?: unknown; unreviewed_reason?: unknown;
   calculations?: unknown; supporting_calculations?: unknown; unresolved_calculations?: unknown;
+  build?: unknown; systems?: unknown;
 };
 export type Project = {
   project_id: string; sources: Source[]; current: Record<string, DocumentState>;

@@ -1,0 +1,4 @@
+只交一份 model@1。根据本次选定的原件（包括普通清单文件）和研究要求确定前景过程。先按原料、能源及废物查证供方，再建系统并核算基准。不得要求上游先交特定 Schema。库名来自操作者确认，IPC 连通不能证明库身份。
+整批建模。每个工序按最终目标所需的整批产出和投入填写一次。processes 每条给 id、product、reference_quantity、unit、ref，ref 写完整资料ID#位置。reference_process_id 指向最终工序，产品名、数量和单位与 reference_flow 一致。多工序的中间产品仅在消费工序记一笔 links 输入，kind=internal，provider 指向生产工序。直接环境流在 links 记 kind=elementary、flow_id、compartment、方向。各项均需数量、单位、所属 process、唯一 id 与原始 ref。不能把内部流再计为外购。循环、多产品分配等无法表达的内容须列为缺口。
+外购用 map_record 指定 process 和原件用量，废物另传 exchange=waste。同一供方可服务不同工序。合计与明细用 parent_id 关联，只选一种口径。拟选供方用 inspect_provider 取得本轮回执，核对参考流、地域、单位、所含运输与服务范围。map_select 后可用 map_summary 填交付基准和缺口。未决或冲突项明确暂缓，保留数量与理由。没有证据不能填零。
+先核实实际写入范围和所有证据。建模者 read() 核对当前稿，确认全部计量、工序、内部流及基准后调用 build_model()。它只从当前稿构建，自动写入回读记录和基准结果。写入异常暂停并核查创建记录。禁止通过另起任务盲目重试。最后核对本版再交付。缺证影响建模时可交 partial 并列具体 gaps，不得宣称已建成。工具失败和未授权应说明并暂停。

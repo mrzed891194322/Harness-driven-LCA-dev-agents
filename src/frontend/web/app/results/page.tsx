@@ -5,7 +5,7 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { calculationCounts, mappingPreview, metricSummary, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
+import { calculationCounts, mappingPreview, metricSummary, modelPreview, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
 import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
@@ -45,7 +45,9 @@ function AccountingCell({ decision }: { decision: Mapping["rows"][number] }) {
   </div>;
 }
 
-function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mapping?: Mapping }) {
+function InventoryTable({ data, mapping, model }: {
+  data: DocumentState["data"]; mapping?: Mapping; model: ReturnType<typeof modelPreview>;
+}) {
   const t = useText();
   const [limit, setLimit] = useState(50);
   const items = (data.data as { items?: unknown } | null)?.items;
@@ -58,23 +60,27 @@ function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mappin
   return <div className={mapping ? "lca-table mapping-table" : "lca-table"}>
     <table>
       <thead><tr>
-        <th>ID</th><th>{t("流或清单引用", "Flow / inventory")}</th>
+        <th>{model ? t("工序 / 行 ID", "Process / row ID") : "ID"}</th><th>{t("流或清单引用", "Flow / inventory")}</th>
         <th>{mapping ? t("原始采用量与供方", "Source amount and provider") : t("数量或映射", "Quantity / mapping")}</th>
-        {mapping && <th>{t("可计入量", "Eligible amount")}</th>}
+        {mapping && <th>{model ? t("供方计量与模型回读", "Provider amount and model readback") : t("可计入量", "Eligible amount")}</th>}
         <th>{t("状态与依据", "State and evidence")}</th>
       </tr></thead>
       <tbody>{items.slice(0, limit).map((item, index) => {
         const row = resultRow(item);
         const decision = mapping?.rows[index];
+        const actual = model?.readback(item);
         return <tr key={index}>
-          <td>{String(item?.id ?? index + 1)}</td>
+          <td>{model && <div>{String(item?.process ?? "—")}</div>}{String(item?.id ?? index + 1)}</td>
           <td>{row.flow}{row.refs.map(ref => <div key={ref}><small>{ref}</small></div>)}</td>
           <td>
             {row.amount !== "—" || !row.selected ? <div>{row.amount}</div> : null}
             {row.provider && <div>{row.provider}</div>}
             {row.selected && <small>{row.selected}</small>}
           </td>
-          {decision && <td><AccountingCell decision={decision}/></td>}
+          {decision && <td>
+            <AccountingCell decision={decision}/>
+            {actual && <JsonDetails inline label={t("回读", "Readback") + " #" + actual.exchange + " · " + actual.amount} value={actual.details}/>}
+          </td>}
           <td>
             <strong>{Object.hasOwn(states, row.state) ? states[row.state] : row.state}</strong>
             {row.reason && <p>{row.reason}</p>}
@@ -103,6 +109,7 @@ function RecordTables({ data }: { data: DocumentState["data"] }) {
   const metric = metricSummary(data);
   const labels: Record<string, string> = {
     inventory: t("环境流清单", "Inventory"), impacts: t("影响指标", "Impacts"),
+    links: t("内部连接与环境流", "Internal links and elementary flows"),
     processes: t("过程", "Processes"), contributions: t("直接贡献", "Direct contributions"),
     scenarios: metric?.subtotal ? t("情景 · 仅限已覆盖项", "Scenarios · covered items only") : t("情景", "Scenarios"),
   };
@@ -171,6 +178,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
   const [saved, setSaved] = useState(false);
   const preview = useMemo(() => doc ? mappingPreview(doc.data, version) : null, [doc, version]);
   const mapping = preview && !preview.legacy ? preview : undefined;
+  const model = useMemo(() => doc ? modelPreview(doc.data, version) : null, [doc, version]);
   const editable = !version && !preview?.legacy && project.run && (project.run.key || project.run.output) === output && canResume(project.run.status);
   useEffect(() => {
     if (!version) return;
@@ -234,6 +242,16 @@ function DataView({ project, output, version, onDirty, onSave }: {
       </div>
     </> : <>
       {preview?.legacy && <p>{t("旧版映射只供查阅。已选供方没有可计入状态。", "Legacy mapping is read only. Eligibility was not recorded for selected providers.")}</p>}
+      {model && <section className="lca-box lca-stack">
+        <strong>{t("产品系统与基准计算", "Product system and baseline")}</strong>
+        {model.built ? <>
+          <div>{t("产品系统", "Product system")} · <code>{model.systemId}</code></div>
+          <div>{t("前景工序", "Foreground processes")} · {model.processes}</div>
+          <JsonDetails label={t("核对实际交换和连接", "Inspect exchanges and connections")} value={doc.data.product_system}/>
+        </> : <div>{t("没有已归档的模型回读记录。", "No archived product system readback.")}</div>}
+        {model.solved ? <div>{t("基准求解回执", "Baseline solve receipt")} · <code>{model.receiptId}</code></div>
+          : <small>{t("尚无与该模型对应的基准求解回执。", "No matching baseline solve receipt.")}</small>}
+      </section>}
       {mapping && <section className="lca-box lca-subtle">
         {mapping.reference && <div>
           <strong>{t("产出基准", "Reference output")} · {mapping.reference.name} · {mapping.reference.amount}</strong>
@@ -255,7 +273,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
       </div>}
       {version && <Reviews version={version}/>}
       {version && <CalculationReceipts version={version}/>}
-      <InventoryTable data={doc.data} mapping={mapping}/>
+      <InventoryTable data={doc.data} mapping={mapping} model={model}/>
       <RecordTables data={doc.data}/>
       {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}
       <JsonDetails label={t("完整 JSON", "Full JSON")} value={doc.data} tree/>

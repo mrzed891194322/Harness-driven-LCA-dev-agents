@@ -132,7 +132,7 @@ _CONTROLS = frozenset(
     """
     read read_source read_receipt inspect_schema validate edit review
     shared_read shared_write send deliver pause
-    map_record map_candidates map_select map_defer map_summary
+    map_record map_candidates map_select map_defer map_summary build_model
 """.split()
 )
 
@@ -265,11 +265,22 @@ def _check_node(node: Node, schemas: dict, root: Path):
         if agent.controls is not None and any(
             t.startswith("map_") for t in agent.controls
         ):
-            if (
-                schemas[node.output].get("properties", {}).get("type", {}).get("const")
-                != "mapping@4"
-            ):
-                raise ValueError(f"{key}: 映射工具仅供 mapping@4")
+            if schemas[node.output].get("properties", {}).get("type", {}).get(
+                "const"
+            ) not in ("mapping@4", "model@1"):
+                raise ValueError(f"{key}: 映射工具仅供 mapping@4 或 model@1")
+        if "build_model" in (agent.controls or []):
+            if schemas[node.output].get("properties", {}).get("type", {}).get(
+                "const"
+            ) != "model@1" or not {
+                "read",
+                "read_source",
+                "read_receipt",
+                "edit",
+            }.issubset(agent.controls or []):
+                raise ValueError(
+                    f"{key}: build_model 仅限有主稿、原件、回执读取和编辑权的 model@1 岗位。"
+                )
         if agent.write not in ([], [node.output]):
             raise ValueError(f"{node.id}/{key}: 只能写当前声明的主稿")
         if agent.mapping_tools != "legacy" and (
@@ -369,6 +380,20 @@ class Catalog:
             self.plans[key] = flow
 
     def public(self):
+        # Keep old definitions resolvable for saved plans and personal templates.
+        # A deployment that has not installed the combined node keeps its menu.
+        retired = {
+            key
+            for key in ("mapping", "system_lci")
+            if self.origins.get("nodes/model") == "builtin"
+            and self.origins.get(f"nodes/{key}") == "builtin"
+        }
+        plans = sorted(
+            (plan for plan in self.plans.values() if plan.id not in retired),
+            key=lambda plan: self.nodes[plan.target].order,
+        )
+        targets = dict.fromkeys(plan.target for plan in plans)
+        outputs = {self.nodes[key].output for key in targets}
         return {
             "workflows": [
                 {
@@ -377,12 +402,10 @@ class Catalog:
                     "output": self.nodes[f.target].output,
                     "nodes": [f.target],
                 }
-                for f in sorted(
-                    self.plans.values(), key=lambda f: self.nodes[f.target].order
-                )
+                for f in plans
             ],
-            "nodes": [n.snapshot() for n in self.nodes.values()],
-            "schemas": list(self.schemas),
+            "nodes": [self.nodes[key].snapshot() for key in targets],
+            "schemas": [k for k in self.schemas if k not in retired or k in outputs],
             "tools": self.tools,
             "origins": self.origins,
         }
@@ -457,6 +480,12 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
             validate_analysis(data, meta, error)
         if contract not in ("foreground@5", "mapping@4"):
             validate_index(data, schema, error)
+    if not out and contract == "model@1":
+        from .model_contract import check_structure, mapping_view
+
+        check_structure(data, meta, error)
+        data = mapping_view(data)
+        contract = "mapping@4"
     if (
         out
         or not isinstance(data, dict)
