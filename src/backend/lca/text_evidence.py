@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import re
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -14,6 +15,7 @@ from .storage import Project
 _NOTE = r"(?:[\s:：].*)?"
 _LINES = re.compile(r"L([0-9]+)(?:-L?([0-9]+))?" + _NOTE, re.I)
 _CHINESE = re.compile(r"第\s*([0-9]+)(?:\s*[-至–]\s*([0-9]+))?\s*行" + _NOTE)
+_PREFIX = re.compile(r"行\s*([0-9]+)(?:\s*[-至–]\s*行?\s*([0-9]+))?" + _NOTE)
 _NUMBER = re.compile(
     r"[+−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+|(?=\.[0-9]))(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
 )
@@ -48,6 +50,31 @@ def _excerpt(lines, first, last):
 def _physical_lines(text):
     # A final line terminator does not create an extra, citable blank line.
     return text.removesuffix("\n").split("\n") if text else []
+
+
+def _csv_columns(metadata, sid, text):
+    """A comma between CSV fields is not a thousands separator."""
+    if not any(
+        s["id"] == sid and s.get("name", "").lower().endswith(".csv")
+        for s in metadata.get("sources", [])
+    ):
+        return 0
+    try:
+        first = next(csv.reader([text.partition("\n")[0]], strict=True))
+    except csv.Error:
+        return 0
+    return len(first) if len(first) > 1 else 0
+
+
+def _numeric_block(block, columns):
+    if columns:
+        try:
+            cells = list(csv.reader(block.split("\n"), strict=True))
+            if all(len(row) == columns for row in cells):
+                return "\n".join(cell for row in cells for cell in row)
+        except csv.Error:
+            pass  # May be a fragment of a quoted multiline record.
+    return block
 
 
 def locate(
@@ -87,7 +114,9 @@ def locate(
         last = line + quote.count("\n")
     else:
         quote = block
-    if value is not None and not _contains(quote, value):
+    if value is not None and not _contains(
+        _numeric_block(quote, _csv_columns(metadata, source_id, text)), value
+    ):
         raise ValueError("引用片段未含该原始读数，请连同数字照录原文。")
     ref = f"{source_id}#L{line}" + (f"-L{last}" if line != last else "")
     return {"ref": ref, "quote": quote}
@@ -125,6 +154,15 @@ def _contains(
         return False
 
 
+def line_locator(address):
+    address = address.strip()
+    return (
+        _LINES.fullmatch(address)
+        or _CHINESE.fullmatch(address)
+        or _PREFIX.fullmatch(address)
+    )
+
+
 def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
     """Compare explicit line citations. Do not reinterpret page or record labels."""
     bound = {s["id"] for s in metadata.get("sources", [])}
@@ -133,7 +171,7 @@ def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
         sid, _, address = claim.ref.partition("#")
         if sid not in bound:
             continue
-        match = _LINES.fullmatch(address.strip()) or _CHINESE.fullmatch(address.strip())
+        match = line_locator(address)
         if match:
             pending[sid].append((claim, match))
     errors = []
@@ -154,10 +192,13 @@ def check_lines(project: Project, metadata: dict, claims) -> list[dict]:
         if text is None:
             continue
         lines = _physical_lines(text)
+        columns = _csv_columns(metadata, sid, text)
         for claim, match in entries:
             first, last = match.groups()
             try:
                 block = _excerpt(lines, int(first), int(last or first))
+                if not isinstance(claim.value, str):
+                    block = _numeric_block(block, columns)
                 if _contains(block, claim.value, claim.unit, claim.result_unit):
                     continue
                 msg = "所引行未见该原始读数或文字，请按原文片段定位，换算另记。"

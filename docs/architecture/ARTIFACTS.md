@@ -60,6 +60,16 @@
 
 旧版 @1、@2、@3、@4 的定义冻结在 [legacy](../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
 
+## 部分交付与计划范围
+
+按本次计划判断完整度。计划内缺项可用 `coverage=partial` 并列出 `gaps`。已有数值的引用、单位、回执和可判定的平衡关系仍须成立。计划只要求装配时，完成交换与过程核对即可交付 `stage=assembly` 和 `coverage=complete`。未要求的后续步骤写入边界说明。禁止用零替代未知值。
+
+- 前景按原件的明确文本行或 XLSX 单格核对原始读数。修正另存，采用值和跨行计算须与当前依据一致。引用能定位到一行并不能确认该行内的业务列、条件和含义。
+- 背景映射用 `parent_id` 指向同一张映射表内的上级汇总行。汇总已计入时，不能再计入其任何后代。数量和供方相同的独立记录可分别计入。未注明的重叠关系仍需人工判断。
+- 系统建模逐个核对已知过程的产出、倍率、最终需求与供方连接。缺项只影响依赖它的等式。求解值还需核对本轮回执的系统、条目和单位。
+- 仅有已覆盖小计时使用 `metric.subtotal`，不报告相对于完整总量的比例。做局部情景时，`metric.subtotal_scope` 列出 `included` 和 `excluded`。每个情景写 `scope=subtotal`，只给相同范围的结果和绝对变化。因子重算指定已覆盖的 `changed_id` 和 `changed_field`。若有全量基准但分解不全，按分析节点说明保留未分解的带符号差额。
+- 复核意见以版本清单的 `reviews` 为准。同版标记只表示意见对应当前稿，意见的范围和结论需单独阅读。修改后仍保留原意见。
+
 ## 背景映射交付
 
 新建背景映射使用 [mapping@4](../../harness/schemas/mapping.json)。历史 [mapping@3](../../harness/schemas/legacy/mapping-v3.json)、[mapping@2](../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。

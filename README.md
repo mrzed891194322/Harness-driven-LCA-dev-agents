@@ -27,6 +27,8 @@ npm run doctor
 - [贡献分析与敏感性分析](harness/nodes/impact_analysis/node.yaml) 可分别或同时执行。输入可以是上次导出的成果和额外因子、直接贡献表、成对情景或一个可重算的产品系统。只有总量时应说明缺少的证据。
 - 真实求解请先启用 [openLCA IPC](harness/tools/control_openlca/README.md)，核对活动库。默认角色只读已有系统。导入资料不会自动创建过程或写入数据库。
 
+任务是否完成以所选计划为准。只有部分证据时可交付已核查部分并列明缺口。结果页区分全量、已覆盖小计、局部情景与复核对应的稿件版本。详见[部分交付与计划范围](docs/architecture/ARTIFACTS.md#部分交付与计划范围)。
+
 ## 读资料与交付
 
 - [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面、原页图像和局部放大。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。

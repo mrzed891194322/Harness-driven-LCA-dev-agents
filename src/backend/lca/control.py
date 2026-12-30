@@ -283,35 +283,36 @@ class Control:
                     or e["code"] == "forward_link"
                 )
             ]
-        if (
-            not errors
-            and isinstance(data, dict)
-            and contract in ("mapping@3", "mapping@4")
+        if errors or contract not in (
+            "mapping@3",
+            "mapping@4",
+            "foreground@4",
+            "foreground@5",
         ):
-            from .cell_evidence import check_cells
+            return errors
+        from .cell_evidence import check_calculation_inputs, check_cells
 
+        if contract != "foreground@4":
             errors = check_cells(self.project, data, metadata)
             if errors:
                 return errors
+        if contract in ("mapping@3", "mapping@4"):
             errors = mapping_receipts.collect(
                 self.project,
                 self.spec["run_id"],
                 data,
                 metadata,
                 used,
-                mapping_export if mapping_export is not None else {},
+                exported,
             )
-            if not errors and data["type"] == "mapping@4":
-                from .cell_evidence import check_calculation_inputs
-
-                return check_calculation_inputs(self.project, metadata, used)
-            return errors
-        if errors or contract not in ("foreground@4", "foreground@5"):
-            return errors
-        folder = calculations.directory(self.project, self.spec["run_id"])
-        return calculations.collect(
-            folder, data, records if records is not None else {}
-        )
+        else:
+            folder = calculations.directory(self.project, self.spec["run_id"])
+            errors = calculations.collect(folder, data, used)
+        if not errors and contract in ("mapping@4", "foreground@5"):
+            errors = check_calculation_inputs(
+                self.project, metadata, used, foreground=contract == "foreground@5"
+            )
+        return errors
 
     @staticmethod
     def denied() -> dict:

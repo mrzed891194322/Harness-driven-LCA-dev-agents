@@ -6,6 +6,7 @@ query, but this check does not access or authenticate a database.
 
 import math
 import re
+from graphlib import CycleError, TopologicalSorter
 
 _RECEIPT_PLACEMENT = "主量回执仅用于 derived 的 quantity，供方折算回执写在 conversion。"
 
@@ -85,7 +86,7 @@ def validate_mapping(data, meta, error):
                 "reference",
                 "已绑定标准清单，须引用清单行。附加资料仅作佐证。",
             )
-        _check_evidence(row, counted, path, error)
+        _check_evidence(row, counted, path, error, current=data["type"] == "mapping@4")
         _check_candidates(
             row, path, error, allow_held=data["type"] in ("mapping@3", "mapping@4")
         )
@@ -103,7 +104,9 @@ def validate_mapping(data, meta, error):
     if data["type"] in ("mapping@3", "mapping@4"):
         _check_adoption(data, meta, error)
         if data["type"] == "mapping@4":
-            _check_fulfillment({r["id"]: r for r in data["data"]["items"]}, error)
+            rows = {r["id"]: r for r in data["data"]["items"]}
+            _check_fulfillment(rows, error)
+            _check_totals(rows, error)
 
     if coverage == "no_data" and not reuse and meta.get("source_ids"):
         allowed = set(meta["source_ids"])
@@ -153,7 +156,7 @@ def _finite(value, path, error):
         error(path, "finite", "数量必须为有限数字。")
 
 
-def _check_evidence(row, counted, path, error):
+def _check_evidence(row, counted, path, error, *, current):
     inventory_id = row.get("inventory_id")
     sources = set()
     amount_refs = set()
@@ -175,6 +178,16 @@ def _check_evidence(row, counted, path, error):
         _finite(raw["value"], pointer + "/raw/value", error)
         if "quantity" in trace["fields"]:
             amount_refs.add(ref)
+            if (
+                current
+                and row["quantity"] is not None
+                and isinstance(raw["value"], str)
+            ):
+                error(
+                    pointer + "/raw/value",
+                    "adoption",
+                    "直接采用的用量须照录数值和原单位，文字另列。",
+                )
             if isinstance(raw["value"], (int, float)) and (
                 raw["value"] != row["quantity"] or raw.get("unit") != row["unit"]
             ):
@@ -195,7 +208,11 @@ def _check_evidence(row, counted, path, error):
             "evidence",
             "已采用的数量须有 fields 含 quantity 的原始读数或推算记录。",
         )
-    if not inventory_id and "selected" in row:
+    if (
+        not inventory_id
+        and "selected" in row
+        and row.get("adoption", {}).get("status") != "held"
+    ):
         # Distinct flows can share a table. Repeating one flow at the same
         # quantity locator needs a more precise citation, not another count.
         for ref in sorted(amount_refs or sources):
@@ -370,6 +387,38 @@ def _check_adoption(data, meta, error):
                 "reference",
                 "选定候选须记录实际 flow_id 和过程单位。",
             )
+
+
+def _check_totals(rows, error):
+    """Only declared aggregate links establish overlap. Equal amounts do not."""
+    if not any("parent_id" in row for row in rows.values()):
+        return
+    order = TopologicalSorter()
+    paths = {}
+    for i, (key, row) in enumerate(rows.items()):
+        path = paths[key] = f"/data/items/{i}/parent_id"
+        if parent := row.get("parent_id"):
+            if parent not in rows:
+                error(path, "forward_link", "直属合计行须存在于本次映射中。")
+                continue
+            order.add(key, parent)
+    charged = {}
+    try:
+        for key in order.static_order():
+            row = rows[key]
+            ancestor = charged.get(row.get("parent_id"))
+            if row.get("adoption", {}).get("status") == "ready":
+                if ancestor:
+                    error(
+                        paths[key],
+                        "duplicate",
+                        f"合计 {ancestor} 与下级 {key} 不能同时计入。请只保留一个计量层级。",
+                    )
+                charged[key] = key
+            elif ancestor:
+                charged[key] = ancestor
+    except CycleError:
+        error("/data/items", "cycle", "合计与明细不能自引或循环引用。")
 
 
 def _check_fulfillment(rows, error):

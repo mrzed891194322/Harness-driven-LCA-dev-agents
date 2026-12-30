@@ -31,9 +31,33 @@ class _Claim(NamedTuple):
     result_unit: str | None = None
 
 
+def _literal_inputs(path, inputs, unit, foreground):
+    for i, item in enumerate(inputs):
+        # An observed input can be the corrected value. The source claim is
+        # checked against raw and the adopted correction against the operand.
+        if (
+            item.get("calculation_id")
+            or item.get("item_id")
+            or (foreground and item.get("observation"))
+        ):
+            continue
+        ref = item.get("ref")
+        value = item.get("quantity")
+        if isinstance(ref, str) and isinstance(value, (int, float)):
+            yield _Claim(
+                f"{path}/inputs/{i}/ref",
+                ref,
+                value,
+                item.get("unit"),
+                unit if len(inputs) == 1 else None,
+            )
+
+
 def _claims(data):
-    current = data.get("type") == "mapping@4"
-    if basis := data.get("reference_flow"):
+    foreground = data.get("type") == "foreground@5"
+    current = foreground or data.get("type") == "mapping@4"
+    basis = data.get("reference_flow")
+    if basis and isinstance(basis.get("ref"), str):
         yield _Claim(
             "/reference_flow/ref",
             basis["ref"],
@@ -42,12 +66,17 @@ def _claims(data):
         )
     for i, item in enumerate(data["data"]["items"]):
         for j, trace in enumerate(item["trace"]):
+            path = f"/data/items/{i}/trace/{j}"
             if trace["origin"] == "source":
                 yield _Claim(
-                    f"/data/items/{i}/trace/{j}/ref",
+                    path + "/ref",
                     trace["ref"],
                     trace["raw"]["value"],
                     trace["raw"].get("unit") if current else None,
+                )
+            elif foreground and not trace.get("calculation_id"):
+                yield from _literal_inputs(
+                    path, trace.get("inputs", []), item.get("unit"), True
                 )
 
 
@@ -167,32 +196,24 @@ def read_cell(
 
 
 def check_cells(project: Project, data: dict, metadata: dict) -> list[dict]:
-    """Run after mapping structure and binding checks. Never read archived originals."""
+    """Run after output structure and binding checks. Never read archived originals."""
     return _check_claims(project, metadata, list(_claims(data)))
 
 
 def check_calculation_inputs(
-    project: Project, metadata: dict, records: dict
+    project: Project, metadata: dict, records: dict, *, foreground: bool = False
 ) -> list[dict]:
     """Check direct original-source operands, not linked intermediate quantities."""
     claims = []
     for key, record in records.items():
-        inputs = record.get("inputs", [])
-        for i, item in enumerate(inputs):
-            if item.get("calculation_id") or item.get("item_id"):
-                continue
-            ref = item.get("ref")
-            value = item.get("quantity")
-            if isinstance(ref, str) and isinstance(value, (int, float)):
-                claims.append(
-                    _Claim(
-                        f"/calculations/{key}/inputs/{i}/ref",
-                        ref,
-                        value,
-                        item.get("unit"),
-                        record.get("unit") if len(inputs) == 1 else None,
-                    )
-                )
+        claims.extend(
+            _literal_inputs(
+                f"/calculations/{key}",
+                record.get("inputs", []),
+                record.get("unit"),
+                foreground,
+            )
+        )
     return _check_claims(project, metadata, claims)
 
 
@@ -200,6 +221,7 @@ def _check_claims(project, metadata, claims):
     if not project.workspace:
         return []
     available = {s["id"] for s in metadata.get("sources", [])}
+    allowed = set(metadata.get("source_ids", available))
     pending = {}
     errors = text_evidence.check_lines(project, metadata, claims)
 
@@ -212,6 +234,13 @@ def _check_claims(project, metadata, claims):
     for claim in claims:
         sid, _, address = claim.ref.partition("#")
         parsed = _address(address)
+        if (
+            (parsed or text_evidence.line_locator(address))
+            and sid not in allowed
+            and not (sid == "notes" and metadata.get("has_notes"))
+        ):
+            reject(claim, "该原件定位的资料 ID 未绑定，请引用本轮选中的原件。")
+            continue
         if sid not in available or not parsed:
             continue
         title, row, col = parsed

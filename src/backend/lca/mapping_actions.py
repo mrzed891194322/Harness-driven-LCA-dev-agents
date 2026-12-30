@@ -114,10 +114,16 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
         ),
     }
 
+    props = legacy["map_item"][1]["properties"]
+    # A frozen draft keeps the operations understood by its output schema.
+    if not bound and "parent_id" in definitions["row"]["properties"]:
+        props["parent_id"] = {
+            **_TEXT,
+            "description": "仅同一需求的分项或小计填写，指向本映射的直属合计行 ID。",
+        }
     if mode == "legacy":
         return legacy
     # Do not expose the composite row editor on compact or proposal-only roles.
-    props = legacy["map_item"][1]["properties"]
 
     def fields(*keys, required, **extra) -> dict:
         return dict(_object(**{k: props[k] for k in keys}, **extra), required=required)
@@ -148,6 +154,8 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False):
     source_fields = (
         ["inventory_id"] if bound else ["flow", "observations", "calculation_id"]
     )
+    if "parent_id" in props:
+        source_fields.append("parent_id")
     tools["map_record"] = (
         "从 inventory_id 带入用量和来源，省略 id 时沿用清单行 ID。"
         if bound
@@ -301,6 +309,8 @@ def _source_row(control, args) -> dict:
         ):
             raise ValueError("原件行需 flow 和 observations。")
         row["flow"] = args["flow"]
+        if "parent_id" in args:
+            row["parent_id"] = args["parent_id"]
     calc = args.get("calculation_id")
     direct = False
     for i, obs in enumerate(args.get("observations", [])):
@@ -436,7 +446,7 @@ def _item(control, doc, args):
     old = rows[index] if index is not None else None
     only_offers = old is not None and set(args) == {"id", "alternatives"}
     change_source = set(args).intersection(
-        ("observations", "inventory_id", "calculation_id", "flow")
+        ("observations", "inventory_id", "calculation_id", "flow", "parent_id")
     )
     if (
         old

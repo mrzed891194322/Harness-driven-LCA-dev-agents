@@ -161,3 +161,31 @@ export function resultTables(data: Record<string, unknown>, limit = 50) {
   }
   return tables;
 }
+
+/** Separate review activity from an opinion on the exact delivered revision. */
+export function reviewCoverage(raw: unknown) {
+  const entries = (Array.isArray(raw) ? raw : []).map(record).map(entry => ({
+    same: entry.same_revision === true,
+    revision: typeof entry.revision === "number" ? entry.revision : null,
+    actor: text(entry.actor),
+    verdict: text(entry.verdict),
+    note: text(entry.note),
+    scope: text(entry.scope),
+    items: Array.isArray(entry.item_ids) ? entry.item_ids.map(text).filter(Boolean) : [],
+  }));
+  return { entries, same: entries.filter(e => e.same).length };
+}
+
+/** A subtotal must remain identifiable even when the caller only renders a summary. */
+export function metricSummary(data: Record<string, unknown>) {
+  const m = record(data.metric);
+  const subtotal = m.subtotal != null;
+  const value = record(subtotal ? m.subtotal : m.total);
+  if (!Number.isFinite(value.quantity) || (subtotal && m.total != null)) return null;
+  const excluded = record(m.subtotal_scope).excluded;
+  return {
+    label: text(m.label), amount: formattedAmount(value), subtotal,
+    missing: subtotal && Array.isArray(excluded) ? excluded.map(text).filter(Boolean) : [],
+    remainder: m.unallocated == null ? "" : formattedAmount(record(m.unallocated)),
+  };
+}

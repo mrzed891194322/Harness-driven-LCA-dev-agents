@@ -32,13 +32,13 @@
       "required": ["target", "boundary", "purpose"],
       "additionalProperties": false
     },
-    "coverage": {"enum": ["complete", "partial", "no_data"]},
+    "coverage": {"enum": ["complete", "partial", "no_data"], "description": "按本轮计划范围判断。只要求建模且已核实全部约定交换时可交 complete，不要求清单和影响指标。"},
     "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0},
     "evidence": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1},
     "upstream": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "minItems": 1},
     "solver": {"$ref": "#/$defs/solver"},
     "stage": {"enum": ["assembly", "lci", "lcia", "unresolved"]},
-    "provenance": {"$ref": "#/$defs/text"},
+    "provenance": {"$ref": "#/$defs/text", "description": "系统来源、边界及未要求的工作。范围外的事项不列入 gaps。"},
     "processes": {"type": "array", "items": {"$ref": "#/$defs/process"}, "minItems": 0},
     "data": {
       "type": "object",
@@ -247,7 +247,11 @@
     },
     {
       "if": {"required": ["coverage"], "properties": {"coverage": {"const": "partial"}}},
-      "then": {"properties": {"gaps": {"minItems": 1}}}
+      "then": {
+        "properties": {"gaps": {"minItems": 1}},
+        "if": {"properties": {"stage": {"const": "unresolved"}}},
+        "then": {"properties": {"processes": {"minItems": 1}}}
+      }
     },
     {
       "if": {"required": ["coverage"], "properties": {"coverage": {"const": "no_data"}}},

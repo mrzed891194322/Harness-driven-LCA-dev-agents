@@ -319,3 +319,50 @@ def test_reuse_of_receipt_from_another_inventory_value_fails(sample):
     assert isinstance(result.content[0], TextContent)
     convert(row, json.loads(result.content[0].text))
     assert control.validate(doc)[0]["code"] == "calculation"
+
+
+def test_partial_keeps_only_independent_ready_rows_and_checks_held_receipts(sample):
+    control, data, first, _ = sample
+    data.update(coverage="partial", gaps=["Only detail is charged"])
+    second = deepcopy(first)
+    second["id"] = "another"
+    second["trace"][0]["ref"] = "file#paragraph 8"
+    aggregate = deepcopy(first)
+    aggregate.update(id="batch", flow="Total", role="total", quantity=80)
+    aggregate["trace"][0].update(ref="file#paragraph 9", raw=dict(value=80, unit="kg"))
+    aggregate["adoption"]["status"] = "held"
+    data["data"]["items"].extend([second, aggregate])
+    for row in (first, second):
+        row["parent_id"] = "batch"
+    result = {}
+    assert not control.validate(data, {}, result)
+    assert [(r["id"], r["quantity"]) for r in result["accounting"]] == [
+        ("ink", 40),
+        ("another", 40),
+    ]
+    aggregate["adoption"]["status"] = "ready"
+    assert control.validate(data)[0]["code"] == "duplicate"
+    for row in (first, second):
+        row["adoption"]["status"] = "held"
+    result = {}
+    assert not control.validate(data, {}, result)
+    assert [r["id"] for r in result["accounting"]] == ["batch"]
+    first["trace"][0]["raw"]["value"] = "unrelated text"
+    assert control.validate(data)[0]["code"] == "adoption"
+    first["trace"][0]["raw"]["value"] = 40
+    first["adoption"]["provider_receipt_id"] = first["trace"][1]["ref"] = (
+        "provider_" + "b" * 24
+    )
+    assert control.validate(data)[0]["code"] == "provider"
+
+
+def test_partial_conversion_needs_valid_result_in_both_ready_and_held(sample):
+    c, data, row, _ = sample
+    data.update(coverage="partial", gaps=["Missing material specification"])
+    convert(row, calc())
+    for state in ("ready", "held"):
+        row["adoption"]["status"] = state
+        assert not c.validate(data)
+        row["conversion"]["quantity"] = 11
+        assert c.validate(data)[0]["code"] == "calculation"
+        row["conversion"]["quantity"] = 10

@@ -43,8 +43,13 @@ def _exchanges(data, error):
     rows = data["data"]["items"]
     exchanges = _index(rows, "/data/items", error)
     complete = data["coverage"] == "complete"
-    scaled = any(f["source"] == "scaled_exchanges" for f in data["inventory"])
+    scaled = {
+        (_flow_key(f), f["total"]["unit"])
+        for f in data["inventory"]
+        if f["source"] == "scaled_exchanges"
+    }
     demands = defaultdict(float)
+    unresolved = set()
     amounts = defaultdict(lambda: defaultdict(float))
     scales = {}
     for i, proc in enumerate(data["processes"]):
@@ -53,8 +58,10 @@ def _exchanges(data, error):
             if scale["unit"] != "1":
                 error(f"/processes/{i}/scale", "unit", "过程倍率无量纲，单位填 1。")
             scales[proc["id"]] = scale["quantity"]
-        elif scaled:
-            error(f"/processes/{i}/scale", "scale", "按过程缩放须提供各过程倍率。")
+        elif complete and scaled:
+            error(
+                f"/processes/{i}/scale", "scale", "按过程缩放完整清单须提供各过程倍率。"
+            )
     has_reference = False
     for i, row in enumerate(rows):
         path = f"/data/items/{i}"
@@ -101,36 +108,49 @@ def _exchanges(data, error):
                 demands[pid] += q
             elif q is not None and pid in scales:
                 demands[target] += q * scales[pid]
-        if kind == "elementary" and state == "known" and pid in scales:
-            amounts[_flow_key(row), row["unit"]][pid] += q * scales[pid]
-    if (
-        complete
-        and (rows or data["context"]["purpose"] == "assembly")
-        and not has_reference
+            else:
+                # A missing input can affect this supplier, not every other balance.
+                unresolved.add(target)
+        if kind == "elementary" and state == "known":
+            key = _flow_key(row), row["unit"]
+            if pid in scales:
+                amounts[key][pid] += q * scales[pid]
+            elif key in scaled and not complete:
+                error(path, "scale", "按过程缩放的直接环境流须有对应的过程倍率。")
+    if not has_reference and (
+        data["stage"] == "assembly" or scaled or (complete and rows)
     ):
         error("/data/items", "reference", "模型缺少最终参考需求。")
-    if complete and scales and len(scales) == len(processes) and rows:
-        for i, proc in enumerate(data["processes"]):
-            pid = proc["id"]
-            if not _equal(scales[pid] * proc["reference_quantity"], demands[pid]):
-                error(
-                    f"/processes/{i}/scale",
-                    "balance",
-                    "缩放后的参考产出与最终需求及下游连接量之和不符。",
-                )
+    for i, proc in enumerate(data["processes"]):
+        pid = proc["id"]
+        if pid not in scales or pid in unresolved or not rows:
+            continue
+        if pid not in demands and not complete:
+            # A partial model may describe a process awaiting its connection.
+            continue
+        if not _equal(scales[pid] * proc["reference_quantity"], demands[pid]):
+            error(
+                f"/processes/{i}/scale",
+                "balance",
+                "缩放后的参考产出与最终需求及下游连接量之和不符。",
+            )
     return amounts
 
 
-def _engine_value(value, expected, path, solver, error):
+def _engine_value(value, indexed, path, solver, error, section, column="quantity"):
     if solver is None:
         return
+    index, expected = indexed or (None, {})
+    key, _, location = value["ref"].partition("#")
+    row = f"{section}/{index}"
     if (
         not expected
         or value["unit"] != expected["unit"]
-        or not _equal(value["quantity"], expected["quantity"])
-        or not value["ref"].startswith(solver["system_receipt_id"] + "#")
+        or not _equal(value["quantity"], expected[column])
+        or key != solver["system_receipt_id"]
+        or location.removeprefix("/") not in (row, f"{row}/{column}")
     ):
-        error(path, "system", "数量、单位或引用与本轮对应求解结果不符。")
+        error(path, "system", "核对本轮求解数量、单位和回执中的原表行号（从 0 起）。")
 
 
 def _inventory(data, solver, error):
@@ -140,8 +160,8 @@ def _inventory(data, solver, error):
     _index(data["impacts"], "/impacts", error)
     seen = set()
     lookup = {
-        (r["flow_id"], r["direction"], r.get("location_id")): r
-        for r in (solver or {}).get("inventory", [])
+        (r["flow_id"], r["direction"], r.get("location_id")): (i, r)
+        for i, r in enumerate((solver or {}).get("inventory", []))
     }
     for i, row in enumerate(inventory):
         path = f"/inventory/{i}"
@@ -175,10 +195,10 @@ def _inventory(data, solver, error):
             original = lookup.get(
                 (row["flow_id"], row["direction"], row.get("location_id"))
             )
-            _engine_value(total, original, path + "/total", solver, error)
+            _engine_value(total, original, path + "/total", solver, error, "inventory")
             if original and (
-                row["flow"] != original["name"]
-                or row["compartment"] != original.get("compartment")
+                row["flow"] != original[1]["name"]
+                or row["compartment"] != original[1].get("compartment")
             ):
                 error(path, "system", "基本流名称或介质与求解回执不符。")
             if parts:
@@ -194,7 +214,9 @@ def _inventory(data, solver, error):
         and any(f["source"] == "scaled_exchanges" for f in inventory)
     ):
         error("/inventory", "coverage", "尚有已声明的直接环境流未进入清单。")
-    impacts = {r["impact_id"]: r for r in (solver or {}).get("impacts", [])}
+    impacts = {
+        r["impact_id"]: (i, r) for i, r in enumerate((solver or {}).get("impacts", []))
+    }
     adopted = set()
     for i, row in enumerate(data["impacts"]):
         if row["source"] != "openlca" and row["total"]["ref"].startswith("system_"):
@@ -205,11 +227,13 @@ def _inventory(data, solver, error):
             path = f"/impacts/{i}"
             original = impacts.get(row["impact_id"])
             if row["impact_id"] in adopted or (
-                original and row["name"] != original["name"]
+                original and row["name"] != original[1]["name"]
             ):
                 error(path, "system", "影响指标重复或名称与求解回执不符。")
             adopted.add(row["impact_id"])
-            _engine_value(row["total"], original, path + "/total", solver, error)
+            _engine_value(
+                row["total"], original, path + "/total", solver, error, "impacts"
+            )
 
 
 def _percentage(row, field, expected, path, error, required=True):
@@ -221,10 +245,36 @@ def _percentage(row, field, expected, path, error, required=True):
                 "ratio",
                 "缺少完整分母或基准为零时，百分数应留空，不附百分数回执。",
             )
-    elif (row[field] is not None or required) and not _equal(
+    elif (row[field] is not None or required or calc in row) and not _equal(
         row[field], expected, pct=True
     ):
         error(path + "/" + field, "ratio", "百分数与基准及分子不符。")
+
+
+def _factor_change(s, path, rows, base, error):
+    """Check a declared single-row substitution against the same baseline."""
+    row = rows.get(s["changed_id"])
+    field = s["changed_field"]
+    other = "activity" if field == "factor" else "factor"
+    if not row or field not in row or other not in row:
+        error(
+            path + "/changed_id",
+            "reference",
+            "扰动须指向已覆盖且有活动量和因子的贡献项。",
+        )
+        return
+    start = row[field]
+    if start["unit"] != s["before"]["unit"] or not _equal(
+        start["quantity"], s["before"]["quantity"]
+    ):
+        error(path + "/before", "baseline", "扰动原值须与基准贡献项的数量和单位一致。")
+    delta = (s["after"]["quantity"] - start["quantity"]) * row[other]["quantity"]
+    if not _equal(s["result"]["quantity"], base + delta):
+        error(
+            path + "/result",
+            "change",
+            "单项变化结果须从基准替换该项，其余已覆盖项固定。",
+        )
 
 
 def _analysis(data, solver, error):
@@ -241,15 +291,33 @@ def _analysis(data, solver, error):
         return
     base, unit = value["quantity"], value["unit"]
     contributions, scenarios = data["contributions"], data["scenarios"]
-    _index(contributions, "/contributions", error)
+    rows = _index(contributions, "/contributions", error)
     _index(scenarios, "/scenarios", error)
     complete = data["coverage"] == "complete"
-    if (
-        contributions
-        and (complete or not total)
-        and not _equal(sum(c["amount"]["quantity"] for c in contributions), base)
+    scope = metric.get("subtotal_scope")
+    if scope and (
+        (set(scope["included"]) & set(scope["excluded"]))
+        or (rows and set(scope["included"]) != rows.keys())
     ):
-        error("/contributions", "sum", "贡献合计与总量或已覆盖小计不一致。")
+        error(
+            "/metric/subtotal_scope",
+            "coverage",
+            "已覆盖项与缺项须互斥，已列贡献时应与全部贡献 ID 一致。",
+        )
+    residual = metric.get("unallocated")
+    if residual and residual["unit"] != unit:
+        error("/metric/unallocated/unit", "unit", "未分解差额与基准单位须一致。")
+    # A partial result may omit some direct contributors. Require a signed
+    # residual only for an unreconciled whole without a verifiable solver split.
+    if contributions and (not data.get("solver") or complete or residual):
+        summed = math.fsum(c["amount"]["quantity"] for c in contributions)
+        if not _equal(summed + (residual or {}).get("quantity", 0), base):
+            message = (
+                "部分分解与已知总量不符，请核对分项或用 metric.unallocated 列明未分解差额。"
+                if total and not complete
+                else "贡献合计与总量或已覆盖小计不一致。"
+            )
+            error("/contributions", "sum", message)
     for i, c in enumerate(contributions):
         path = f"/contributions/{i}"
         q = c["amount"]["quantity"]
@@ -276,7 +344,8 @@ def _analysis(data, solver, error):
     for i, s in enumerate(scenarios):
         path = f"/scenarios/{i}"
         basis = (s["before"]["quantity"], s["before"]["unit"])
-        if baselines.setdefault(s["parameter"], basis) != basis:
+        key = (s["parameter"], s.get("changed_id"), s.get("changed_field"))
+        if baselines.setdefault(key, basis) != basis:
             error(path + "/before", "baseline", "同一参数的独立情景须使用相同基准。")
         result = s["result"]["quantity"]
         if (
@@ -287,10 +356,22 @@ def _analysis(data, solver, error):
             error(path, "unit", "参数前后单位及基准、结果和变化量单位须分别一致。")
         if not _equal(s["delta"]["quantity"], result - base):
             error(path + "/delta", "change", "变化量应相对于同一基准计算。")
+        if "changed_id" in s:
+            _factor_change(s, path, rows, base, error)
+        elif (
+            not total
+            and metric["kind"] == "factor_estimate"
+            and s["basis"] == "recomputed"
+        ):
+            error(
+                path,
+                "reference",
+                "重算因子小计情景须用 changed_id 与 changed_field 指定扰动的贡献项与字段。",
+            )
         _percentage(
             s,
             "relative_pct",
-            (result - base) / base * 100 if base else None,
+            (result - base) / base * 100 if total and base else None,
             path,
             error,
         )
@@ -312,10 +393,11 @@ def _solver_analysis(data, solver, value, error):
             row.get("location_id"),
         ) == (kind, target, m.get("direction"), m.get("location_id"))
 
+    section = "inventory" if elementary else "impacts"
     original = next(
         (
-            r
-            for r in solver["inventory" if elementary else "impacts"]
+            (i, r)
+            for i, r in enumerate(solver[section])
             if r["flow_id" if elementary else "impact_id"] == target
             and (r.get("direction"), r.get("location_id"))
             == (m.get("direction"), m.get("location_id"))
@@ -325,27 +407,34 @@ def _solver_analysis(data, solver, value, error):
     if (
         m["kind"] == "factor_estimate"
         or "total" not in m
-        or (original and original["name"] != m["label"])
+        or (original and original[1]["name"] != m["label"])
     ):
         error("/metric", "system", "求解指标名称和类型须与本轮回执匹配。")
-    _engine_value(value, original, "/metric/total", solver, error)
+    _engine_value(value, original, "/metric/total", solver, error, section)
     available = {
-        (c["process_id"], c["flow_id"]): c
-        for c in solver["contributions"]
+        (c["process_id"], c["flow_id"]): (i, c)
+        for i, c in enumerate(solver["contributions"])
         if matches(c)
     }
     for i, c in enumerate(data["contributions"]):
         original = available.pop((c.get("process_id"), c.get("flow_id")), None)
         _engine_value(
-            c["amount"], original, f"/contributions/{i}/amount", solver, error
+            c["amount"],
+            original,
+            f"/contributions/{i}/amount",
+            solver,
+            error,
+            "contributions",
         )
     if (
         data["coverage"] == "complete"
         and data["contributions"]
-        and any(c["quantity"] for c in available.values())
+        and any(c["quantity"] for _, c in available.values())
     ):
         error("/contributions", "coverage", "完整分解尚缺回执中的非零贡献。")
-    comparison = next((s for s in solver["scenarios"] if matches(s)), None)
+    comparison = next(
+        ((i, s) for i, s in enumerate(solver["scenarios"]) if matches(s)), None
+    )
     param = solver.get("parameter")
     seen = set()
     for i, s in enumerate(data["scenarios"]):
@@ -355,7 +444,7 @@ def _solver_analysis(data, solver, value, error):
             or not comparison
             or not param
             or variant in seen
-            or not _equal(comparison["baseline"], value["quantity"])
+            or not _equal(comparison[1]["baseline"], value["quantity"])
             or s["parameter"] != param["name"]
             or not _equal(s["before"]["quantity"], param["baseline"])
             or not _equal(s["after"]["quantity"], param[variant])
@@ -365,10 +454,12 @@ def _solver_analysis(data, solver, value, error):
         seen.add(variant)
         _engine_value(
             s["result"],
-            dict(quantity=comparison[variant], unit=comparison["unit"]),
+            comparison,
             f"/scenarios/{i}/result",
             solver,
             error,
+            "scenarios",
+            variant,
         )
 
 

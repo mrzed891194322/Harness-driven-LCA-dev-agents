@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mappingPreview, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
+import { mappingPreview, metricSummary, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -175,4 +175,23 @@ test("independent result arrays retain zero and negative values and do not requi
   assert.equal(tables[1].total, 2);
   assert.deepEqual(tables[1].rows[0], ["s", "-1.25 kg"]);
   assert.equal(tables[2].rows[0][1], "false");
+});
+
+test("coverage counts even disputed final reviews without calling them approval", () => {
+  const r = reviewCoverage([{ revision: 7, same_revision: false, verdict: "checked" },
+    { revision: 8, same_revision: true, verdict: "disputed", scope: "items", item_ids: ["F1"] }]);
+  assert.equal(r.same, 1);
+  assert.equal(r.entries[1].verdict, "disputed");
+  assert.deepEqual(r.entries[1].items, ["F1"]);
+  assert.equal(reviewCoverage(undefined).entries.length, 0);
+  assert.equal(reviewCoverage([{ same_revision: "true" }]).same, 0);
+});
+
+test("covered subtotal cannot masquerade as full metric, including zero", () => {
+  const v = { quantity: 0, unit: "kg" };
+  const result = metricSummary({ metric: { label: "X", subtotal: v, subtotal_scope: { excluded: ["power"] } } });
+  assert.deepEqual(result, { label: "X", amount: "0 kg", subtotal: true, missing: ["power"], remainder: "" });
+  assert.equal(metricSummary({ metric: { total: v, subtotal: v } }), null);
+  assert.equal(metricSummary({ metric: { total: v, unallocated: v } })?.remainder, "0 kg");
+  assert.equal(metricSummary({}), null);
 });

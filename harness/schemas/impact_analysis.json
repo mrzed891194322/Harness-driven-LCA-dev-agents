@@ -32,7 +32,7 @@
       "required": ["metric", "baseline", "scope"],
       "additionalProperties": false
     },
-    "coverage": {"enum": ["complete", "partial", "no_data"]},
+    "coverage": {"enum": ["complete", "partial", "no_data"], "description": "按本轮计划内的指标与分析范围判定。范围外限制写入 limitations。"},
     "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0},
     "evidence": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1},
     "upstream": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "minItems": 1},
@@ -112,6 +112,7 @@
       "required": ["system_receipt_id", "product_system_id", "amount", "unit"],
       "additionalProperties": false
     },
+    "ids": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1, "uniqueItems": true},
     "metric": {
       "type": "object",
       "properties": {
@@ -120,6 +121,17 @@
         "method": {"$ref": "#/$defs/text"},
         "total": {"$ref": "#/$defs/value"},
         "subtotal": {"$ref": "#/$defs/value"},
+        "subtotal_scope": {
+          "type": "object",
+          "description": "小计基准和所有小计情景共同采用的已覆盖项与缺项。若列出贡献，included 须与贡献 ID 集合相同。",
+          "properties": {"included": {"$ref": "#/$defs/ids"}, "excluded": {"$ref": "#/$defs/ids"}},
+          "required": ["included", "excluded"],
+          "additionalProperties": false
+        },
+        "unallocated": {
+          "$ref": "#/$defs/value",
+          "description": "已知总量减已列贡献的带符号差额，不推断归属。仅部分分解时可用。"
+        },
         "target_id": {"$ref": "#/$defs/text"},
         "direction": {"enum": ["input", "output"]},
         "location_id": {"type": ["string", "null"], "pattern": "\\S"}
@@ -127,6 +139,7 @@
       "required": [],
       "additionalProperties": false,
       "not": {"required": ["total", "subtotal"]},
+      "dependentRequired": {"subtotal_scope": ["subtotal"], "unallocated": ["total"]},
       "allOf": [
         {
           "if": {"anyOf": [{"required": ["total"]}, {"required": ["subtotal"]}]},
@@ -165,6 +178,9 @@
         "before": {"$ref": "#/$defs/value"},
         "after": {"$ref": "#/$defs/value"},
         "held_fixed": {"$ref": "#/$defs/text"},
+        "scope": {"const": "subtotal", "description": "仅小计情景填写。结果与绝对变化均限定在 metric.subtotal_scope。"},
+        "changed_id": {"$ref": "#/$defs/text", "description": "单项扰动所对应的贡献 ID，重算因子小计情景时必填。"},
+        "changed_field": {"enum": ["activity", "factor"]},
         "result": {"$ref": "#/$defs/value"},
         "delta": {"$ref": "#/$defs/value"},
         "relative_pct": {"type": ["number", "null"]},
@@ -184,6 +200,7 @@
         "basis"
       ],
       "additionalProperties": false,
+      "dependentRequired": {"changed_id": ["changed_field"], "changed_field": ["changed_id"]},
       "allOf": [
         {
           "if": {"properties": {"relative_pct": {"type": "number"}}},
@@ -228,14 +245,26 @@
       }
     },
     {
+      "if": {"properties": {"metric": {"required": ["unallocated"]}}},
+      "then": {"properties": {"coverage": {"const": "partial"}, "contributions": {"minItems": 1}}}
+    },
+    {
       "if": {"properties": {"metric": {"required": ["subtotal"]}}},
       "then": {
         "properties": {
           "coverage": {"const": "partial"},
           "contributions": {"items": {"properties": {"share_pct": {"type": "null"}}}},
-          "scenarios": {"maxItems": 0}
-        }
-      }
+          "scenarios": {
+            "items": {
+              "required": ["scope"],
+              "properties": {"relative_pct": {"type": "null"}, "basis": {"enum": ["reported", "recomputed"]}}
+            }
+          }
+        },
+        "if": {"properties": {"scenarios": {"minItems": 1}}},
+        "then": {"properties": {"metric": {"required": ["subtotal_scope"]}}}
+      },
+      "else": {"properties": {"scenarios": {"items": {"not": {"required": ["scope"]}}}}}
     },
     {
       "if": {

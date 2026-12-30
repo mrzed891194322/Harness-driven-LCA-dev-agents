@@ -169,7 +169,11 @@
       "properties": {
         "id": {"$ref": "#/$defs/text"},
         "inventory_id": {
-          "description": "绑定标准清单时逐行引用，附加材料仅作佐证。直接读原件时省略，并在 trace 记录 source 原值和定位。",
+          "description": "仅供历史绑定稿读取。直接读原件时省略，在 trace 记录 source 原值和定位。",
+          "$ref": "#/$defs/text"
+        },
+        "parent_id": {
+          "description": "同一需求按汇总与明细列示时，指向本映射的直属合计行 ID。合计与其下级行不得同时 ready。",
           "$ref": "#/$defs/text"
         },
         "flow": {"$ref": "#/$defs/text"},

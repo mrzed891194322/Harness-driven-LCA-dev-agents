@@ -5,7 +5,7 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { mappingPreview, resultRow, resultTables } from "../../lib/result-preview";
+import { mappingPreview, metricSummary, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
 import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
@@ -100,12 +100,19 @@ function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mappin
 function RecordTables({ data }: { data: DocumentState["data"] }) {
   const t = useText();
   const [limit, setLimit] = useState(50);
+  const metric = metricSummary(data);
   const labels: Record<string, string> = {
     inventory: t("环境流清单", "Inventory"), impacts: t("影响指标", "Impacts"),
     processes: t("过程", "Processes"), contributions: t("直接贡献", "Direct contributions"),
-    scenarios: t("情景", "Scenarios"),
+    scenarios: metric?.subtotal ? t("情景 · 仅限已覆盖项", "Scenarios · covered items only") : t("情景", "Scenarios"),
   };
-  return <>{resultTables(data, limit).map(({ key, columns, rows, total }) =>
+  return <>
+    {metric && <section className="lca-box lca-subtle">
+      <strong>{metric.label} · {metric.subtotal ? t("已覆盖小计", "Covered subtotal") : t("总量", "Total")} · {metric.amount}</strong>
+      {metric.missing.length > 0 && <p>{t("未计入", "Excluded")} · {metric.missing.join(", ")}</p>}
+      {metric.remainder && <p>{t("未分解差额", "Unallocated")} · {metric.remainder}</p>}
+    </section>}
+    {resultTables(data, limit).map(({ key, columns, rows, total }) =>
     <section key={key} className="lca-stack">
       <strong>{Object.hasOwn(labels, key) ? labels[key] : key} · {total}</strong>
       <div className="lca-table"><table>
@@ -116,6 +123,27 @@ function RecordTables({ data }: { data: DocumentState["data"] }) {
       {total > limit && <button onClick={() => setLimit(n => n + 50)}>{t("显示更多", "More rows")}</button>}
     </section>
   )}</>;
+}
+
+function Reviews({ version }: { version: Version }) {
+  const t = useText();
+  const { entries, same } = reviewCoverage(version.reviews);
+  if (!entries.length) return <small>{t("本版无复核记录", "No review recorded for this version")}</small>;
+  const verdicts = new Map([
+    ["checked", t("已核对", "Checked")], ["disputed", t("有异议", "Disputed")],
+    ["uncertain", t("待确认", "Uncertain")],
+  ]);
+  return <details className="lca-box">
+    <summary>{t("复核记录", "Reviews")} · {entries.length}　{t("与终稿同版", "On final revision")} · {same}
+      {same === 0 && <span className="badge badge-warn">{t("复核后有修改", "Edited after review")}</span>}
+    </summary>
+    {entries.map((entry, i) => <div key={i}>
+      <strong>{entry.actor} · {verdicts.get(entry.verdict) ?? entry.verdict}</strong>
+      <p>{t("修订号", "Revision")} {entry.revision ?? "—"} · {entry.same ? t("终稿同版", "Final revision") : t("未确认同版", "Final revision unconfirmed")} · {
+        entry.scope === "document" ? t("整稿", "Document") : entry.items.join(", ") || "—"}</p>
+      <p>{entry.note}</p>
+    </div>)}
+  </details>;
 }
 
 function DataView({ project, output, version, onDirty, onSave }: {
@@ -213,6 +241,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
         <strong>{t("查证依据", "Evidence checked")}</strong>
         {doc.data.evidence.map((evidence, index) => <p key={index}>{String(evidence)}</p>)}
       </div>}
+      {version && <Reviews version={version}/>}
       <InventoryTable data={doc.data} mapping={mapping}/>
       <RecordTables data={doc.data}/>
       {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}
