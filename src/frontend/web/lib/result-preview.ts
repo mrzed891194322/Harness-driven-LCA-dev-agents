@@ -163,7 +163,7 @@ export function resultTables(data: Record<string, unknown>, limit = 50) {
 }
 
 /** Separate review activity from an opinion on the exact delivered revision. */
-export function reviewCoverage(raw: unknown) {
+export function reviewCoverage(raw: unknown, reason?: unknown) {
   const entries = (Array.isArray(raw) ? raw : []).map(record).map(entry => ({
     same: entry.same_revision === true,
     revision: typeof entry.revision === "number" ? entry.revision : null,
@@ -173,7 +173,23 @@ export function reviewCoverage(raw: unknown) {
     scope: text(entry.scope),
     items: Array.isArray(entry.item_ids) ? entry.item_ids.map(text).filter(Boolean) : [],
   }));
-  return { entries, same: entries.filter(e => e.same).length };
+  const same = entries.filter(e => e.same).length;
+  const unreviewedReason = entries.length && !same && typeof reason === "string" ? reason.trim() : "";
+  return { entries, same, unreviewedReason };
+}
+
+/** Keep auxiliary evidence separate from adopted results, including in old archives. */
+export function calculationCounts(version: unknown) {
+  const manifest = record(version);
+  function count(raw: unknown) {
+    const summary = summarizeJson(raw);
+    return summary.kind === "object" ? summary.keys : 0;
+  }
+  return {
+    adopted: count(manifest.calculations),
+    supporting: count(manifest.supporting_calculations),
+    unresolved: count(manifest.unresolved_calculations),
+  };
 }
 
 /** A subtotal must remain identifiable even when the caller only renders a summary. */

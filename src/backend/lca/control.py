@@ -18,7 +18,7 @@ from . import (
     shared_notes,
 )
 from .pages import document, encode, fits
-from .storage import Project, atomic_json, load_json, safe_id
+from .storage import REVIEW_WARNING, Project, atomic_json, load_json, safe_id
 
 
 def _object(**properties):
@@ -230,8 +230,8 @@ def descriptors(spec: dict, actor: str) -> dict:
         )
     if actor == spec["delivery"]["by"]:
         tools["deliver"] = (
-            "提交当前主稿。",
-            _object(),
+            "提交已核对的主稿。复核后改稿可再送审，若直接提交则说明 unreviewed_reason。",
+            _object(unreviewed_reason=_MESSAGE),
         )
     return {
         k: {"name": k, "description": desc, "inputSchema": schema}
@@ -537,10 +537,13 @@ class Control:
             return document(self.spec["schema"], args, field="schema")
         if name == "validate":
             details = {}
-            errors = self.validate(
-                self.project.read(key)["data"], mapping_export=details
-            )
+            current = self.project.read(key)
+            errors = self.validate(current["data"], mapping_export=details)
             result = {"ok": True, "valid": not errors, "errors": errors}
+            if "deliver" in self.tools:
+                reviews = self.project.reviews(owner)
+                if reviews and reviews[-1]["revision"] != current["revision"]:
+                    result["review_warning"] = REVIEW_WARNING
             if details.get("mapping_warnings"):
                 result["mapping_warnings"] = details["mapping_warnings"]
             return result
@@ -607,16 +610,22 @@ class Control:
             )
             return {"ok": True, "review": record}
         action: dict[str, Any] = {"actor": self.actor, "tool": name}
+        # Cross-turn reuse is limited to the same submitter, not edit/review
+        # authority. Project.deliver rechecks the owner and revision under lock.
+        revision = self.revision
+        if revision is None:
+            revision = self.spec.get("delivery_revision")
         if name == "deliver":
-            if self.revision is None:
+            if revision is None:
                 raise ValueError("请先用 read() 读取当前工作稿。")
             records = {}
             mapping_export = {}
             receipt = self.project.deliver(
                 key,
                 owner,
-                self.revision,
+                revision,
                 lambda data: self.validate(data, records, mapping_export),
+                unreviewed_reason=args.get("unreviewed_reason"),
                 schema=self.spec["schema"],
                 mapping_export=mapping_export,
                 calculations=records,
@@ -625,9 +634,22 @@ class Control:
             )
             if not receipt["accepted"]:
                 return {"ok": False, "accepted": False, "errors": receipt["errors"]}
-            action["receipt"] = receipt
+            # The formal archive can contain a reviewer's auxiliary work.
+            # Delivering a document does not grant access to those receipts.
+            action["receipt"] = {
+                k: v
+                for k, v in receipt.items()
+                if k not in ("supporting_calculations", "unresolved_calculations")
+            }
         elif name in {"send", "pause"}:
             action.update(args)
+            if (
+                name == "send"
+                and "deliver" in self.tools
+                and not self.implicit_read
+                and revision is not None
+            ):
+                action["delivery_revision"] = revision
         else:
             raise ValueError("不支持的操作。")
         # Pi observes this path, even before returning from a tool call. Publish last.

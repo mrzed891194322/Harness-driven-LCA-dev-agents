@@ -22,6 +22,7 @@ class State(TypedDict):
     turns: int
     sender: str
     recovered: bool
+    delivery_revision: int | None
     result: dict
 
 
@@ -177,8 +178,14 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         if folder.resolve() != folder or transcript.resolve() != transcript:
             raise ValueError("角色目录不合法。")
         folder.mkdir(mode=0o700, parents=True)
-        control = Control(project, spec, actor, folder)
+        # Only a voluntary handoff in this graph invocation can carry the
+        # submitter's own read. Never restore it from a message or disk cursor.
+        prior = state["delivery_revision"] if actor == spec["delivery"]["by"] else None
+        turn_spec = {**spec, "delivery_revision": prior}
+        control = Control(project, turn_spec, actor, folder)
         prompt = _prompt(spec, state["message"], actor)
+        if prior is not None:
+            prompt += f"\n交接前已核对修订 {prior}。若版本未变可直接 deliver()，编辑或复核前仍需 read()。"
         if budget - number <= 2:
             prompt += (
                 f"\n本次节点在你之后还可开启 {budget - number} 个协作回合，请考虑收尾。"
@@ -279,7 +286,7 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                             "message": f"{actor} 达到角色限制，工作稿已保留，由 {target} 接手核对。",
                         }
                     )
-                    return {**next_turn, "turns": number}
+                    return {**next_turn, "turns": number, "delivery_revision": None}
                 reason = f"{actor} 达到角色限制（{reason.reason}），没有可用的预算回交机会，工作稿已保留。"
             return {
                 "result": {
@@ -331,6 +338,11 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
             "message": message,
             "turns": number,
             "sender": actor,
+            "delivery_revision": (
+                action.get("delivery_revision")
+                if actor == spec["delivery"]["by"]
+                else state["delivery_revision"]
+            ),
         }
 
     graph = StateGraph(State)
@@ -349,6 +361,7 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         "turns": 0,
         "sender": start.get("sender", ""),
         "recovered": start.get("recovered", False),
+        "delivery_revision": None,
         "result": {},
     }
     final = graph.compile().invoke(initial, {"recursion_limit": budget + 3})

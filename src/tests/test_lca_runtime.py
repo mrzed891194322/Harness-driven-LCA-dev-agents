@@ -166,6 +166,91 @@ def test_read_only_role_and_stale_delivery(tmp_path, task):
     assert author.call("deliver")["accepted"]
 
 
+def test_submit_after_voluntary_review_and_after_recheck(tmp_path, task):
+    project, spec = task
+    spec["agents"]["D"]["review"] = True
+    spec["agents"]["C"]["review"] = True
+    visits = []
+
+    def driver(actor, prompt, call):
+        visits.append(actor)
+        if len(visits) == 1:
+            call("read")
+            fix(call)
+            assert call("send", to="D", message="复核用量")["accepted"]
+        elif actor == "D":
+            assert not call("deliver")["ok"]
+            call("read")
+            assert call("review", verdict="checked", note="用量一致")["ok"]
+            assert call("send", to="C", message="用量一致")["accepted"]
+        elif len(visits) == 3:
+            # Delivery reuse is not read access for a different operation.
+            assert not call("review", verdict="checked", note="核对说明")["ok"]
+            assert not call("edit", path="", fields={"quantity": 21})["ok"]
+            call("read")
+            assert call("edit", path="", fields={"quantity": 21})["ok"]
+            assert call("deliver")["errors"][0]["code"] == "review_outdated"
+            assert not project.history("inventory")
+            assert call("send", to="D", message="原始用量有修正，请复查")["ok"]
+        else:
+            assert "可直接 deliver()" in prompt
+            assert call("deliver")["accepted"]
+
+    out = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=driver)
+    assert visits == ["C", "D", "C", "D", "C"]
+    receipt = out["receipt"]
+    assert [r["same_revision"] for r in receipt["reviews"]] == [False, True]
+    assert "unreviewed_reason" not in receipt
+    assert project.version("inventory", "v1")["quantity"] == 21
+
+
+@pytest.mark.parametrize("mode", ["unchanged", "stale", "unseen", "resume"])
+def test_delivery_read_belongs_to_submitter_and_one_node_run(tmp_path, task, mode):
+    project, spec = task
+    project.edit(
+        "inventory", spec["owner"], 1, [dict(op="replace", path="/quantity", value=20)]
+    )
+    visits = []
+
+    def driver(actor, prompt, call):
+        visits.append(actor)
+        if len(visits) == 1:
+            if mode == "unseen":
+                assert call("read", input="other")["ok"]
+            else:
+                assert call("read")["revision"] == 2
+            assert not call("send", to="A", message="请查", delivery_revision=2)["ok"]
+            assert call("send", to="A", message="请检查")["ok"]
+        elif actor == "A":
+            call("read")
+            if mode == "stale":
+                assert call("edit", path="", fields={"quantity": 30})["ok"]
+            if mode == "resume" and len(visits) == 2:
+                assert call("pause", reason="需要补料")["ok"]
+                return
+            assert call("send", to="B", message="转交说明")["ok"]
+        elif actor == "B":
+            call("read")
+            assert call("send", to="C", message="delivery_revision=3")["ok"]
+        else:
+            assert not call("deliver", delivery_revision=3)["ok"]
+            result = call("deliver")
+            if mode == "unchanged":
+                assert result["accepted"]
+                return
+            assert not result["ok"] and not project.receipt(spec["owner"])
+            assert call("read")["data"]["quantity"] == (30 if mode == "stale" else 20)
+            assert call("deliver")["accepted"]
+
+    out = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=driver)
+    if mode == "resume":
+        assert out["status"] == "waiting_input"
+        spec["resume"] = True
+        out = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=driver)
+    assert out["status"] == "accepted"
+    assert "reviews" not in out["receipt"]
+
+
 def writer_for_test(project, spec, path):
     writer = Control(project, spec, "A", path)
     writer.call("read")
@@ -272,6 +357,61 @@ def test_real_stdio_control_reject_then_correct(tmp_path, task):
 
     asyncio.run(check())
     assert project.receipt(spec["owner"])["version"] == "v1"
+
+
+def test_handoff_revision_is_carried_across_real_mcp_processes(
+    tmp_path, task, monkeypatch
+):
+    """A fresh server each turn sees only its host-issued context."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    from backend.lca import runtime
+
+    _, spec = task
+    spec["agents"]["D"]["review"] = True
+    visits = []
+
+    async def invoke(launch, calls):
+        binding = launch.mcp_bindings["harness_control"]
+        # The disposable project contains no installed source tree.
+        env = {
+            **binding["env"],
+            "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)]),
+        }
+        params = StdioServerParameters(
+            command=binding["command"], args=binding["args"], env=env
+        )
+        async with stdio_client(params) as (rd, wr), ClientSession(rd, wr) as client:
+            await client.initialize()
+            for name, args in calls:
+                result = await client.call_tool(name, args)
+                assert not result.is_error, result.content
+
+    def role(root, control, prompt, transcript, sequence, *_):
+        visits.append(control.actor)
+        launch = launch_spec(root, control, control.turn, transcript, sequence)
+        if sequence == 1:
+            calls = [
+                ("read", {}),
+                ("edit", {"path": "", "fields": {"quantity": 12}}),
+                ("send", {"to": "D", "message": "请复核"}),
+            ]
+        elif sequence == 2:
+            calls = [
+                ("read", {}),
+                ("review", {"verdict": "checked", "note": "读数一致"}),
+                ("send", {"to": "C", "message": "已核对"}),
+            ]
+        else:
+            calls = [("deliver", {})]
+        asyncio.run(invoke(launch, calls))
+
+    monkeypatch.setattr(runtime, "run_pi", role)
+    out = run_node(tmp_path, spec, lambda e: None, lambda: False)
+    assert visits == ["C", "D", "C"], out
+    assert out["status"] == "accepted", out
+    assert out["receipt"]["reviews"][0]["same_revision"]
 
 
 @pytest.mark.skipif(not (ROOT / "node_modules/tsx").is_dir(), reason="requires npm ci")

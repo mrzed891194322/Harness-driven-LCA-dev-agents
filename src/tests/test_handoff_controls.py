@@ -122,6 +122,15 @@ def test_auto_read_does_not_refresh_stale_writer_or_overwrite(roles):
     assert ok(another, "read")["data"]["gaps"] == ["unclear"]
 
 
+def test_auto_read_cannot_grant_delivery_on_a_later_turn(roles):
+    import json
+
+    editor = roles["editor"]
+    assert record(editor)["auto_read"]
+    assert ok(editor, "send", to="sourcing", message="请查证")["accepted"]
+    assert "delivery_revision" not in json.loads(editor.submission.read_bytes())
+
+
 def test_dynamic_preview_does_not_grant_access_or_edit(roles):
     schema = form("mode", "equipment")
     doc = {"equipment": []}

@@ -26,7 +26,11 @@ export type Run = {
   events: { time: string; type: string; message?: string; [key: string]: unknown }[];
 };
 export type DocumentState = { revision: number; data: Record<string, unknown> };
-export type Version = { version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string; reviews?: unknown; revision?: number; accounting?: unknown };
+export type Version = {
+  version: string; parent?: string; changes?: unknown; owner?: string; created_at?: string;
+  reviews?: unknown; revision?: number; accounting?: unknown; unreviewed_reason?: unknown;
+  calculations?: unknown; supporting_calculations?: unknown; unresolved_calculations?: unknown;
+};
 export type Project = {
   project_id: string; sources: Source[]; current: Record<string, DocumentState>;
   history: Record<string, Version[]>; run: Run | null;

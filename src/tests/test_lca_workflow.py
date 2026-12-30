@@ -502,7 +502,17 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
         else:
             draft["context"]["notes"] = "补充工序"
             revise(call, draft)
-            assert call("deliver")["accepted"]
+            preview = call("validate")
+            assert preview["valid"] and "unreviewed_reason" in preview["review_warning"]
+            refused = call("deliver")
+            assert (
+                not refused["accepted"]
+                and refused["errors"][0]["code"] == "review_outdated"
+            )
+            assert not call("deliver", unreviewed_reason="  。 ")["accepted"]
+            assert call(
+                "deliver", unreviewed_reason="仅补充工序说明，原读数与依据未改"
+            )["accepted"]
 
     api = client(root, driver)
     sid = upload(api, b"synthetic")
@@ -510,6 +520,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
     assert state["status"] == "committed"
     archive = Project(root, "case")
     receipt = archive.history("foreground")[0]
+    assert receipt["unreviewed_reason"] == "仅补充工序说明，原读数与依据未改"
     review = receipt["reviews"][0]
     assert review["actor"] == "reviewer" and not review["same_revision"]
     assert review["revision"] + 1 == receipt["revision"]

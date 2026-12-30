@@ -5,7 +5,7 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { mappingPreview, metricSummary, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
+import { calculationCounts, mappingPreview, metricSummary, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
 import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
@@ -127,7 +127,7 @@ function RecordTables({ data }: { data: DocumentState["data"] }) {
 
 function Reviews({ version }: { version: Version }) {
   const t = useText();
-  const { entries, same } = reviewCoverage(version.reviews);
+  const { entries, same, unreviewedReason } = reviewCoverage(version.reviews, version.unreviewed_reason);
   if (!entries.length) return <small>{t("本版无复核记录", "No review recorded for this version")}</small>;
   const verdicts = new Map([
     ["checked", t("已核对", "Checked")], ["disputed", t("有异议", "Disputed")],
@@ -136,6 +136,7 @@ function Reviews({ version }: { version: Version }) {
   return <details className="lca-box">
     <summary>{t("复核记录", "Reviews")} · {entries.length}　{t("与终稿同版", "On final revision")} · {same}
       {same === 0 && <span className="badge badge-warn">{t("复核后有修改", "Edited after review")}</span>}
+      {unreviewedReason && <span className="lca-subtle">{t("终稿未再复核的理由", "Reason for submitting without another review")} · {unreviewedReason}</span>}
     </summary>
     {entries.map((entry, i) => <div key={i}>
       <strong>{entry.actor} · {verdicts.get(entry.verdict) ?? entry.verdict}</strong>
@@ -144,6 +145,17 @@ function Reviews({ version }: { version: Version }) {
       <p>{entry.note}</p>
     </div>)}
   </details>;
+}
+
+function CalculationReceipts({ version }: { version: Version }) {
+  const t = useText();
+  const { adopted, supporting, unresolved } = calculationCounts(version);
+  if (!adopted && !supporting && !unresolved) return null;
+  return <div className="lca-actions">
+    <small>{t("采用的计算回执", "Adopted calculations")} · {adopted}</small>
+    {supporting > 0 && <small>{t("辅助计算回执", "Supporting calculations")} · {supporting}</small>}
+    {unresolved > 0 && <span className="badge badge-warn">{t("未能归档的计算回执", "Unresolved calculations")} · {unresolved}</span>}
+  </div>;
 }
 
 function DataView({ project, output, version, onDirty, onSave }: {
@@ -242,6 +254,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
         {doc.data.evidence.map((evidence, index) => <p key={index}>{String(evidence)}</p>)}
       </div>}
       {version && <Reviews version={version}/>}
+      {version && <CalculationReceipts version={version}/>}
       <InventoryTable data={doc.data} mapping={mapping}/>
       <RecordTables data={doc.data}/>
       {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}

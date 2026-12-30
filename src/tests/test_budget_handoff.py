@@ -148,6 +148,25 @@ def test_accepted_action_has_priority_over_stop_signal(tmp_path, job, monkeypatc
     assert visits == ["specialist"] and not transfers
 
 
+def test_forced_return_cannot_reuse_delivery_read(tmp_path, job, monkeypatch):
+    _, spec = job
+
+    def role(control, prompt, turn):
+        if turn == 1:
+            assert control.call("read")["ok"]
+            assert control.call("send", to="specialist", message="请复核")["ok"]
+        elif turn == 2:
+            return pi.BudgetStop("max_turns")
+        else:
+            assert not control.call("deliver")["ok"]
+            assert control.call("read")["ok"]
+            assert control.call("deliver")["accepted"]
+
+    out, visits, _ = simulate(tmp_path, spec, monkeypatch, role)
+    assert visits == ["owner", "specialist", "owner"]
+    assert out["status"] == "accepted"
+
+
 def test_only_verified_ids_from_current_run_and_authorized_tools(tmp_path, job):
     project, spec = job
     control = Control(project, spec, "specialist", tmp_path)

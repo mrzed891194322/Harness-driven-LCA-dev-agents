@@ -39,7 +39,7 @@ npm run doctor
 - 映射计划可选单元过程（U）、系统过程（S）或不限。若限定类型，只有供方回执类型相符才可计入。库名与版本仍需人工核实。
 - Schema Editor 按授权读写主稿。遇到权限限制时，由 Agent 决定是否请同事协助。[映射工具](docs/architecture/MCP_TOOLS.md)区分记录、补候选、选择、暂缓和汇总。复核按需发起。[交接与预算](docs/architecture/WORKFLOW_DESIGN.md)说明未收到交接回执时的处理。
 - 新映射按 [mapping@4](harness/schemas/mapping.json) 交付。保留原量与供方计量口径，按过程和流核对查库回执，按公式和结果核对计算回执。可通过 [按行填报工具](docs/architecture/MCP_TOOLS.md) 直接选择原件读数与本轮回执。结果页区分可计入量、边界覆盖、暂缓及排除项。服务不可达时保留待核。见[映射规则](docs/architecture/ARTIFACTS.md#背景映射交付)。
-- [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。复核意见另存于回执，按修订核对。模型无法读到资料时应纠正参数或说明缺口。
+- [控制操作](docs/architecture/MCP_TOOLS.md)支持按行读取和字节限长分页。交卷人主动交接后，若主稿未变，可直接提交。复核后改稿可重新送审，或用 `deliver(unreviewed_reason="具体理由")` 说明为何直接提交未复核的新版。复核意见按版本归档。结果页分开显示采用、辅助和未能核实的计算回执。模型无法读到资料时应纠正参数或说明缺口。
 
 ## 每次运行与调试
 

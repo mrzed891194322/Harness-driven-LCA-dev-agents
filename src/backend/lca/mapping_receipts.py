@@ -10,7 +10,7 @@ import math
 import re
 from pathlib import Path
 
-from . import calculations
+from . import calculations, receipt_references
 from .cell_evidence import literal_key
 from .mapping import calculated_basis
 from .storage import Project, load_json, safe_id
@@ -409,47 +409,22 @@ def collect(project, run, data, metadata, calculations_used, export):
     return errors
 
 
-_CITATION = re.compile(
-    r"(?<![A-Za-z0-9_])(?:provider|calc)_[a-f0-9]{24}(?![A-Za-z0-9_])"
-)
-
-
 def _archive_references(project, run, data, providers, records, error):
     """Retain cited alternatives and their dependencies, never the entire query history."""
-
-    def citations(value):
-        if isinstance(value, str):
-            yield from _CITATION.findall(value)
-        elif isinstance(value, dict):
-            for field, child in value.items():
-                # Do not turn quoted input or vendor text into a tool request.
-                if field not in ("raw", "basis_quote", "scope_quote", "context"):
-                    yield from citations(child)
-        elif isinstance(value, list):
-            for child in value:
-                yield from citations(child)
-
-    pending = set(citations(data))
-    while pending:
-        key = pending.pop()
-        if key in records or key in providers:
-            continue
+    cited = set(receipt_references.citations(data, skip_context=True))
+    keys = {key for key in cited if key.startswith("calc_")}
+    verified, missing = receipt_references.resolve(
+        calculations.directory(project, run), keys, records
+    )
+    records.update(verified)
+    for key in sorted(cited - keys - providers.keys()):
         try:
-            if key.startswith("provider_"):
-                providers[key] = read_provider(directory(project, run), key)
-            else:
-                rec = calculations.read_record(
-                    calculations.directory(project, run), key
-                )
-                records[key] = rec
-                pending.update(
-                    x["calculation_id"]
-                    for x in rec.get("inputs", [])
-                    if x.get("calculation_id")
-                )
+            providers[key] = read_provider(directory(project, run), key)
         except (OSError, KeyError, TypeError, ValueError, AttributeError):
-            error(
-                "/evidence",
-                "reference",
-                f"缺少本轮被引用的回执 {key}，请重查或更正引用。",
-            )
+            missing[key] = "unavailable"
+    for key in sorted(missing):
+        error(
+            "/evidence",
+            "reference",
+            f"缺少本轮被引用的有效回执 {key}，请重查或更正引用。",
+        )

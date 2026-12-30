@@ -24,6 +24,10 @@ import jsonpatch
 type Document = dict[str, Any]
 type Validator = Callable[[Document], list[Document]]
 _held = local()
+REVIEW_WARNING = (
+    "复核后主稿已改，当前修订尚无复核记录。请再次送审，"
+    "或用 deliver(unreviewed_reason=理由) 说明为何按未复核版本交卷。"
+)
 
 
 def safe_id(value: str) -> str:
@@ -419,6 +423,10 @@ class Project:
             path = self._file(f"records/{safe_id(owner)}/receipt.json")
             return load_json(path) if path.exists() else None
 
+    def reviews(self, owner: str) -> list[Document]:
+        path = self._file(f"records/{safe_id(owner)}/reviews.json")
+        return load_json(path) if path.exists() else []
+
     def checkpoint(self, owner: str) -> Document:
         with self._locked():
             data = load_json(self._file(f"records/{safe_id(owner)}/checkpoint.json"))
@@ -461,6 +469,7 @@ class Project:
         calculations: Document | None = None,
         mapping_export: Document | None = None,
         schema: Document | None = None,
+        unreviewed_reason: str | None = None,
     ) -> Document:
         """Validate and seal the very same working bytes under the writer lock."""
         with self._locked():
@@ -503,16 +512,36 @@ class Project:
                 ):
                     if field in mapping_export:
                         receipt[field] = mapping_export[field]
-            reviews = self._file(f"records/{safe_id(owner)}/reviews.json")
-            if reviews.exists():
+            if reviews := self.reviews(owner):
                 receipt["reviews"] = [
                     {
                         **entry,
                         "same_revision": entry["revision"] == revision
                         and entry["digest"] == state["digest"],
                     }
-                    for entry in load_json(reviews)
+                    for entry in reviews
                 ]
+                if not any(r["same_revision"] for r in receipt["reviews"]):
+                    if (
+                        not isinstance(unreviewed_reason, str)
+                        or len(unreviewed_reason) > 4000
+                        or sum(c.isalnum() for c in unreviewed_reason) < 2
+                    ):
+                        return {
+                            "accepted": False,
+                            "errors": [
+                                {
+                                    "path": "",
+                                    "code": "review_outdated",
+                                    "message": REVIEW_WARNING,
+                                }
+                            ],
+                        }
+                    receipt["unreviewed_reason"] = unreviewed_reason.strip()
+            if not checkpoint:
+                from .receipt_references import attach_supporting
+
+                attach_supporting(self, data, receipt)
             writes: Document = {}
             if checkpoint:
                 writes[f"records/{owner}/checkpoint.json"] = data

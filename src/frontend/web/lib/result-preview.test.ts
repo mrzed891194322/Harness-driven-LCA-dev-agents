@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mappingPreview, metricSummary, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
+import { calculationCounts, mappingPreview, metricSummary, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -185,6 +185,23 @@ test("coverage counts even disputed final reviews without calling them approval"
   assert.deepEqual(r.entries[1].items, ["F1"]);
   assert.equal(reviewCoverage(undefined).entries.length, 0);
   assert.equal(reviewCoverage([{ same_revision: "true" }]).same, 0);
+});
+
+test("show a submitted reason only when earlier reviews do not cover the final draft", () => {
+  const old = { revision: 4, same_revision: false };
+  assert.equal(reviewCoverage([old], "  only wording changed ").unreviewedReason, "only wording changed");
+  assert.equal(reviewCoverage([old]).unreviewedReason, "");
+  assert.equal(reviewCoverage([old], { note: "malformed" }).unreviewedReason, "");
+  assert.equal(reviewCoverage([], "unused").unreviewedReason, "");
+  assert.equal(reviewCoverage([old, { same_revision: true }], "unused").unreviewedReason, "");
+});
+
+test("archived, supporting and unresolved receipt counts remain separate", () => {
+  assert.deepEqual(calculationCounts({ calculations: { a: {} }, supporting_calculations: { b: {}, c: {} },
+    unresolved_calculations: { d: "unavailable" } }), { adopted: 1, supporting: 2, unresolved: 1 });
+  assert.deepEqual(calculationCounts({ calculations: { a: {} } }), { adopted: 1, supporting: 0, unresolved: 0 });
+  assert.deepEqual(calculationCounts({ calculations: null, supporting_calculations: [1], unresolved_calculations: "bad" }),
+    { adopted: 0, supporting: 0, unresolved: 0 });
 });
 
 test("covered subtotal cannot masquerade as full metric, including zero", () => {
