@@ -126,22 +126,34 @@ def _observations(doc: Document) -> dict:
     return readings
 
 
-def _rows(doc: Document) -> dict[str, Document]:
-    data = doc.get("data")
-    rows = data.get("items") if isinstance(data, dict) else None
-    return (
-        {
-            r["id"]: r
-            for r in rows
-            if isinstance(r, dict) and isinstance(r.get("id"), str)
-        }
-        if isinstance(rows, list)
-        else {}
-    )
+def _rows(
+    doc: Document, schema: Document | None = None, *, unique: bool = False
+) -> dict[str, Document]:
+    if schema is not None:
+        from .contracts import id_field, indexed_rows
+
+        key = id_field(schema)
+        rows = indexed_rows(doc, schema)
+    else:
+        # Historical documents and low-level storage callers may lack a schema.
+        key = "id"
+        data = doc.get("data")
+        rows = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    result = {
+        r[key]: r for r in rows if isinstance(r, dict) and isinstance(r.get(key), str)
+    }
+    if unique and len(rows) != len(result):
+        raise ValueError("请先确保每个条目的 ID 唯一。")
+    return result
 
 
-def _changes(before: Document, after: Document) -> dict[str, list[str]]:
-    a, b = _rows(before), _rows(after)
+def _changes(
+    before: Document, after: Document, schema: Document | None = None
+) -> dict[str, list[str]]:
+    a = _rows(before, schema) if before else {}
+    b = _rows(after, schema)
     return {
         "added": sorted(b.keys() - a.keys()),
         "removed": sorted(a.keys() - b.keys()),
@@ -377,16 +389,15 @@ class Project:
         verdict: str,
         note: str,
         item_ids: list[str] | None = None,
+        schema: Document | None = None,
     ) -> Document:
         """Record an observation on the exact draft, outside all editable JSON."""
         with self._locked():
             data, state = self._editable(key, owner, revision)
             if item_ids:
-                rows = _rows(data)
+                rows = _rows(data, schema, unique=True)
                 if not set(item_ids).issubset(rows):
                     raise ValueError("请先核对待复核的条目 ID。")
-                if len(rows) != len(data["data"]["items"]):
-                    raise ValueError("请先确保每个条目的 ID 唯一。")
             record = {
                 "actor": actor,
                 "created_at": _now(),
@@ -449,6 +460,7 @@ class Project:
         metadata: Document | None = None,
         calculations: Document | None = None,
         mapping_export: Document | None = None,
+        schema: Document | None = None,
     ) -> Document:
         """Validate and seal the very same working bytes under the writer lock."""
         with self._locked():
@@ -477,13 +489,18 @@ class Project:
                 "checkpoint": checkpoint,
                 "version": version,
                 "created_at": _now(),
-                "changes": _changes(base, data),
+                "changes": _changes(base, data, schema),
                 "metadata": metadata or {},
             }
             if calculations:
                 receipt["calculations"] = calculations
             if mapping_export:
-                for field in ("provider_receipts", "accounting", "mapping_warnings"):
+                for field in (
+                    "provider_receipts",
+                    "accounting",
+                    "mapping_warnings",
+                    "systems",
+                ):
                     if field in mapping_export:
                         receipt[field] = mapping_export[field]
             reviews = self._file(f"records/{safe_id(owner)}/reviews.json")

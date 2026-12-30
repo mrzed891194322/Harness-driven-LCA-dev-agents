@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mappingPreview, parseJsonPreview, resolveResultHref, resultRow, summarizeJson } from "./result-preview.ts";
+import { mappingPreview, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -161,4 +161,18 @@ test("v4 eligibility checks fulfillment independently from duplicate coverage", 
     assert.equal(v.rows[0].fulfillment, fulfillment);
     assert.equal(v.rows[0].scopeQuote, quote);
   }
+});
+
+test("independent result arrays retain zero and negative values and do not require data.items", () => {
+  const data = {
+    contributions: [{ id: "f", amount: { quantity: 0, unit: "kg" }, share_pct: null }],
+    scenarios: [{ id: "s", delta: { quantity: -1.25, unit: "kg" } }, { id: "other" }],
+    custom: [{ key: "id", value: false }], gaps: ["unresolved"], empty: [],
+  };
+  const tables = resultTables(data, 1);
+  assert.deepEqual(tables.map(t => t.key), ["contributions", "scenarios", "custom"]);
+  assert.deepEqual(tables[0].rows[0], ["f", "0 kg", "—"]);
+  assert.equal(tables[1].total, 2);
+  assert.deepEqual(tables[1].rows[0], ["s", "-1.25 kg"]);
+  assert.equal(tables[2].rows[0][1], "false");
 });

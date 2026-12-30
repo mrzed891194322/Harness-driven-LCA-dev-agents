@@ -1,0 +1,25 @@
+task: 确认目标量、过程与交换，建立连接并复算环境流，区分建模、部分求解与完整结果。需要求解时先用 inspect_system 核对目标和单位，再按目标量调用 solve_system。仅做清单时省略 impact_method_id，影响评价要指明方法。
+contacts:
+- verifier
+tools:
+  harness_control:
+  - read:
+    - draft
+    - source
+    - receipt
+  - inspect_schema
+  - validate
+  - shared_read
+  - shared_write
+  - send
+  - pause
+  - edit
+  - deliver
+  calculation:
+  - evaluate
+  - convert
+  file_reader:
+  - pdf_read
+  - pdf_search
+  - pdf_render
+  control_openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result, solve_system]

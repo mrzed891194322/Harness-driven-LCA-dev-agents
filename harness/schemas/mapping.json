@@ -1,5 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-lca-index": "/data/items",
+  "x-lca-draft": {"id":"mapping","context":{"database_status":"unknown"},"coverage":"partial","gaps":[],"data":{"items":[]}},
   "type": "object",
   "additionalProperties": false,
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
@@ -17,7 +19,7 @@
       }
     },
     "reference_flow": {
-      "type": "object", "description": "本次全部用量对应的交付基准。单件定额与整批产出须分开。直接读数的 ref 用资料 ID#位置，推算基准引用本轮 calculation_id，具名输入关联原件。已绑定清单时沿用 inventory#/reference_flow。",
+      "type": "object", "description": "本次全部用量对应的交付基准。单件定额与整批产出须分开。直接读数的 ref 用资料 ID#位置，推算基准引用本轮 calculation_id，具名输入关联原件。上传的旧清单按原件引用。",
       "required": ["name", "quantity", "unit", "ref"],
       "properties": {
         "name": {"$ref": "#/$defs/text"}, "quantity": {"type": "number", "exclusiveMinimum": 0},

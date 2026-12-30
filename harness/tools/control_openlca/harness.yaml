@@ -10,7 +10,11 @@ servers:
     - validate_providers_batch
     - inspect_provider
     - get_model_graph
+    - inspect_system
+    - solve_system
+    - read_system_result
     write_tools:
+    - create_system
     - preflight_import_lci
     - import_lci
     - calculate_product_system

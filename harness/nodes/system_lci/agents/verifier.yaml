@@ -1,0 +1,24 @@
+task: 独立核查功能单位、供方连接、重复计入和环境流分量，说明未解决的问题。
+contacts:
+- modeler
+tools:
+  harness_control:
+  - read:
+    - draft
+    - source
+    - receipt
+  - inspect_schema
+  - validate
+  - shared_read
+  - shared_write
+  - send
+  - pause
+  - review
+  calculation:
+  - evaluate
+  - convert
+  file_reader:
+  - pdf_read
+  - pdf_search
+  - pdf_render
+  control_openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result]

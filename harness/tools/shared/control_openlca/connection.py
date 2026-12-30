@@ -35,6 +35,10 @@ IPC_TOOL_PROFILES: dict[str, IpcToolProfile] = {
     "preflight_import_lci": "long",
     "import_lci": "long",
     "get_model_graph": "long",
+    "inspect_system": "long",
+    "solve_system": "long",
+    "create_system": "long",
+    "read_system_result": "none",
     "calculate_product_system": "long",
     "cleanup_output": "long",
 }

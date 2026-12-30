@@ -334,6 +334,7 @@ def foreground(tmp_path, monkeypatch):
     spec = dict(
         run_id="run",
         output="foreground",
+        schema=json.loads((root / "harness/schemas/foreground.json").read_bytes()),
         key="foreground",
         owner="run--0",
         workspace=True,

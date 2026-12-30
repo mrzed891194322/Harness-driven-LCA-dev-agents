@@ -1,12 +1,12 @@
 task: >-
-  根据原件、用户注释或已绑定的清单逐项核实计量基准、边界、规格和用量。厂内循环不重复映射为外购。
+  根据所选文件和用户注释逐项核实计量基准、边界、规格和用量。厂内循环不重复映射为外购。
   不要编造数据库 ID。服务不可用时记录待核，不得据此宣称查无记录。
   优先核对流定义和参考交换的计量说明。不能从名称或相同单位确定计量口径时用 held。
   单独核对与其他条目已覆盖的服务区段，还要核对所需环节是否缺失，边界未清时暂缓。保留依据与缺口，自行决定是否再复核及何时交卷。
 contacts: [search, reviewer]
 tools:
   harness_control:
-    - read: [draft, source, input, receipt]
+    - read: [draft, source, receipt]
     - inspect_schema
     - validate
     - edit

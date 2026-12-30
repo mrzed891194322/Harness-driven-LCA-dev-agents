@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+from .contracts import id_field, indexed_rows
+
 # Below the Pi MCP middle-truncation threshold, including the JSON envelope.
 BUDGET = 16 * 1024
 
@@ -50,27 +52,29 @@ def page(text: str, offset: int, limit: int, **extra) -> dict:
     return chunk(low)
 
 
-def document(data, args: dict, *, field: str = "data", **extra) -> dict:
+def document(data, args: dict, *, field: str = "data", schema=None, **extra) -> dict:
     """Small documents stay structured. Large ones expose an index and resumable JSON."""
     info = {"ok": True, **extra}
-    rows = data.get("data") if isinstance(data, dict) else None
-    items = rows.get("items") if isinstance(rows, dict) else None
+    name = id_field(schema)
+    items = indexed_rows(data, schema)
     if args.get("item_ids") or args.get("index"):
-        if not isinstance(items, list):
-            raise ValueError("当前文档没有 data.items 数组。")
+        legacy = data.get("data") if isinstance(data, dict) else None
+        legacy_list = isinstance(legacy, dict) and isinstance(legacy.get("items"), list)
+        if not (schema or {}).get("x-lca-index") and not legacy_list:
+            raise ValueError("当前文档没有可索引的条目数组。")
         valid = [
-            x for x in items if isinstance(x, dict) and isinstance(x.get("id"), str)
+            x for x in items if isinstance(x, dict) and isinstance(x.get(name), str)
         ]
         if args.get("index"):
             if args.get("item_ids"):
                 raise ValueError("index 与 item_ids 请分开使用。")
-            data = [x["id"] for x in valid]
+            data = [x[name] for x in valid]
             field = "item_ids"
             info.update(item_count=len(items))
         else:
-            selected = [x for x in valid if x["id"] in args["item_ids"]]
+            selected = [x for x in valid if x[name] in args["item_ids"]]
             if len(selected) != len(args["item_ids"]) or len(
-                {x["id"] for x in selected}
+                {x[name] for x in selected}
             ) != len(selected):
                 raise ValueError("条目 ID 不存在或重复，请先用 index=true 核对。")
             data = selected
@@ -78,11 +82,11 @@ def document(data, args: dict, *, field: str = "data", **extra) -> dict:
     full = {**info, field: data}
     if "offset" not in args and "limit" not in args and fits(full):
         return full
-    if field == "data" and isinstance(items, list):
+    if field == "data" and items:
         info["item_count"] = len(items)
         info["index_hint"] = "index=true 查看行 ID，item_ids=[...] 查看指定条目。"
         if not args.get("offset"):
-            ids = [x.get("id") for x in items if isinstance(x, dict)]
+            ids = [x.get(name) for x in items if isinstance(x, dict)]
             if len(encode(ids).encode()) <= 2048:
                 info["item_ids"] = ids
     return page(

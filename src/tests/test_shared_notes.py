@@ -13,9 +13,7 @@ from backend.lca.storage import Project
 
 def start(root, project_id="sandbox", run="trial"):
     archive = Project(root, project_id)
-    task = dict(
-        output="ledger", plan={"base": None}, schemas={}, inventory=None, sources=[]
-    )
+    task = dict(output="ledger", schemas={}, sources=[])
     work = workspace.stage(root, archive, task, run)
     spec = dict(project_id=project_id, run_id=run, owner=f"{run}--0", key="ledger")
     work.start(spec["key"], spec["owner"], {"value": 25})

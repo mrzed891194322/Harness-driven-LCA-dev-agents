@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import annotations
-from .definitions import mapping_eligible
+from .contracts import initial_draft
 from .journal import Journal, scrub
 from .planning import Plan, digest, resolve, source_for
 from .runtime import run_node
@@ -20,97 +20,50 @@ def _now():
     return datetime.now(UTC).isoformat()
 
 
-def _output_type(schema: dict, output: str) -> str:
-    field = schema.get("properties", {}).get("type")
-    if isinstance(field, dict) and isinstance(field.get("const"), str):
-        return field["const"]
-    return f"{output}@1"
-
-
-def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict | None]:
-    i, run = state["index"], state["id"]
-    node = task["nodes"][i]
-    checkpoint = i < len(task["nodes"]) - 1
+def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict]:
+    run = state["id"]
+    (node,) = task["nodes"]
     out = node["output"]
-    key = f"input-{run}" if checkpoint and task["nodes"][-1]["inputs"] else out
-    plan = task["plan"]
-    inputs = {}
+    fields = task["plan"].get("fields", {})
     metadata = {
         "workflow": task["workflow"],
-        "input_kind": plan["input_kind"],
         "node": node["id"],
         "run": run,
         "definition": task["token"],
-        "conversion": checkpoint,
-        "recipient": task["nodes"][i + 1]["id"] if checkpoint else "project",
-        "source_ids": list(
-            dict.fromkeys(task["inherited"] + [s["id"] for s in task["sources"]])
-        ),
+        "recipient": "project",
+        "plan_fields": fields,
+        "source_ids": [s["id"] for s in task["sources"]],
         "sources": [
             {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
         ],
     }
+    if task["plan"].get("notes", "").strip() or any(
+        s.get("notes", "").strip() for s in task.get("supplements", ())
+    ):
+        metadata["has_notes"] = True
     # The frozen plan, never the editable draft or database label, sets this limit.
-    process_type = plan.get("fields", {}).get("process_type")
-    if out == "mapping" and process_type:
-        metadata["process_type"] = process_type
-    # Only explicit standard reuse binds an inventory in new plans. The
-    # checkpoint path remains readable for runs frozen before this release.
-    if node["inputs"]:
-        inventory = (
-            p.checkpoint(f"{run}--0")
-            if i
-            else load_json(p._file("inputs/inventory.json"))
-        )
-        inputs["inventory"] = inventory
-        metadata.update(
-            inventory_ids=[r["id"] for r in inventory["data"]["items"]],
-            mapping_ids=mapping_eligible(inventory),
-            inventory_digest=digest(inventory),
-            inventory_version=f"cp-{run}--0"
-            if i
-            else task.get("prepared_inventory")
-            or plan["inventory"]
-            or task["sources"][0]["id"],
-        )
+    if fields.get("process_type"):
+        metadata["process_type"] = fields["process_type"]
     spec = {
         **node,
         "node_id": node["id"],
         "workflow": task["workflow"],
         "project_id": p.path.name,
         "run_id": run,
-        "key": key,
-        "checkpoint": checkpoint,
-        "owner": f"{run}--{i}",
+        "key": out,
+        "checkpoint": False,
+        "owner": f"{run}--0",
         "schema": task["schemas"][out],
         "sources": task["sources"],
         **({"annotations": task["annotations"]} if task.get("annotations") else {}),
-        "inputs": inputs,
         "metadata": metadata,
         "workspace": True,
     }
-    if i and not node["inputs"]:
-        return spec, None  # keep the very same foreground.json from conversion
-    initial = task.get("restart_draft") if not i else None
-    if initial is None and not checkpoint:
-        initial = task["baseline"]
+    initial = task.get("restart_draft")
     if initial is None:
-        initial = {
-            "id": out,
-            "type": _output_type(spec["schema"], out),
-            "context": dict(plan["fields"]),
-            "coverage": "partial",
-            "gaps": [],
-            "data": {"items": []},
-        }
-        if initial["type"] in ("mapping@3", "mapping@4"):
-            initial["context"].setdefault("database_status", "unknown")
-            basis = inputs.get("inventory", {}).get("reference_flow")
-            if basis and all(k in basis for k in ("name", "quantity", "unit")):
-                initial["reference_flow"] = {
-                    **{k: basis[k] for k in ("name", "quantity", "unit")},
-                    "ref": "inventory#/reference_flow",
-                }
+        initial = initial_draft(spec["schema"])
+        if isinstance(initial.get("context"), dict):
+            initial["context"].update(fields)
     return spec, initial
 
 
@@ -177,16 +130,28 @@ class Runner:
             raise ValueError("当前运行不能重新开始")
         old = prior["id"]
         task = load_json(self._run_path(old) / "plan.json")
-        task.pop("restart_draft", None)
-        index = prior["index"]
+        # Never reinterpret a frozen conversion, binding or revision as a fresh upload.
+        if (
+            prior["index"] != 0
+            or len(task["nodes"]) != 1
+            or task["nodes"][0].get("inputs")
+            or task.get("baseline") is not None
+            or task.get("inventory") is not None
+            or task.get("inherited")
+            or task.get("prepared_inventory")
+        ):
+            raise ValueError(
+                "旧任务包含绑定或修订，不能续跑。可下载原版本后另行新建任务。"
+            )
+        task["plan"] = Plan.model_validate(task["plan"]).model_dump(exclude={"token"})
+        task["nodes"][0].pop("inputs", None)
+        for field in ("restart_draft", "baseline", "inventory", "inherited"):
+            task.pop(field, None)
         if prior.get("archived") and prior.get("key"):
             key = prior["key"]
-            if self.p.owner(key) == f"{old}--{index}":
-                task["restart_draft"] = self.p.read(key)["data"]
-                if index and task["nodes"][index]["inputs"]:
-                    task["inventory"] = self.p.checkpoint(f"{old}--0")
-                    task["prepared_inventory"] = f"cp-{old}--0"
-                task["nodes"] = task["nodes"][index:]
+            if self.p.owner(key) != f"{old}--0":
+                raise ValueError("原工作稿已变化，不能续跑")
+            task["restart_draft"] = self.p.read(key)["data"]
         known = {s["id"] for s in task["sources"]}
         extra = [
             source_for(self.p, sid)
@@ -195,7 +160,7 @@ class Runner:
         ]
         task["sources"].extend(extra)
         if any(annotations.is_generated(s) for s in task["sources"]):
-            raise ValueError("用户注释文档由系统自动提供，不能作为输入资料或主清单")
+            raise ValueError("用户注释文档由系统自动提供，不能作为输入资料")
         # Rebuild the annotation document from current user annotations for this run's files.
         refreshed = []
         for source in task["sources"]:
@@ -317,14 +282,7 @@ class Runner:
                     spec, initial = _spec(work, task, state)
                     owner, key = spec["owner"], spec["key"]
                     state["key"] = key
-                    work.start(
-                        key,
-                        owner,
-                        initial,
-                        parent=None
-                        if spec["checkpoint"]
-                        else task["plan"]["base"] or None,
-                    )
+                    work.start(key, owner, initial)
                     emit(
                         {"event": "node", "node": node["id"], "message": node["title"]}
                     )
@@ -341,13 +299,10 @@ class Runner:
                             reason=result.get("reason") or "未收到交卷回执",
                         )
                         break
-                    if (
-                        receipt["key"] != key
-                        or receipt["checkpoint"] != spec["checkpoint"]
-                    ):
+                    if receipt["key"] != key or receipt["checkpoint"]:
                         raise ValueError("回执与本轮交付不一致")
                     event = {
-                        "event": "checkpoint" if spec["checkpoint"] else "delivery",
+                        "event": "delivery",
                         "node": spec["node_id"],
                         "agent": receipt["metadata"]["agent"],
                         "to": receipt["metadata"]["recipient"],
@@ -357,8 +312,6 @@ class Runner:
                         "digest": receipt["digest"],
                         "revision": receipt["revision"],
                     }
-                    if spec["checkpoint"]:
-                        emit(event)
             finally:
                 publish(work, self.p, state["id"], len(task["nodes"]))
                 state["archived"] = True

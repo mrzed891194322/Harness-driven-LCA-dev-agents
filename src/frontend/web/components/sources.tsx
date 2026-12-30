@@ -6,7 +6,7 @@ import { formatSize, type Source } from "../lib/workspace";
 import { message, Notice, request, send, useText } from "./workspace";
 
 type Props = {
-  path: string; files: Source[]; primaryId?: string; standard: boolean; selectedIds: string[];
+  path: string; files: Source[]; selectedIds: string[];
   onUpload: (added: Source[], path: string) => void;
   /** Resolve the upload target first, e.g. a fresh hidden panel project. */
   preparePath?: () => Promise<string>;
@@ -15,7 +15,7 @@ type Props = {
   onBusy: (busy: boolean) => void;
 };
 
-export function Sources({ path, files, primaryId, standard, selectedIds, onUpload, onSelect, onAnnotate, onBusy, preparePath }: Props) {
+export function Sources({ path, files, selectedIds, onUpload, onSelect, onAnnotate, onBusy, preparePath }: Props) {
   const t = useText();
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
@@ -139,22 +139,21 @@ export function Sources({ path, files, primaryId, standard, selectedIds, onUploa
         <strong>{t("本次选用", "Selected")} · {selected.size} / {files.length}</strong>
         {files.length > 0 && <div className="lca-actions">
           <button type="button" onClick={() => onSelect(files.map(file => file.id))}>{t("全选", "Select all")}</button>
-          <button type="button" onClick={() => onSelect(primaryId ? [primaryId] : [])}>
-            {primaryId ? t("仅保留主清单", "Primary only") : t("全部取消", "Deselect all")}
+          <button type="button" onClick={() => onSelect([])}>
+            {t("全部取消", "Deselect all")}
           </button>
         </div>}
       </div>
       {progress && <span className="plan-source-message" role="status">{progress}</span>}
       <Notice error={error}/>
-      {standard && <p className="settings-help plan-source-message">{t("请在上方选择主清单。其他资料可按需勾选。", "Choose a primary inventory above. Additional files are optional.")}</p>}
       <div className="plan-source-scroll">
       <div className="lca-file-list plan-source-list">
         {files.map(file => <div className="lca-file plan-source-card" key={file.id}>
           <label className="plan-source-check">
-            <input type="checkbox" checked={selected.has(file.id)} disabled={primaryId === file.id}
+            <input type="checkbox" checked={selected.has(file.id)}
               aria-label={t("本次选用 ", "Include ") + file.name + " " + file.id}
               onChange={event => onSelect(event.target.checked ? [...selectedIds, file.id] : selectedIds.filter(id => id !== file.id))}/>
-            <small title={file.id}>{primaryId === file.id ? t("主清单", "Primary") : file.id.slice(-8)}</small>
+            <small title={file.id}>{file.id.slice(-8)}</small>
           </label>
           <div className="plan-source-info">
             <span title={file.name}><strong className="plan-source-name">{file.name}</strong><small>{formatSize(file.size)}</small>{file.note && <small className="plan-source-note" title={file.note}>{file.note}</small>}</span>

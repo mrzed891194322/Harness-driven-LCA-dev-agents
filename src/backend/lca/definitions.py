@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from harness.tools._adapter import load_plugin
 
+from .contracts import check_shape, validate_index
 from .mapping import validate_mapping
 from .storage import safe_id
 
@@ -54,6 +55,7 @@ class PlanField(Definition):
 
 class Node(Definition):
     id: str
+    order: int = 100
     title: str
     description: str = ""
     fields: list[PlanField] = []
@@ -66,7 +68,7 @@ class Node(Definition):
     budget: int = Field(default=30, ge=1, le=300)
 
     def snapshot(self):
-        data = self.model_dump()
+        data = self.model_dump(exclude={"inputs"})
         for role in data["agents"].values():
             if role["controls"] is not None:
                 for key in ("write", "shared_notes", "mapping_tools", "review"):
@@ -118,6 +120,7 @@ def load_schema(file: Path) -> dict:
     if not isinstance(schema, dict):
         raise ValueError("Schema 须为对象")
     _refs(schema)
+    check_shape(schema)
     try:
         Draft202012Validator.check_schema(schema)
     except SchemaError as exc:
@@ -127,7 +130,7 @@ def load_schema(file: Path) -> dict:
 
 _CONTROLS = frozenset(
     """
-    read read_source read_input read_receipt inspect_schema validate edit review
+    read read_source read_receipt inspect_schema validate edit review
     shared_read shared_write send deliver pause
     map_record map_candidates map_select map_defer map_summary
 """.split()
@@ -137,7 +140,6 @@ _CONTROLS = frozenset(
 _READ_GRANTS = {
     "draft": "read",
     "source": "read_source",
-    "input": "read_input",
     "receipt": "read_receipt",
 }
 
@@ -163,7 +165,7 @@ def _mounts(groups: dict) -> list[str]:
                     )
                 ):
                     raise ValueError(
-                        "read 只接受 draft、source、input、receipt 中的读取目标。"
+                        "read 只接受 draft、source、receipt 中的读取目标。"
                     )
                 tools.extend(_READ_GRANTS[t] for t in targets)
             elif not isinstance(op, str) or "." in op:
@@ -250,8 +252,8 @@ def _prompt_file(folder: Path) -> str:
 def _check_node(node: Node, schemas: dict, root: Path):
     if node.output not in schemas or node.entry not in node.agents:
         raise ValueError(f"{node.id}: output 或 entry 无效")
-    if node.inputs not in ({}, {"inventory": "foreground"}):
-        raise ValueError(f"{node.id}: 本版仅支持只读 inventory 输入")
+    if node.inputs:
+        raise ValueError(f"{node.id}: 新建任务只读取所选资料，请移除 inputs。")
     if node.delivery is None and len(node.agents) == 1:
         node.delivery = Delivery(by=node.entry)
     if node.delivery is None or node.delivery.by not in node.agents:
@@ -373,10 +375,11 @@ class Catalog:
                     **f.model_dump(),
                     "prepare": "",  # Kept for older panel clients.
                     "output": self.nodes[f.target].output,
-                    "inventory": bool(self.nodes[f.target].inputs),
                     "nodes": [f.target],
                 }
-                for f in self.plans.values()
+                for f in sorted(
+                    self.plans.values(), key=lambda f: self.nodes[f.target].order
+                )
             ],
             "nodes": [n.snapshot() for n in self.nodes.values()],
             "schemas": list(self.schemas),
@@ -447,6 +450,13 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
         error(path, e.validator, message)
         if len(out) >= 40:
             return out
+    if not out and isinstance(data, dict):
+        if schema.get("x-lca-contract") == "analysis":
+            from .analysis_contract import validate_analysis
+
+            validate_analysis(data, meta, error)
+        if contract not in ("foreground@5", "mapping@4"):
+            validate_index(data, schema, error)
     if (
         out
         or not isinstance(data, dict)

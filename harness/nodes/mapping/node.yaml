@@ -1,8 +1,8 @@
 id: mapping
+order: 20
 title: 背景映射
-description: 直接使用原始资料，或复用已确认的前景清单。保留来源、数量、候选、选择理由和证据缺口。
+description: 直接读取本次资料，已有清单也作为普通文件。保留来源、数量、候选、选择理由和证据缺口。
 output: mapping
-inputs: {inventory: foreground}
 entry: editor
 agents: [editor, search, reviewer]
 fields:

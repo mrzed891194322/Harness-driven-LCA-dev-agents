@@ -136,3 +136,28 @@ export function mappingPreview(data: Record<string, unknown>, version?: { accoun
     held: rows.filter(row => row.status === "held" || row.status === "unconfirmed").length,
   };
 }
+
+/** Summarise independent record collections without branching on a workflow name.
+ * Keep evidence and full nested values available in the JSON viewer. */
+export function resultTables(data: Record<string, unknown>, limit = 50) {
+  const compact = (value: unknown): string => {
+    if (value == null) return "—";
+    if (typeof value !== "object") return String(value);
+    if (Array.isArray(value)) return "[" + value.length + "]";
+    const obj = record(value);
+    if (Object.hasOwn(obj, "quantity")) return formattedAmount(obj);
+    if (obj.calculation_id) return String(obj.calculation_id);
+    return "…";
+  };
+  const tables: { key: string; columns: string[]; rows: string[][]; total: number }[] = [];
+  for (const [key, value] of Object.entries(data)) {
+    if (!Array.isArray(value) || !value.length) continue;
+    const rows = value.slice(0, limit);
+    if (!rows.every(row => row && typeof row === "object" && !Array.isArray(row))) continue;
+    const columns = [...new Set(rows.flatMap(row => Object.keys(row)))];
+    if (!columns.length) continue;
+    tables.push({ key, columns, total: value.length,
+      rows: rows.map(row => columns.map(field => compact(Object.hasOwn(row, field) ? row[field] : null))) });
+  }
+  return tables;
+}

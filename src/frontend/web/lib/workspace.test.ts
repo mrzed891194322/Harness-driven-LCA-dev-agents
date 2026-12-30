@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, agentOperations, decidePanelTarget, draftKey, hasStandardInput, initialPlan, inputChoices, isPanelProject,
+  activePlan, agentOperations, decidePanelTarget, draftKey, initialPlan, isPanelProject,
   newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
   restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
@@ -9,7 +9,7 @@ import {
 
 const flow: Workflow = {
   id: "study", target: "study", output: "foreground", title: "Study", description: "",
-  inventory: false, prepare: "normalize", nodes: ["normalize", "study"],
+  prepare: "normalize", nodes: ["normalize", "study"],
   fields: [{ id: "scope", label: "Scope", required: false, placeholder: "" }],
 };
 const catalog: Catalog = {
@@ -35,10 +35,10 @@ test("agent operations reflect mounted controls and the final preview without wr
   const role = { contacts: [], tools: ["lookup"], controls: ["read", "send", "edit"], actions: ["read", "edit"] };
   assert.deepEqual(agentOperations(role), ["read()", "send", "edit", "lookup"]);
   const reader = {
-    ...role, controls: ["read", "read_source", "read_input", "read_receipt", "inspect_schema"],
+    ...role, controls: ["read", "read_source", "read_receipt", "inspect_schema"],
     actions: ["read", "inspect_schema"], read_targets: ["source", "receipt"],
   };
-  assert.deepEqual(agentOperations(reader), ["read() / read(source=…) / read(input=…) / read(…_id=…)", "inspect_schema", "lookup"]);
+  assert.deepEqual(agentOperations(reader), ["read() / read(source=…) / read(…_id=…)", "inspect_schema", "lookup"]);
   assert.deepEqual(agentOperations(reader, true), ["read(source=…) / read(…_id=…)", "inspect_schema", "lookup"]);
   assert.deepEqual(agentOperations({ ...reader, actions: ["inspect_schema"] }, true), ["inspect_schema", "lookup"]);
   assert.deepEqual(agentOperations(role, true), ["read", "edit", "lookup"]);
@@ -129,11 +129,9 @@ test("uploads and new panel tasks reuse an unstarted panel project and otherwise
   // A panel project that already ran gets a new one for the next task.
   assert.deepEqual(decidePanelTarget({ current: { project_id: "panel-20261229-220500", run: at("2026-12-29T14:10:00+00:00") }, pending: null }),
     { create: true });
-  // Reusing a saved inventory stays in the project that holds that version.
-  assert.deepEqual(decidePanelTarget({ current: batch, pending: null, usesSavedInventory: true }), { reuse: batch.project_id });
 });
 
-const mapping = { ...flow, id: "map", output: "mapping", inventory: true };
+const mapping = { ...flow, id: "map", output: "mapping" };
 const custom = { ...flow, id: "custom", output: "water" };
 const files = [
   { id: "a", name: "report.xlsx", size: 12, note: "electricity" },
@@ -150,16 +148,12 @@ test("mapping and foreground accept mixed inputs with only the target node", () 
     const nodes = planNodes(catalog, workflow);
     const request = activePlan(plan, workflow, nodes);
     assert.deepEqual(nodes.map(n => n.id), ["study"]);
-    assert.equal(request.input_kind, "sources");
+    assert.ok(!Object.hasOwn(request, "input_kind"));
     assert.deepEqual(request.source_ids, ["a", "b", "c", "d", "e"]);
-    assert.equal(request.inventory, undefined);
+    assert.ok(!Object.hasOwn(request, "inventory"));
     assert.equal(request.all_sources, undefined);
     assert.equal(Object.hasOwn(request, "primaryId"), false);
-    assert.ok(hasStandardInput(plan, []));
   }
-  assert.deepEqual(inputChoices(flow), ["sources", "standard"]);
-  assert.deepEqual(inputChoices(mapping), ["sources", "standard"]);
-  assert.deepEqual(inputChoices(custom), ["sources"]);
 });
 
 test("old forced standard or conversion drafts restore study details but cannot schedule a preprocessor", () => {
@@ -171,48 +165,31 @@ test("old forced standard or conversion drafts restore study details but cannot 
       models: { "normalize.editor": "retired" },
     }));
     const request = activePlan(plan, mapping, planNodes(catalog, mapping));
-    assert.equal(request.input_kind, "sources");
+    assert.ok(!Object.hasOwn(request, "input_kind"));
     assert.deepEqual(request.fields, { scope: "one product" });
     assert.deepEqual(request.prompts, { "study.editor": "review" });
     assert.equal(request.notes, "Keep these notes");
     assert.deepEqual(request.models, {});
-    assert.equal(request.inventory, undefined);
+    assert.ok(!Object.hasOwn(request, "inventory"));
     assert.equal(request.mode, "new");
     assert.equal(request.base, undefined);
   }
   assert.ok(REVISION_LOCKED);
-  assert.equal(restorePlan(mapping, "new", "", "{invalid").input_kind, "sources");
+  assert.deepEqual(restorePlan(mapping, "new", "", "{invalid").source_ids, []);
 });
 
-test("an explicit primary file wins over order and cannot silently switch when missing", () => {
-  for (const workflow of [mapping, flow]) {
-    const plan = initialPlan(workflow, "new", "", { input_kind: "standard" });
-    plan.source_ids = selectedSourceIds(files, plan);
-    assert.equal(hasStandardInput(plan, []), false);
-    plan.primaryId = "e";
-    plan.source_ids = selectedSourceIds(files, plan);
-    assert.deepEqual(plan.source_ids, ["e", "a", "b", "c", "d"]);
-    assert.equal(hasStandardInput(plan, []), true);
-    plan.source_ids = selectedSourceIds(files.slice(0, 4), plan);
-    assert.equal(hasStandardInput(plan, []), false);
-  }
-});
-
-test("the saved mapping inventory requires a live version and takes optional attachments", () => {
+test("historical primary JSON and saved-version selectors do not survive a reload", () => {
   const plan = restorePlan(mapping, "new", "", JSON.stringify({
-    inputVersion: 2, input_kind: "standard", inventory: "v2", primaryId: "e", all_sources: false, source_ids: [],
+    inputVersion: 2, input_kind: "standard", inventory: "v2", primaryId: "e", all_sources: false, source_ids: ["b","d"],
   }));
-  assert.equal(plan.primaryId, undefined);
-  assert.equal(hasStandardInput(plan, [{ version: "v1" }]), false);
-  assert.equal(hasStandardInput(plan, [{ version: "v2" }]), true);
-  assert.deepEqual(selectedSourceIds(files, plan), []);
-  const request = activePlan(plan, mapping, planNodes(catalog, mapping));
-  assert.equal(request.inventory, "v2");
-  assert.deepEqual(request.source_ids, []);
-  plan.source_ids = ["b", "d", "no-longer-present"];
   assert.deepEqual(selectedSourceIds(files, plan), ["b", "d"]);
-  plan.input_kind = "sources";
-  assert.equal(activePlan(plan, mapping, planNodes(catalog, mapping)).inventory, undefined);
+  for (const key of ["primaryId", "inventory", "input_kind", "base"]) {
+    assert.ok(!Object.hasOwn(plan, key));
+    assert.ok(!Object.hasOwn(activePlan(plan, mapping, planNodes(catalog, mapping)), key));
+  }
+  plan.source_ids = ["e","a"];
+  assert.deepEqual(selectedSourceIds(files, plan), ["a","e"]);
+  assert.deepEqual(selectedSourceIds(files.slice(0,4),plan), ["a"]);
 });
 
 test("deselection is by ID and persists across reloads and supplemental uploads", () => {
@@ -222,7 +199,6 @@ test("deselection is by ID and persists across reloads and supplemental uploads"
   assert.deepEqual(selectedSourceIds(files, restored), ["b"]);
   restored.source_ids.push("d");
   assert.deepEqual(selectedSourceIds(files, restored), ["b", "d"]);
-  restored.input_kind = "standard";
-  restored.primaryId = "e";
-  assert.deepEqual(selectedSourceIds(files, restored), ["e", "b", "d"]);
+  restored.source_ids.push("e");
+  assert.deepEqual(selectedSourceIds(files, restored), ["b","d","e"]);
 });

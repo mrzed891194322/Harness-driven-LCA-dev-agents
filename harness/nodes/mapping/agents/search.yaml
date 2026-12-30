@@ -6,7 +6,7 @@ task: >-
 contacts: [editor, reviewer]
 tools:
   harness_control:
-    - read: [draft, source, input, receipt]
+    - read: [draft, source, receipt]
     - inspect_schema
     - validate
     - map_candidates

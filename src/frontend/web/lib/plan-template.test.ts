@@ -5,7 +5,7 @@ import { activePlan, restorePlan, type Workflow } from "./workspace.ts";
 
 const mapping: Workflow = {
   id: "mapping", target: "mapping", output: "mapping", title: "背景映射", description: "",
-  inventory: true, nodes: ["mapping"],
+  nodes: ["mapping"],
   fields: [
     { id: "database", label: "数据库及版本", required: true, placeholder: "" },
     { id: "geography", label: "地域与时间", required: false, placeholder: "" },

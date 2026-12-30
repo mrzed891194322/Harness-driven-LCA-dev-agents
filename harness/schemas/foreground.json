@@ -1,5 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-lca-index": "/data/items",
+  "x-lca-draft": {"id":"foreground","context":{},"coverage":"partial","gaps":[],"data":{"items":[]}},
+  "x-lca-row-calculation": true,
   "type": "object",
   "required": ["type", "id", "context", "coverage", "gaps", "data"],
   "properties": {

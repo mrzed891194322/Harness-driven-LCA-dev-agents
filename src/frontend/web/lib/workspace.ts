@@ -9,17 +9,16 @@ export type NodeSpec = {
 };
 export type Workflow = {
   id: string; title: string; description: string; output: string; target: string;
-  prepare?: string; inventory: boolean; nodes: string[];
+  prepare?: string; nodes: string[];
   fields: { id: string; label: string; required: boolean; placeholder: string; options?: Record<string, string> | null }[];
 };
 export type Catalog = { origins: Record<string, string>; projects: string[]; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
 export type Plan = {
-  workflow: string; mode: "new" | "revise"; input_kind: "sources" | "standard";
-  base?: string; inventory?: string; source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
+  workflow: string; mode: "new" | "revise";
+  base?: string; source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
 };
-// Explicit primary selection is local to the editor. The API uses source_ids[0].
-export type PlanDraft = Plan & { primaryId?: string };
+export type PlanDraft = Plan;
 export type Preview = { token: string; nodes: NodeSpec[]; output: string };
 export type Run = {
   id: string; key?: string; status: string; reason?: string; workflow: string; output: string; index: number;
@@ -118,46 +117,34 @@ export type PanelTargetInput = {
   current: { project_id: string; run: RunSummary | null | undefined };
   /** Unstarted panel project of this visit (found on load or created here). */
   pending: string | null;
-  /** A saved foreground inventory version chosen as input only exists inside the current project. */
-  usesSavedInventory?: boolean;
 };
 
 /**
  * Decide where a panel upload or a new panel task goes.
  * Reuse the current project when it is an unstarted panel project, or the pending
- * unstarted panel project of this visit. A task that reuses a saved inventory stays in the project holding it.
+ * unstarted panel project of this visit.
  * Otherwise a fresh hidden panel project is needed.
  */
-export function decidePanelTarget({ current, pending, usesSavedInventory = false }: PanelTargetInput):
+export function decidePanelTarget({ current, pending }: PanelTargetInput):
   { reuse: string } | { create: true } {
   if (isPanelProject(current.project_id) && !current.run) return { reuse: current.project_id };
   if (pending) return { reuse: pending };
-  if (usesSavedInventory) return { reuse: current.project_id };
   return { create: true };
 }
 
-export function inputChoices(workflow: Workflow): Plan["input_kind"][] {
-  return workflow.inventory || workflow.output === "foreground" ? ["sources", "standard"] : ["sources"];
-}
-
-// The old mapping UI forced "standard" and never offered a choice. Restore study
-// details, but only restore an input route explicitly selected in the new editor.
+// Only restore visible study settings and the explicit file selection.
 export function restorePlan(workflow: Workflow, mode: Plan["mode"], base: string, raw: string | null): PlanDraft {
   let saved: Partial<PlanDraft> & { inputVersion?: number } = {};
   try { saved = JSON.parse(raw || "{}") ?? {}; } catch { /* ignore corrupt browser storage */ }
-  if (saved.inputVersion !== 2) {
-    saved = { ...saved, input_kind: "sources", all_sources: true };
+  if (saved.inputVersion !== 2 && saved.inputVersion !== 3) {
+    saved = { ...saved, all_sources: true };
   }
   return initialPlan(workflow, mode, base, saved);
 }
 
 export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string, saved?: Partial<PlanDraft>): PlanDraft {
-  const kind = inputChoices(workflow).find(value => value === saved?.input_kind) ?? "sources";
-  const inventory = kind === "standard" && workflow.inventory ? saved?.inventory : undefined;
   return {
     workflow: workflow.id, mode, ...(mode === "revise" && base ? { base } : {}),
-    input_kind: kind, inventory,
-    primaryId: kind === "standard" && !inventory ? saved?.primaryId : undefined,
     all_sources: saved?.all_sources !== false,
     source_ids: Array.isArray(saved?.source_ids) ? saved.source_ids : [],
     notes: saved?.notes ?? "", fields: saved?.fields ?? {},
@@ -178,7 +165,6 @@ export function planTitle(plan: Workflow) {
 const readCalls = [
   ["read", "draft", "read()"],
   ["read_source", "source", "read(source=…)"],
-  ["read_input", "input", "read(input=…)"],
   ["read_receipt", "receipt", "read(…_id=…)"],
 ];
 
@@ -197,20 +183,10 @@ export function planNodes(catalog: Catalog, workflow: Workflow): NodeSpec[] {
   return catalog.nodes.filter(node => node.id === workflow.target);
 }
 
-// A saved inventory can have zero attachments. Never substitute a different file
-// if the requested primary source has disappeared between preview and launch.
+// A JSON export has the same status as any other selected file.
 export function selectedSourceIds(files: Source[], plan: PlanDraft): string[] {
   const chosen = new Set(plan.source_ids);
-  const primary = plan.input_kind === "standard" && !plan.inventory ? plan.primaryId : undefined;
-  const ids = files.map(file => file.id);
-  const selected = ids.filter(id => id !== primary && (plan.all_sources !== false || chosen.has(id)));
-  return primary && ids.includes(primary) ? [primary, ...selected] : selected;
-}
-
-export function hasStandardInput(plan: PlanDraft, history: Version[]) {
-  if (plan.input_kind !== "standard") return true;
-  if (plan.inventory) return history.some(row => row.version === plan.inventory);
-  return !!plan.primaryId && plan.source_ids[0] === plan.primaryId;
+  return files.map(file => file.id).filter(id => plan.all_sources !== false || chosen.has(id));
 }
 
 // Do not send hidden settings from a different input route or stale role configuration.
@@ -219,10 +195,9 @@ export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[
   const visible = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).filter(([name, text]) => roles.has(name) && text.trim()));
   return {
-    workflow: workflow.id, mode: plan.mode, input_kind: plan.input_kind, notes: plan.notes,
+    workflow: workflow.id, mode: plan.mode, notes: plan.notes,
     source_ids: plan.source_ids,
     ...(plan.mode === "revise" && plan.base ? { base: plan.base } : {}),
-    ...(plan.input_kind === "standard" && workflow.inventory && plan.inventory ? { inventory: plan.inventory } : {}),
     fields: Object.fromEntries(workflow.fields.map(({ id }) => [id, plan.fields[id] ?? ""])),
     prompts: visible(plan.prompts), models: visible(plan.models),
   };

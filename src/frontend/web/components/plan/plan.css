@@ -361,14 +361,6 @@
 
 .lca-app .plan-input-options { gap: 8px; margin-bottom: 12px; }
 .lca-app .plan-input-options > small { flex: 1 1 280px; }
-.lca-app .plan-inventory-picker {
-  display: flex;
-  flex: 1 1 340px;
-  align-items: center;
-  gap: 8px;
-  font-size: .87rem;
-}
-.lca-app .plan-inventory-picker select { flex: 1; min-width: 0; }
 .lca-app .plan-source-card > .plan-source-check { flex: none; gap: 6px; }
 .lca-app .plan-source-check small { font-size: .78rem; }
 .lca-app .plan-source-head button { min-height: 28px; padding: 2px 8px; font-size: .8rem; }

@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import annotations
 from .activity import read_activity
@@ -42,6 +42,7 @@ class Annotation(BaseModel):
 
 
 class Supplement(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
     notes: str = ""
     source_ids: list[str] = []
 
@@ -116,6 +117,13 @@ def router(root: Path, *, driver=None):
         sources = annotations.uploaded(p)
         state = r.status()
         keys = set(Catalog(root).schemas)
+        # Retired output definitions must not hide previously accepted versions.
+        for folder in p._file("history").glob("*"):
+            if folder.is_dir() and not folder.is_symlink():
+                try:
+                    keys.add(safe_id(folder.name))
+                except ValueError:
+                    continue
         if state and state.get("key") and state["status"] != "committed":
             keys.add(safe_id(state["key"]))
         current = {}

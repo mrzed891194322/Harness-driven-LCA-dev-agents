@@ -14,6 +14,7 @@ from . import (
     calculations,
     mapping_actions,
     mapping_receipts,
+    output_evidence,
     shared_notes,
 )
 from .pages import document, encode, fits
@@ -95,7 +96,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             **_choice(list(spec["inputs"])),
             "description": "只读输入名。",
         }
-    if is_mapping and allowed("read_receipt"):
+    if allowed("read_receipt", is_mapping):
         targets["calculation_id"] = {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
         targets["provider_receipt_id"] = {
             "type": "string",
@@ -103,7 +104,7 @@ def descriptors(spec: dict, actor: str) -> dict:
         }
     tools = {
         "read": (
-            "read() 读主稿，其他目标每次只指定一个，index 或 item_ids 仅用于主稿及清单。",
+            "read() 读主稿，其他目标每次只指定一个，index 或 item_ids 用于索引主稿条目。",
             _object(
                 **targets,
                 item_ids=_IDS,
@@ -247,7 +248,27 @@ class Control:
             basis = self.spec["inputs"]["inventory"].get("reference_flow")
             if basis and all(k in basis for k in ("name", "quantity", "unit")):
                 metadata["inventory_basis"] = basis
-        errors = validate(data, self.spec["schema"], metadata)
+        schema = self.spec["schema"]
+        rule = schema.get("properties", {}).get("type")
+        contract = rule.get("const") if isinstance(rule, dict) else None
+        used = records if records is not None else {}
+        exported = mapping_export if mapping_export is not None else {}
+        # Historical contracts have dedicated evidence formats. A custom output
+        # cannot bypass receipt checks by setting its own editable type field.
+        if contract not in ("foreground@4", "foreground@5", "mapping@3", "mapping@4"):
+            errors = output_evidence.collect(
+                self.project,
+                self.spec.get("run_id"),
+                data,
+                metadata,
+                used,
+                exported,
+                strict=schema.get("x-lca-evidence", False),
+            )
+            if errors:
+                return errors
+            metadata = {**metadata, "systems": exported.get("systems", {})}
+        errors = validate(data, schema, metadata)
         if draft_row:
             # map_item may precede the database declaration and other related rows.
             # Only defer cross-row decisions here. Summary and delivery recheck all.
@@ -265,14 +286,13 @@ class Control:
         if (
             not errors
             and isinstance(data, dict)
-            and data.get("type") in ("mapping@3", "mapping@4")
+            and contract in ("mapping@3", "mapping@4")
         ):
             from .cell_evidence import check_cells
 
             errors = check_cells(self.project, data, metadata)
             if errors:
                 return errors
-            used = records if records is not None else {}
             errors = mapping_receipts.collect(
                 self.project,
                 self.spec["run_id"],
@@ -286,7 +306,7 @@ class Control:
 
                 return check_calculation_inputs(self.project, metadata, used)
             return errors
-        if errors or data.get("type") not in ("foreground@4", "foreground@5"):
+        if errors or contract not in ("foreground@4", "foreground@5"):
             return errors
         folder = calculations.directory(self.project, self.spec["run_id"])
         return calculations.collect(
@@ -415,7 +435,9 @@ class Control:
         revision = current["revision"]
         if "revision" in args and args["revision"] != revision:
             raise ValueError("修订已变更，请重新读取主稿。")
-        result = document(current["data"], args, revision=revision)
+        result = document(
+            current["data"], args, revision=revision, schema=self.spec["schema"]
+        )
         self.revision = revision
         self.implicit_read = False
         return result
@@ -504,7 +526,14 @@ class Control:
                 raise ValueError("请先读取本次复核的主稿。")
             if len(encode(args).encode()) > 14000:
                 raise ValueError("复核范围过大，请分批登记或针对整稿。")
-            record = self.project.review(key, owner, self.revision, self.actor, **args)
+            record = self.project.review(
+                key,
+                owner,
+                self.revision,
+                self.actor,
+                schema=self.spec["schema"],
+                **args,
+            )
             return {"ok": True, "review": record}
         action: dict[str, Any] = {"actor": self.actor, "tool": name}
         if name == "deliver":
@@ -517,6 +546,7 @@ class Control:
                 owner,
                 self.revision,
                 lambda data: self.validate(data, records, mapping_export),
+                schema=self.spec["schema"],
                 mapping_export=mapping_export,
                 calculations=records,
                 checkpoint=self.spec["checkpoint"],

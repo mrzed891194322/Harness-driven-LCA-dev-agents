@@ -6,9 +6,18 @@ import os
 import shutil
 from pathlib import Path
 
+from harness.tools.shared.control_openlca import system_receipts
+
 from . import annotations, calculations
 from .planning import source_for
 from .storage import Project, atomic_json, load_json, safe_id
+
+# Only host-generated receipts from the previous run of this particular draft
+# can cross a restart. Reading a formal version never populates a new workspace.
+_RECEIPTS = (
+    ("calculations", "calc_*.json", calculations),
+    ("systems", "system_*.json", system_receipts),
+)
 
 
 def _clear(path: Path) -> None:
@@ -48,27 +57,18 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
                 "revision": load_json(state)["revision"] if state.exists() else 0,
             },
         )
-        records = {}
-        if parent := task["plan"]["base"]:
-            # Only the chosen comparison base is needed to compute a revision diff.
-            data = archive.version(key, parent)
-            prefix = f"history/{key}/{safe_id(parent)}"
-            atomic_json(work._file(f"{prefix}/{key}.json"), data)
-            manifest = load_json(archive._file(f"{prefix}/manifest.json"))
-            atomic_json(work._file(f"{prefix}/manifest.json"), manifest)
-            records.update(manifest.get("calculations", {}))
-        if task.get("restart_draft"):
+        if "restart_draft" in task:
             old = safe_id(task["restart_of"])
-            saved = archive._file(f"records/{old}--0/calculations.json")
-            if saved.exists():
-                records.update(load_json(saved))
-        for rid, receipt in records.items():
-            target = calculations.directory(work, run_id) / f"{safe_id(rid)}.json"
-            atomic_json(target, receipt)
+            for kind, _, reader in _RECEIPTS:
+                saved = archive._file(f"records/{old}--0/{kind}.json")
+                if not saved.exists():
+                    continue
+                folder = work._file(f"runs/{safe_id(run_id)}/{kind}")
+                for rid, receipt in load_json(saved).items():
+                    atomic_json(folder / f"{safe_id(rid)}.json", receipt)
+                    reader.read_record(folder, rid)
     for name, schema in task["schemas"].items():
         atomic_json(work._file(f"schemas/{safe_id(name)}.json"), schema)
-    if task["inventory"] is not None:
-        atomic_json(work._file("inputs/inventory.json"), task["inventory"])
     staged = []
     for item in task["sources"]:
         src = source_for(archive, item["id"])
@@ -106,13 +106,14 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
         if run["run_id"] != run_id:
             raise ValueError("工作区已切换")
         writes: dict = {}
-        folder = calculations.directory(work, run_id)
-        records = {
-            p.stem: calculations.read_record(folder, p.stem)
-            for p in sorted(folder.glob("calc_*.json"))
-        }
-        if records:
-            writes[f"records/{run_id}--0/calculations.json"] = records
+        for kind, pattern, reader in _RECEIPTS:
+            folder = work._file(f"runs/{safe_id(run_id)}/{kind}")
+            records = {
+                p.stem: reader.read_record(folder, p.stem)
+                for p in sorted(folder.glob(pattern))
+            }
+            if records:
+                writes[f"records/{run_id}--0/{kind}.json"] = records
         for index in range(count):
             owner = f"{safe_id(run_id)}--{index}"
             prefix = f"records/{owner}"
@@ -121,10 +122,7 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
                 continue
             record = load_json(start)
             key = safe_id(record["key"])
-            if record["owner"] != owner or key not in {
-                run["output"],
-                f"input-{run_id}",
-            }:
+            if record["owner"] != owner or key != run["output"]:
                 raise ValueError("工作稿归属不匹配")
             writes[f"{prefix}/start.json"] = record
             reviews = work._file(f"{prefix}/reviews.json")
@@ -135,10 +133,10 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
                     name = f"{prefix}/edits/{path.name}"
                     writes[name] = load_json(work._file(name))
             data, state = work._current(key)
-            # The target may have taken over the converter's draft in place.
-            if state["owner"] == owner:
-                writes[work._draft(key)] = data
-                writes[f"states/{key}.json"] = state
+            if state["owner"] != owner:
+                raise ValueError("工作稿归属不匹配")
+            writes[work._draft(key)] = data
+            writes[f"states/{key}.json"] = state
             receipt = work.receipt(owner)
             if not receipt:
                 writes[f"{prefix}/checkpoint.json"] = data

@@ -318,7 +318,6 @@ def submit(
     plan = dict(
         workflow="foreground",
         mode="new",
-        input_kind="sources",
         source_ids=ids,
         fields=fields,
     )

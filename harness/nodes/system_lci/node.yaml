@@ -1,0 +1,19 @@
+id: system_lci
+order: 30
+title: 产品系统建模与 LCI 计算
+description: 核对参考产出、供应关系及环境流。按需计算已有产品系统的清单和影响指标，也可直接使用资料中的交换表或既有结果。
+output: system_lci
+entry: modeler
+agents: [modeler, verifier]
+fields:
+  - {id: target, label: 参考产品与功能单位, required: true, placeholder: 如 1 批交付产品，注明数量与单位}
+  - {id: boundary, label: 系统边界与截断规则, required: true, placeholder: 如 从原料获取至出厂，注明要核对的流与介质}
+  - id: purpose
+    label: 交付范围
+    required: true
+    options:
+      assembly: 建模与交换核对
+      inventory: 产品系统与环境流清单
+      lcia: 环境流清单及影响评价
+  - {id: database, label: 数据库与模型版本, placeholder: 按实际情况说明。已有模型可给出产品系统 ID}
+  - {id: method, label: 影响评价方法与指标, placeholder: 需要影响评价时说明方法、版本、指标与单位}

@@ -1,12 +1,12 @@
 # 工作区、日志与正式交付
 
-每个项目有两处存储。宿主管理 `.local/projects/<pid>/` 的长期档案。研究任务使用 `workspace/projects/<pid>/` 中的本轮副本。工作流可以复用已明确选择的版本，不从其他任务的临时目录找文件。
+每个项目有两处存储。宿主管理 `.local/projects/<pid>/` 的长期档案。研究任务使用 `workspace/projects/<pid>/` 中的本轮副本。普通任务只读取明确选择的文件，不从其他任务的临时目录找文件。
 
 ## 一轮任务
 
-1. 预览时核实计划、所选资料、父版与权限。预览不会清空工作区。
+1. 预览时核实计划、所选资料与权限。预览不会清空工作区。
 2. 启动时取得项目运行锁，核对输入。只重建这个项目的工作区，不清空 `workspace/` 根目录、其他项目或长期库。
-3. 宿主装入本轮资料、结构定义及指定的基线或只读输入。系统按 ID 提供非 PDF 资料，独立 PDF 服务只读本轮获准副本。主稿、Schema 和绑定输入经控制服务访问。
+3. 宿主装入本轮资料、本轮输出结构定义和独立初稿。系统按 ID 提供非 PDF 资料，独立 PDF 服务只读本轮获准副本。主稿、Schema 和所选文件经控制服务访问。
 4. 运行期间，所有有写权限的角色编辑同一份主稿。拒收时原稿留在原处，角色交接保持同一份稿。
 5. 结束后宿主将工作稿、编辑、检查点、接收记录和成功提交的版本回存到项目档案。面板下载以正式历史为准。任务执行中产生的时间线直接写入长期库。
 
@@ -18,7 +18,7 @@
 |---|---|
 | `sources/<id>/raw` | 本轮选定的原件副本，原名仅作元数据。 |
 | `schemas/<id>.json` | 此次使用的结构定义。角色修改的是数据实例。 |
-| `inputs/inventory.json` | 启动时已绑定的只读清单。 |
+| `runs/<run_id>/systems/<system_receipt_id>.json` | 本次系统求解回执。采用后在正式版本 manifest.systems 按编号保存。 |
 | `runs/<run_id>/nodes/` | 角色会话与回合临时文件。工作区重建时清除。 |
 | `runs/<run_id>/calculations/<calculation_id>.json` | 本轮可引用的计算回执。角色用 ID 引用，不能指定路径。 |
 | `runs/<run_id>/providers/<provider_receipt_id>.json` | 本轮只读查库工具签发的配对证据。换轮重新查询。 |
@@ -66,13 +66,13 @@
 
 - 计划可选 `process_type`。从冻结的计划写入 `manifest.metadata.process_type`。限定时对每条 `ready` 的本轮供方回执核对 `UNIT_PROCESS` 或 `LCI_RESULT`。缺失或冲突时保留候选或暂缓，其他独立行可照常计入。未指定时不限制，不从任意数据库名称推断类型。类型一致不代表数据库版本、计量或服务范围正确。
 - 直接使用资料时，每行至少有一条 `origin=source`、`ref=完整资料ID#定位` 及 `raw`。已知数量用 `fields` 指明 quantity 的读数或推算。换算至供方参考单位时另记 `conversion` 的量、单位、公式和依据。按相同位置、流名、数量和单位检查明显重复，无法自动判断用不同写法描述的同一笔采购。
-- 复用标准清单时，每行绑定唯一的 `inventory_id`，原量与单位须与绑定行一致，附加原件可作为佐证。版本清单记录 `inventory_version` 和 `inventory_digest`。分组后的待处置范围包含未知、内部和排除项，完整交付须说明各项去向。参数、原始观测、内部流、非已知量及未选口径不能选定供应过程。不同用量可选同一供方。
+- 上传既有清单时，按普通原件引用本轮资料 ID、原版及对应位置。核对分组、计量基准及缺口，避免重复计入。历史版本的 inventory_id 只供回查。
 - `matched` 与 `proxy` 需要已知量、单位、选中候选及检索依据。只读检索员可用 `validate_providers_batch` 核对过程及参考流。候选未核实时用 `pending`，实际检索无合适项才用 `unmatched`。库不可达或不符时分别记录 `context.database_status=unavailable` 或 `mismatch`。IPC 连通与活动库身份分开记录，库名和版本不能核实时由本机研究者核实。
 - 有未决项时交 `partial` 并填 `gaps`。查证后没有条目可交时填 `no_data`、空 items、非空 gaps 与 evidence。直接使用原件时至少给出一条“完整资料ID#查证范围及结果”。不可读文件应先处理读取故障，不能据此断言没有数据。
 
 ### 从供方选择到可计入量
 
-1. 绑定清单时，宿主将已有交付基准带入 `reference_flow`，引用 `inventory#/reference_flow`。直读时有明确基准就保留名称、数量、单位及原始 `ref`。工作区核对 XLSX 单格字面量、纯文本明确行号及指向这些位置的计算输入。推算产出基准时用 `map_summary(reference_flow={name, calculation_id})` 绑定本轮具名计算。原始输入保留完整资料 ID#位置，基准的 `ref` 保存计算编号，归档量、单位、公式和上游回执。单件定额不能代替整批产出。系统核对引用与数值，计划含义、单位文字和各项用量是否属于同一批次仍须复核。
+1. 有明确基准就保留名称、数量、单位及原始 `ref`。工作区核对 XLSX 单格字面量、纯文本明确行号及指向这些位置的计算输入。推算产出基准时用 `map_summary(reference_flow={name, calculation_id})` 绑定本轮具名计算。原始输入保留完整资料 ID#位置，基准的 `ref` 保存计算编号，归档量、单位、公式和上游回执。单件定额不能代替整批产出。系统核对引用与数值，计划含义、单位文字和各项用量是否属于同一批次仍须复核。
 2. 检索角色对拟选组合调用 `control_openlca.inspect_provider(process_id, flow_id)`。将本次返回的 `provider_receipt_id` 同时写入 `adoption` 和 `fields` 含 `selected` 的工具证据 `ref`。候选中的过程、参考流 ID 及供方单位必须和回执一致。调用失败则保留候选、标记 `pending`，不填选定项。
 3. 在 `adoption` 写明 `basis` 为相同、已折算或待核（`same / converted / unknown`），在 `basis_reason` 解释原物理量与参考量的关系。计入前用 `basis_quote` 摘录供方回执中的流名或相关说明原文。能核对摘录是否存在，不能自动判定摘录是否支持研究者的解释。单位相同也可能需要折算。
 4. 在 `boundary` 区分 `clear / overlap / unknown`，说明 `boundary_reason`，用 `related_ids` 引用可能覆盖同一服务的其他映射行。运输提示只涵盖直接质量与距离乘积输入。存在运输或无法判断时，用 `transport_review` 标注无关、已证实区段不同或未决（`unrelated / distinct / unresolved`）。发现运输不等于重复，未检出也不能排除嵌套运输。已声明的边界冲突组合不得计入。

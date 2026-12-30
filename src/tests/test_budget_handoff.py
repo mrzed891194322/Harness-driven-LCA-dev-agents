@@ -188,6 +188,24 @@ def test_only_verified_ids_from_current_run_and_authorized_tools(tmp_path, job):
     assert calc in note and provider in note
 
 
+def test_system_receipts_require_the_target_system_reader(job):
+    _, spec = job
+    rid, calc = "system_" + "a" * 24, "calc_" + "1" * 24
+    stop = pi.BudgetStop("max_turns", (rid, calc))
+    reader = "control_openlca.read_system_result"
+    spec["agents"]["specialist"]["tools"] = [reader]
+    owner = spec["agents"]["owner"]
+    owner["controls"] = ["read", "read_receipt"]
+    owner["tools"] = ["control_openlca.solve_system"]
+    note = runtime._return_note(spec, "specialist", "owner", stop)
+    assert calc in note and rid not in note and reader not in note
+    owner["controls"] = ["read"]
+    owner["tools"] = [reader]
+    note = runtime._return_note(spec, "specialist", "owner", stop)
+    assert rid in note and reader in note and "system_receipt_id" in note
+    assert calc not in note and "可用 read 核实" not in note
+
+
 def test_only_explicit_guard_exhaustion_can_recover():
     limit = dict(submitted=False, abort_reason="max_turns")
     assert pi._exhausted(dict(status="ok", settle=limit))

@@ -31,7 +31,6 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
     tools = role.get("tools", [])
     sources = grants is None or "read_source" in grants
     pdf = any(t.startswith("file_reader.") for t in tools)
-    inputs = spec["inputs"] if grants is None or "read_input" in grants else {}
     catalog = [
         {
             k: s[k]
@@ -42,7 +41,7 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         for s in source_catalog(spec)
         if sources or (pdf and s["id"] != (spec.get("annotations") or {}).get("id"))
     ]
-    context = {"主稿": spec["key"], "授权资料": catalog, "只读输入": list(inputs)}
+    context = {"主稿": spec["key"], "授权资料": catalog}
     prompt = []
     if grants is None or "read" in grants:
         prompt.append(
@@ -55,10 +54,8 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
     can_edit = "edit" in grants if grants is not None else role.get("write")
     if can_edit:
         prompt.append(
-            "用 edit(path=对象指针,fields=字段值对象) 只改指定项，原件和输入只读。"
+            "用 edit(path=对象指针,fields=字段值对象) 只改指定项，资料原件只读。"
         )
-    if inputs:
-        prompt.append("用 read(input=输入名) 读取已绑定的只读输入。")
     if sources and spec.get("annotations"):
         prompt.append(annotations.instruction(spec["annotations"]))
     if catalog:
@@ -106,8 +103,8 @@ def _return_note(spec: dict, actor: str, target: str, stop: BudgetStop) -> str:
     refs = [
         rid
         for rid in stop.receipts
-        if ("provider_receipt_id" if rid.startswith("provider_") else "calculation_id")
-        in permitted
+        if (rid.startswith("provider_") and "provider_receipt_id" in permitted)
+        or (rid.startswith("calc_") and "calculation_id" in permitted)
     ]
     message = (
         f"宿主提示：{actor} 达到当前角色限制（{stop.reason}），未主动交接。"
@@ -115,6 +112,14 @@ def _return_note(spec: dict, actor: str, target: str, stop: BudgetStop) -> str:
     )
     if refs:
         message += "可用 read 核实的近期回执编号（尚未判断适用性）：" + "、".join(refs)
+    if "control_openlca.read_system_result" in spec["agents"][target].get("tools", []):
+        systems = [rid for rid in stop.receipts if rid.startswith("system_")]
+        if systems:
+            message += (
+                "本轮系统回执："
+                + "、".join(systems)
+                + "。求解结果可用 control_openlca.read_system_result(system_receipt_id=编号, section='inventory') 分页核对。"
+            )
     return message
 
 

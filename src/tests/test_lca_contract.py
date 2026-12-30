@@ -129,33 +129,22 @@ def test_legacy_history_stays_immutable_on_mapping_and_revision(tmp_path, invent
         p.read("foreground")["revision"],
         lambda v: validate(v, previous),
     )
+    with pytest.raises(ValueError, match="绑定"):
+        Plan(workflow="mapping", input_kind="standard", inventory="v1")
+    with pytest.raises(ValueError, match="修订"):
+        Plan(workflow="foreground", mode="revise", base="v1")
     task = resolve(
         tmp_path,
         p,
-        Plan(
-            workflow="mapping",
-            input_kind="standard",
-            inventory="v1",
-            fields={"database": "trial"},
-        ),
+        Plan(workflow="mapping", notes="研究说明", fields={"database": "trial"}),
     )
-    assert task["inventory"] == inventory
-    assert "旧版 foreground@1" in task["nodes"][0]["agents"]["editor"]["prompt"]
-    change = resolve(
-        tmp_path,
-        p,
-        Plan(
-            workflow="foreground",
-            input_kind="standard",
-            mode="revise",
-            base="v1",
-            fields={"product": "产品", "basis": "按件"},
-        ),
+    assert {"inventory", "baseline", "inherited"}.isdisjoint(task)
+    assert "旧版 foreground@1" not in task["nodes"][0]["agents"]["editor"]["prompt"]
+    assert validate(dict(inventory, type="foreground@5"), SCHEMA)
+    assert (
+        p.version("foreground", "v1")["data"]["items"][0]["trace"][0]["review"]
+        == "verified"
     )
-    draft = change["baseline"]
-    assert draft["type"] == "foreground@5"
-    assert draft["data"]["items"][0]["trace"][0]["review"] == "pending"
-    assert validate(draft, SCHEMA)  # Cannot claim completion by changing only the tag.
     assert p.version("foreground", "v1") == inventory
     assert "legacy" not in Catalog(tmp_path).schemas
 
@@ -458,33 +447,30 @@ def test_v2_mapping_is_read_only_and_revision_requires_source_recheck(
         project.read("foreground")["revision"],
         lambda d: validate(d, previous),
     )
+    with pytest.raises(ValueError, match="绑定"):
+        Plan(workflow="mapping", input_kind="standard", inventory="v1")
+    with pytest.raises(ValueError, match="修订"):
+        Plan(workflow="foreground", mode="revise", base="v1")
     mapping = resolve(
         tmp_path,
         project,
-        Plan(
-            workflow="mapping",
-            input_kind="standard",
-            inventory="v1",
-            fields={"database": "demo"},
-        ),
+        Plan(workflow="mapping", notes="研究说明", fields={"database": "demo"}),
     )
-    assert mapping["inventory"] == inventory
-    assert "旧版 foreground@2" in mapping["nodes"][0]["agents"]["editor"]["prompt"]
-    revise = resolve(
+    assert "inventory" not in mapping
+    assert "旧版 foreground@2" not in mapping["nodes"][0]["agents"]["editor"]["prompt"]
+    fresh = resolve(
         tmp_path,
         project,
         Plan(
             workflow="foreground",
-            input_kind="standard",
-            mode="revise",
-            base="v1",
+            notes="研究说明",
             fields={"product": "示例", "basis": "批次"},
         ),
     )
-    assert revise["baseline"]["type"] == "foreground@5"
-    assert validate(revise["baseline"], SCHEMA)
+    assert "baseline" not in fresh
+    assert validate(dict(inventory, type="foreground@5"), SCHEMA)
     assert project.version("foreground", "v1") == inventory
-    editor = revise["nodes"][0]["agents"]["editor"]
+    editor = fresh["nodes"][0]["agents"]["editor"]
     assert "correction" in editor["prompt"]
     assert {
         "calculation.evaluate",

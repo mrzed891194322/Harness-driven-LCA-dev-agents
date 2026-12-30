@@ -1,0 +1,314 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "产品系统建模与 LCI 计算",
+  "x-lca-contract": "analysis",
+  "x-lca-evidence": true,
+  "x-lca-draft": {
+    "context": {},
+    "coverage": "partial",
+    "gaps": [],
+    "upstream": [],
+    "evidence": [],
+    "stage": "unresolved",
+    "processes": [],
+    "data": {"items": []},
+    "inventory": [],
+    "impacts": []
+  },
+  "x-lca-index": "/data/items",
+  "type": "object",
+  "properties": {
+    "type": {"const": "system_lci@1"},
+    "id": {"const": "system_lci"},
+    "context": {
+      "type": "object",
+      "properties": {
+        "target": {"$ref": "#/$defs/text"},
+        "boundary": {"$ref": "#/$defs/text"},
+        "purpose": {"enum": ["assembly", "inventory", "lcia"]},
+        "database": {"type": "string"},
+        "method": {"type": "string"}
+      },
+      "required": ["target", "boundary", "purpose"],
+      "additionalProperties": false
+    },
+    "coverage": {"enum": ["complete", "partial", "no_data"]},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1},
+    "upstream": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "minItems": 1},
+    "solver": {"$ref": "#/$defs/solver"},
+    "stage": {"enum": ["assembly", "lci", "lcia", "unresolved"]},
+    "provenance": {"$ref": "#/$defs/text"},
+    "processes": {"type": "array", "items": {"$ref": "#/$defs/process"}, "minItems": 0},
+    "data": {
+      "type": "object",
+      "properties": {"items": {"type": "array", "items": {"$ref": "#/$defs/exchange"}, "minItems": 0}},
+      "required": ["items"],
+      "additionalProperties": false
+    },
+    "inventory": {"type": "array", "items": {"$ref": "#/$defs/environmental_flow"}, "minItems": 0},
+    "impacts": {"type": "array", "items": {"$ref": "#/$defs/impact"}, "minItems": 0}
+  },
+  "required": [
+    "type",
+    "id",
+    "context",
+    "coverage",
+    "gaps",
+    "evidence",
+    "upstream",
+    "stage",
+    "provenance",
+    "processes",
+    "data",
+    "inventory",
+    "impacts"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "reference": {
+      "type": "string",
+      "pattern": "^[^#\\s]+#\\S.*$",
+      "description": "完整资料 ID#位置、非空研究说明 notes#段落或本轮求解回执 ID#结果位置"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "quantity": {"type": "number"},
+        "unit": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/reference"},
+        "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
+      },
+      "required": ["name", "quantity", "unit"],
+      "additionalProperties": false,
+      "if": {"not": {"required": ["calculation_id"]}},
+      "then": {"required": ["ref"]}
+    },
+    "calculation": {
+      "type": "object",
+      "properties": {
+        "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"},
+        "formula": {"$ref": "#/$defs/text"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}, "minItems": 1}
+      },
+      "required": ["calculation_id", "formula", "inputs"],
+      "additionalProperties": false
+    },
+    "value": {
+      "type": "object",
+      "properties": {
+        "quantity": {"type": "number"},
+        "unit": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/reference"},
+        "calculation": {"$ref": "#/$defs/calculation"}
+      },
+      "required": ["quantity", "unit", "ref"],
+      "additionalProperties": false
+    },
+    "solver": {
+      "type": "object",
+      "properties": {
+        "system_receipt_id": {"type": "string", "pattern": "^system_[0-9a-f]{24}$"},
+        "product_system_id": {"$ref": "#/$defs/text"},
+        "amount": {"type": "number", "exclusiveMinimum": 0},
+        "unit": {"$ref": "#/$defs/text"},
+        "impact_method_id": {"type": ["string", "null"], "pattern": "\\S"}
+      },
+      "required": ["system_receipt_id", "product_system_id", "amount", "unit"],
+      "additionalProperties": false
+    },
+    "process": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "product": {"$ref": "#/$defs/text"},
+        "reference_quantity": {"type": "number", "exclusiveMinimum": 0},
+        "unit": {"$ref": "#/$defs/text"},
+        "scale": {"$ref": "#/$defs/value"},
+        "ref": {"$ref": "#/$defs/reference"}
+      },
+      "required": ["id", "product", "reference_quantity", "unit", "ref"],
+      "additionalProperties": false
+    },
+    "exchange": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "process": {"$ref": "#/$defs/text"},
+        "flow": {"$ref": "#/$defs/text"},
+        "direction": {"enum": ["input", "output", "internal"]},
+        "kind": {
+          "enum": ["reference", "link", "external", "elementary", "internal", "alternative", "held"]
+        },
+        "quantity": {"type": ["number", "null"]},
+        "unit": {"$ref": "#/$defs/text"},
+        "state": {"enum": ["known", "unknown", "excluded"]},
+        "reason": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/reference"},
+        "provider": {"$ref": "#/$defs/text"},
+        "alternative_to": {"$ref": "#/$defs/text"},
+        "compartment": {"$ref": "#/$defs/text"},
+        "flow_id": {"$ref": "#/$defs/text"},
+        "location_id": {"type": ["string", "null"], "pattern": "\\S"},
+        "calculation": {"$ref": "#/$defs/calculation"}
+      },
+      "required": ["id", "process", "flow", "direction", "kind", "quantity", "unit", "state", "reason", "ref"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "link"}}},
+          "then": {"required": ["provider"], "properties": {"direction": {"const": "input"}}}
+        },
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "elementary"}}},
+          "then": {"required": ["compartment"]}
+        },
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "alternative"}}},
+          "then": {"required": ["alternative_to"]}
+        },
+        {
+          "if": {"required": ["kind"], "properties": {"kind": {"const": "reference"}}},
+          "then": {
+            "properties": {
+              "direction": {"const": "output"},
+              "quantity": {"type": "number", "exclusiveMinimum": 0}
+            }
+          }
+        },
+        {
+          "if": {"required": ["state"], "properties": {"state": {"const": "known"}}},
+          "then": {"properties": {"quantity": {"type": "number"}}}
+        },
+        {
+          "if": {"required": ["state"], "properties": {"state": {"const": "unknown"}}},
+          "then": {"properties": {"quantity": {"type": "null"}}}
+        }
+      ]
+    },
+    "part": {
+      "type": "object",
+      "properties": {"process": {"$ref": "#/$defs/text"}, "value": {"$ref": "#/$defs/value"}},
+      "required": ["process", "value"],
+      "additionalProperties": false
+    },
+    "environmental_flow": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "flow": {"$ref": "#/$defs/text"},
+        "flow_id": {"$ref": "#/$defs/text"},
+        "location_id": {"type": ["string", "null"], "pattern": "\\S"},
+        "direction": {"enum": ["input", "output"]},
+        "compartment": {"type": ["string", "null"], "pattern": "\\S"},
+        "total": {"$ref": "#/$defs/value"},
+        "parts": {"type": "array", "items": {"$ref": "#/$defs/part"}, "minItems": 0},
+        "source": {"enum": ["scaled_exchanges", "reported", "openlca"]}
+      },
+      "required": ["id", "flow", "direction", "compartment", "total", "parts", "source"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"required": ["source"], "properties": {"source": {"const": "scaled_exchanges"}}},
+          "then": {"properties": {"parts": {"minItems": 1}, "compartment": {"$ref": "#/$defs/text"}}}
+        },
+        {
+          "if": {"required": ["source"], "properties": {"source": {"const": "openlca"}}},
+          "then": {"required": ["flow_id"]}
+        }
+      ]
+    },
+    "impact": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "name": {"$ref": "#/$defs/text"},
+        "method": {"$ref": "#/$defs/text"},
+        "impact_id": {"$ref": "#/$defs/text"},
+        "total": {"$ref": "#/$defs/value"},
+        "source": {"enum": ["reported", "openlca"]}
+      },
+      "required": ["id", "name", "method", "total", "source"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"required": ["source"], "properties": {"source": {"const": "openlca"}}},
+          "then": {"required": ["impact_id"]}
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"gaps": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "partial"}}},
+      "then": {"properties": {"gaps": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "no_data"}}},
+      "then": {"properties": {"gaps": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["stage"], "properties": {"stage": {"const": "unresolved"}}},
+      "then": {"properties": {"inventory": {"maxItems": 0}, "impacts": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["stage"], "properties": {"stage": {"const": "assembly"}}},
+      "then": {
+        "properties": {
+          "inventory": {"maxItems": 0},
+          "impacts": {"maxItems": 0},
+          "processes": {"minItems": 1},
+          "data": {"properties": {"items": {"minItems": 1}}}
+        }
+      }
+    },
+    {
+      "if": {"required": ["stage"], "properties": {"stage": {"const": "lci"}}},
+      "then": {"properties": {"inventory": {"minItems": 1}, "impacts": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["stage"], "properties": {"stage": {"const": "lcia"}}},
+      "then": {"properties": {"impacts": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "no_data"}}},
+      "then": {
+        "properties": {
+          "stage": {"const": "unresolved"},
+          "inventory": {"maxItems": 0},
+          "impacts": {"maxItems": 0},
+          "processes": {"maxItems": 0},
+          "data": {"properties": {"items": {"maxItems": 0}}}
+        }
+      }
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"stage": {"enum": ["assembly", "lci", "lcia"]}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "context": {"properties": {"purpose": {"const": "inventory"}}},
+          "coverage": {"const": "complete"}
+        }
+      },
+      "then": {"properties": {"stage": {"enum": ["lci", "lcia"]}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "context": {"properties": {"purpose": {"const": "lcia"}}},
+          "coverage": {"const": "complete"}
+        }
+      },
+      "then": {"properties": {"stage": {"const": "lcia"}, "inventory": {"minItems": 1}}}
+    }
+  ]
+}

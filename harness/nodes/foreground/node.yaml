@@ -1,4 +1,5 @@
 id: foreground
+order: 10
 title: 前景清单
 description: 从原始资料提取或整理已有清单，逐项记录来源、推算和缺口。
 output: foreground

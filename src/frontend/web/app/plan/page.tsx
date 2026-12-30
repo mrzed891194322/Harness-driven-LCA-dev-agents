@@ -11,7 +11,7 @@ import { DatabaseField, useOpenLcaDatabase } from "../../components/plan/databas
 import { PlanTemplateActions } from "../../components/plan/plan-template-actions";
 import { basePath, message, Notice, NodePath, projectPath, request, Roles, send, useText, Workspace, type View } from "../../components/workspace";
 import {
-  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, hasStandardInput, inputChoices, localTime, planNodes, planTitle,
+  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, planNodes, planTitle,
   restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
@@ -113,7 +113,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const [draftError, setDraftError] = useState("");
   const nodes = planNodes(catalog, workflow);
   const path = basePath(project);
-  const usesDatabase = workflow.inventory && workflow.fields.some(field => field.id === "database");
+  const usesDatabase = workflow.fields.some(field => field.id === "database");
   const connection = useOpenLcaDatabase(usesDatabase);
   const [baselineReady, setBaselineReady] = useState(!base);
   const databaseEdited = useRef(false);
@@ -139,20 +139,11 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
 
   const labels = [t("计划", "Plan"), t("输入资料", "Inputs"), t("智能体设置", "Agents"), t("确认并运行", "Review")];
   const icons = [BookOpen, Database, Users, Eye];
-  const mapping = workflow.inventory;
-  const kindLabels = {
-    sources: t("直接使用资料", "Use sources directly"),
-    standard: t("复用标准清单", "Reuse standard inventory"),
-  };
-  const versions = mapping ? project.history.foreground ?? [] : [];
-  const selected = plan.inventory ? "version/" + plan.inventory : plan.primaryId ? "file/" + plan.primaryId : "";
-  const choices = inputChoices(workflow);
-
   function update(patch: Partial<PlanDraft>, files = project.sources) {
     const next = { ...plan, ...patch };
     next.source_ids = selectedSourceIds(files, next);
     setPreview(undefined); setError(""); setPlan(next);
-    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 2 })); setDraftError(""); }
+    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 3 })); setDraftError(""); }
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }
 
@@ -165,7 +156,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     latestPlan.current = next;
     setPlan(next);
     setPreview(undefined);
-    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 2 })); setDraftError(""); }
+    try { localStorage.setItem(storageId, JSON.stringify({ ...next, inputVersion: 3 })); setDraftError(""); }
     catch { setDraftError(t("浏览器未能保存草稿。切换前请复制计划。", "Local save failed. Copy the plan before switching.")); }
   }, [usesDatabase, baselineReady, busy, connectedDatabase, storageId, plan]);
 
@@ -179,11 +170,10 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
    * unstarted panel project; otherwise create a hidden panel-YYYYMMDD-HHMMSS project
    * so batch cases and their resume entry are never touched.
    */
-  async function panelTarget(usesSavedInventory = false, show = true): Promise<Project> {
+  async function panelTarget(show = true): Promise<Project> {
     const decision = decidePanelTarget({
       current: { project_id: project.project_id, run: project.run },
       pending: created.current ?? pendingPanel,
-      usesSavedInventory,
     });
     if ("reuse" in decision) {
       if (decision.reuse === project.project_id) return project;
@@ -211,7 +201,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     setError(""); setBusy(true);
     try {
       // Preview and start both run in the hidden panel project chosen for this task.
-      const target = await panelTarget(plan.input_kind === "standard" && !!plan.inventory);
+      const target = await panelTarget();
       const targetPath = basePath(target);
       // Send only the sources in this preview, even when every file was selected.
       const currentProject = await request<Project>(targetPath);
@@ -222,16 +212,9 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
         throw new Error(t("输入资料已变化，请重新预览。", "Input files changed. Preview the task again."));
       }
       const current = { ...plan, source_ids: sourceIds };
-      if (!hasStandardInput(current, currentProject.history.foreground ?? [])) {
-        setStep(1);
-        throw new Error(mapping
-          ? t("请选择一份标准 JSON 或已交付的前景清单。", "Choose a standard JSON file or a saved foreground inventory.")
-          : t("请选择一份标准 JSON 作为主清单。", "Choose a standard JSON file as the primary inventory."));
-      }
       const body = activePlan(current, workflow, nodes);
-      if (REVISION_LOCKED) {
-        body.mode = "new";
-        delete body.base;
+      if (REVISION_LOCKED && (body.mode !== "new" || body.base)) {
+        throw new Error(revisionLockMessage(t));
       }
       if (!start) setPlan(prev => ({ ...prev, source_ids: sourceIds }));
       if (start) {
@@ -304,32 +287,11 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       </>}
       <div className="plan-input-panel" hidden={step !== 1}>
         <div className="lca-actions plan-input-options">
-          {choices.map(kind => <button key={kind} type="button" aria-pressed={plan.input_kind === kind}
-            onClick={() => {
-              if (kind !== plan.input_kind) update({ input_kind: kind, inventory: undefined, primaryId: undefined });
-            }}>{kindLabels[kind]}</button>)}
-          {plan.input_kind === "standard" ? <label className="plan-inventory-picker">
-            {t("前景清单来源", "Foreground inventory")}
-            <select value={selected} onChange={event => {
-              const value = event.target.value;
-              update({
-                inventory: value.startsWith("version/") ? value.slice(8) : undefined,
-                primaryId: value.startsWith("file/") ? value.slice(5) : undefined,
-              });
-            }}>
-              <option value="">{t("请选择主清单", "Select a primary inventory")}</option>
-              {versions.length > 0 && <optgroup label={t("项目内已交付的前景清单", "Saved foreground inventories")}>
-                {versions.map(v => <option key={v.version} value={"version/" + v.version}>{v.version} · {localTime(v.created_at)}</option>)}
-              </optgroup>}
-              {project.sources.length > 0 && <optgroup label={t("已上传文件（请选择标准 JSON）", "Uploaded files (choose standard JSON)")}>
-                {project.sources.map(file => <option key={file.id} value={"file/" + file.id}>{file.name} · {file.id}</option>)}
-              </optgroup>}
-            </select>
-          </label> : <small>{t("本次仅由目标节点读取所选资料，可混合使用个人表格、文献和文本。", "The target node reads your selected files directly. You can combine spreadsheets, papers and text.")}</small>}
+          <small>{t("可混合上传表格、文献、文本或已有成果 JSON。所选文件均按原件读取，只校验本次输出。", "Select any combination of spreadsheets, papers, text or exported JSON. Files are sources. Only this task’s output is checked against its schema.")}</small>
         </div>
-        <Sources path={path} files={project.sources} primaryId={plan.primaryId} onBusy={setBusy}
-          preparePath={async () => basePath(await panelTarget(false, false))}
-          standard={plan.input_kind === "standard"} selectedIds={plan.source_ids}
+        <Sources path={path} files={project.sources} onBusy={setBusy}
+          preparePath={async () => basePath(await panelTarget(false))}
+          selectedIds={plan.source_ids}
           onSelect={ids => update({ source_ids: ids, all_sources: ids.length === project.sources.length })}
           onUpload={async (added, uploadedTo) => {
             // Show the hidden panel project only after its files are stored, so the
@@ -345,7 +307,6 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
             setFiles(all);
             update({
               source_ids: [...kept, ...added.map(file => file.id)],
-              ...(uploadedTo === path ? {} : { primaryId: undefined }),
             }, all);
           }}
           onAnnotate={saved => {
@@ -358,11 +319,6 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
         <NodePath nodes={preview.nodes.map(node => node.title || node.id)} />
         <dl className="lca-data">
           <dt>{t("主文件", "Output")}</dt><dd>{preview.output}</dd>
-          <dt>{t("起点", "Input")}</dt><dd>{kindLabels[plan.input_kind]} {plan.base}</dd>
-          {plan.input_kind === "standard" && <>
-            <dt>{t("主清单", "Primary inventory")}</dt>
-            <dd>{plan.inventory ?? project.sources.find(file => file.id === plan.primaryId)?.name} {plan.primaryId}</dd>
-          </>}
           <dt>{t("本次资料", "Selected files")}</dt>
           <dd>{plan.source_ids.length ? plan.source_ids.map(id => {
             const file = project.sources.find(source => source.id === id);

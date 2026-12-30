@@ -5,7 +5,7 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { mappingPreview, resultRow } from "../../lib/result-preview";
+import { mappingPreview, resultRow, resultTables } from "../../lib/result-preview";
 import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
@@ -95,6 +95,27 @@ function InventoryTable({ data, mapping }: { data: DocumentState["data"]; mappin
     </table>
     {items.length > limit && <button onClick={() => setLimit(n => n + 50)}>{t("显示更多", "More rows")}</button>}
   </div>;
+}
+
+function RecordTables({ data }: { data: DocumentState["data"] }) {
+  const t = useText();
+  const [limit, setLimit] = useState(50);
+  const labels: Record<string, string> = {
+    inventory: t("环境流清单", "Inventory"), impacts: t("影响指标", "Impacts"),
+    processes: t("过程", "Processes"), contributions: t("直接贡献", "Direct contributions"),
+    scenarios: t("情景", "Scenarios"),
+  };
+  return <>{resultTables(data, limit).map(({ key, columns, rows, total }) =>
+    <section key={key} className="lca-stack">
+      <strong>{Object.hasOwn(labels, key) ? labels[key] : key} · {total}</strong>
+      <div className="lca-table"><table>
+        <thead><tr>{columns.map(col => <th key={col}>{col}</th>)}</tr></thead>
+        <tbody>{rows.map((cells, i) => <tr key={i}>{cells.map((cell, j) =>
+          <td key={j}>{cell}</td>)}</tr>)}</tbody>
+      </table></div>
+      {total > limit && <button onClick={() => setLimit(n => n + 50)}>{t("显示更多", "More rows")}</button>}
+    </section>
+  )}</>;
 }
 
 function DataView({ project, output, version, onDirty, onSave }: {
@@ -193,6 +214,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
         {doc.data.evidence.map((evidence, index) => <p key={index}>{String(evidence)}</p>)}
       </div>}
       <InventoryTable data={doc.data} mapping={mapping}/>
+      <RecordTables data={doc.data}/>
       {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}
       <JsonDetails label={t("完整 JSON", "Full JSON")} value={doc.data} tree/>
     </>}

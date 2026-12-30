@@ -1,0 +1,259 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "贡献分析与敏感性分析",
+  "x-lca-contract": "analysis",
+  "x-lca-evidence": true,
+  "x-lca-draft": {
+    "context": {},
+    "coverage": "partial",
+    "gaps": [],
+    "upstream": [],
+    "evidence": [],
+    "metric": {},
+    "contributions": [],
+    "scenarios": [],
+    "conclusions": [],
+    "limitations": []
+  },
+  "x-lca-index": "/contributions",
+  "type": "object",
+  "properties": {
+    "type": {"const": "impact_analysis@1"},
+    "id": {"const": "impact_analysis"},
+    "context": {
+      "type": "object",
+      "properties": {
+        "metric": {"$ref": "#/$defs/text"},
+        "baseline": {"$ref": "#/$defs/text"},
+        "scope": {"enum": ["contribution", "sensitivity", "both"]},
+        "scenario": {"type": "string"},
+        "database": {"type": "string"}
+      },
+      "required": ["metric", "baseline", "scope"],
+      "additionalProperties": false
+    },
+    "coverage": {"enum": ["complete", "partial", "no_data"]},
+    "gaps": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0},
+    "evidence": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 1},
+    "upstream": {"type": "array", "items": {"$ref": "#/$defs/reference"}, "minItems": 1},
+    "solver": {"$ref": "#/$defs/solver"},
+    "metric": {"$ref": "#/$defs/metric"},
+    "contributions": {"type": "array", "items": {"$ref": "#/$defs/contribution"}, "minItems": 0},
+    "scenarios": {"type": "array", "items": {"$ref": "#/$defs/scenario"}, "minItems": 0},
+    "conclusions": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0},
+    "limitations": {"type": "array", "items": {"$ref": "#/$defs/text"}, "minItems": 0}
+  },
+  "required": [
+    "type",
+    "id",
+    "context",
+    "coverage",
+    "gaps",
+    "evidence",
+    "upstream",
+    "metric",
+    "contributions",
+    "scenarios",
+    "conclusions",
+    "limitations"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "reference": {
+      "type": "string",
+      "pattern": "^[^#\\s]+#\\S.*$",
+      "description": "完整资料 ID#位置、非空研究说明 notes#段落或本轮求解回执 ID#结果位置"
+    },
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "quantity": {"type": "number"},
+        "unit": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/reference"},
+        "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
+      },
+      "required": ["name", "quantity", "unit"],
+      "additionalProperties": false,
+      "if": {"not": {"required": ["calculation_id"]}},
+      "then": {"required": ["ref"]}
+    },
+    "calculation": {
+      "type": "object",
+      "properties": {
+        "calculation_id": {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"},
+        "formula": {"$ref": "#/$defs/text"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}, "minItems": 1}
+      },
+      "required": ["calculation_id", "formula", "inputs"],
+      "additionalProperties": false
+    },
+    "value": {
+      "type": "object",
+      "properties": {
+        "quantity": {"type": "number"},
+        "unit": {"$ref": "#/$defs/text"},
+        "ref": {"$ref": "#/$defs/reference"},
+        "calculation": {"$ref": "#/$defs/calculation"}
+      },
+      "required": ["quantity", "unit", "ref"],
+      "additionalProperties": false
+    },
+    "solver": {
+      "type": "object",
+      "properties": {
+        "system_receipt_id": {"type": "string", "pattern": "^system_[0-9a-f]{24}$"},
+        "product_system_id": {"$ref": "#/$defs/text"},
+        "amount": {"type": "number", "exclusiveMinimum": 0},
+        "unit": {"$ref": "#/$defs/text"},
+        "impact_method_id": {"type": ["string", "null"], "pattern": "\\S"}
+      },
+      "required": ["system_receipt_id", "product_system_id", "amount", "unit"],
+      "additionalProperties": false
+    },
+    "metric": {
+      "type": "object",
+      "properties": {
+        "label": {"$ref": "#/$defs/text"},
+        "kind": {"enum": ["elementary", "impact", "factor_estimate"]},
+        "method": {"$ref": "#/$defs/text"},
+        "total": {"$ref": "#/$defs/value"},
+        "subtotal": {"$ref": "#/$defs/value"},
+        "target_id": {"$ref": "#/$defs/text"},
+        "direction": {"enum": ["input", "output"]},
+        "location_id": {"type": ["string", "null"], "pattern": "\\S"}
+      },
+      "required": [],
+      "additionalProperties": false,
+      "not": {"required": ["total", "subtotal"]},
+      "allOf": [
+        {
+          "if": {"anyOf": [{"required": ["total"]}, {"required": ["subtotal"]}]},
+          "then": {"required": ["label", "kind", "method"]}
+        }
+      ]
+    },
+    "contribution": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "label": {"$ref": "#/$defs/text"},
+        "amount": {"$ref": "#/$defs/value"},
+        "share_pct": {"type": ["number", "null"]},
+        "share_calculation": {"$ref": "#/$defs/calculation"},
+        "reason": {"$ref": "#/$defs/text"},
+        "activity": {"$ref": "#/$defs/value"},
+        "factor": {"$ref": "#/$defs/value"},
+        "process_id": {"$ref": "#/$defs/text"},
+        "flow_id": {"$ref": "#/$defs/text"}
+      },
+      "required": ["id", "label", "amount", "share_pct", "reason"],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"share_pct": {"type": "number"}}},
+          "then": {"required": ["share_calculation"]}
+        }
+      ]
+    },
+    "scenario": {
+      "type": "object",
+      "properties": {
+        "id": {"$ref": "#/$defs/text"},
+        "parameter": {"$ref": "#/$defs/text"},
+        "before": {"$ref": "#/$defs/value"},
+        "after": {"$ref": "#/$defs/value"},
+        "held_fixed": {"$ref": "#/$defs/text"},
+        "result": {"$ref": "#/$defs/value"},
+        "delta": {"$ref": "#/$defs/value"},
+        "relative_pct": {"type": ["number", "null"]},
+        "relative_calculation": {"$ref": "#/$defs/calculation"},
+        "basis": {"enum": ["reported", "recomputed", "openlca"]},
+        "variant": {"enum": ["low", "high"]}
+      },
+      "required": [
+        "id",
+        "parameter",
+        "before",
+        "after",
+        "held_fixed",
+        "result",
+        "delta",
+        "relative_pct",
+        "basis"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {"properties": {"relative_pct": {"type": "number"}}},
+          "then": {"required": ["relative_calculation"]}
+        },
+        {
+          "if": {"required": ["basis"], "properties": {"basis": {"const": "openlca"}}},
+          "then": {"required": ["variant"]}
+        },
+        {
+          "if": {"required": ["basis"], "properties": {"basis": {"const": "recomputed"}}},
+          "then": {"properties": {"result": {"required": ["calculation"]}}}
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"gaps": {"maxItems": 0}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "partial"}}},
+      "then": {"properties": {"gaps": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "no_data"}}},
+      "then": {"properties": {"gaps": {"minItems": 1}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "complete"}}},
+      "then": {"properties": {"metric": {"required": ["total"]}}}
+    },
+    {
+      "if": {"required": ["coverage"], "properties": {"coverage": {"const": "no_data"}}},
+      "then": {
+        "properties": {
+          "metric": {"not": {"anyOf": [{"required": ["total"]}, {"required": ["subtotal"]}]}},
+          "contributions": {"maxItems": 0},
+          "scenarios": {"maxItems": 0}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"metric": {"required": ["subtotal"]}}},
+      "then": {
+        "properties": {
+          "coverage": {"const": "partial"},
+          "contributions": {"items": {"properties": {"share_pct": {"type": "null"}}}},
+          "scenarios": {"maxItems": 0}
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "context": {"properties": {"scope": {"enum": ["contribution", "both"]}}},
+          "coverage": {"const": "complete"}
+        }
+      },
+      "then": {"properties": {"contributions": {"minItems": 1}}}
+    },
+    {
+      "if": {
+        "properties": {
+          "context": {"properties": {"scope": {"enum": ["sensitivity", "both"]}}},
+          "coverage": {"const": "complete"}
+        }
+      },
+      "then": {"properties": {"scenarios": {"minItems": 1}}}
+    }
+  ]
+}

@@ -4,13 +4,13 @@
 
 ## 节点声明
 
-`node.yaml` 中的 `id` 与目录名一致。`title` 和 `description` 在面板中展示。`output` 取已注册的 Schema ID。`entry` 指定先开始的成员，`agents` 列出成员 ID。可选 `inputs: {inventory: foreground}` 允许显式复用只读前景清单。每个 `fields` 元素提供 `id` 和 `label`，按需设置 `required`、`placeholder` 或 `options`。本阶段每次只选一个节点。
+`node.yaml` 中的 `id` 与目录名一致。`title` 和 `description` 在面板中展示。`output` 取已注册的 Schema ID。`entry` 指定先开始的成员，`agents` 列出成员 ID。不配置 inputs。每个 `fields` 元素提供 `id` 和 `label`，按需设置 `required`、`placeholder` 或 `options`。本阶段每次只选一个节点。
 
 ## 岗位与工具
 
 每个成员只有一份 `agents/<id>.yaml`。`task` 描述专业责任，`tools` 按真实服务名列出操作。可选 `model` 提供默认模型，`contacts` 限定 `send` 的对象。本轮计划可补充岗位提示和模型，不改变工具。单人示例见[配置位置](../../../../docs/guide/lang_CN/harness.md)。
 
-- 主稿用 `harness_control` 下的 `read: [draft]`，按需在同一列表增加 `source`、`input`、`receipt`。实际只调用一个 `read`，按参数选择目标。涉及 PDF 另挂 `file_reader: [pdf_read]` 等具体操作。
+- 主稿用 `harness_control` 下的 `read: [draft]`，按需在同一列表增加 `source`、`receipt`。实际只调用一个 `read`，按参数选择目标。涉及 PDF 另挂 `file_reader: [pdf_read]` 等具体操作。
 - `edit` 授权通用编辑。只有补充备选的职责时，可挂 `map_candidates` 和 `read`，不挂 `edit`。采用供方无需先登记候选。其余操作见[工具说明](../../../../docs/architecture/MCP_TOOLS.md)。
 - 一个成员挂 `deliver`。复核意见由挂 `review` 的成员登记。入口、编辑、复核、查库和交卷可按需组合，不要求使用示例中的岗位名或次序。
 - `shared_write` 和 `shared_read` 分别授予创建、读取共享临时材料的能力。按需通过 `send` 交接文件编号。不会自动转存长消息或执行文件。

@@ -27,14 +27,15 @@ from backend.core.runtime.model_profiles import resolve_model_profile
 from backend.pi_client.process import shared_runtime
 from backend.settings import load_flat
 from harness.tools._adapter import load_plugin
+from harness.tools.shared.control_openlca import system_receipts
 
-from . import calculations, mapping_receipts
+from . import calculations, mapping_receipts, output_evidence
 from .control import Control, readable_sources, source_catalog
 from .storage import atomic_json, safe_id
 
 
 def business_bindings(root: Path, tools: list[str]) -> dict[str, McpBinding]:
-    """Only registered read operations, never wildcard, CLI or implicit extra MCP grants."""
+    """Register exact read grants and the separately authorized system creation."""
     bindings: dict[str, McpBinding] = {}
     servers = {}
     for tool in tools:
@@ -87,6 +88,23 @@ def business_bindings(root: Path, tools: list[str]) -> dict[str, McpBinding]:
             }
         p = servers[name].permissions
         if (
+            tool == "control_openlca.create_system"
+            and operation in p.write_tools
+            and operation not in p.deny_tools
+        ):
+            # Installing a node alone cannot grant database writes. A local
+            # operator additionally scopes this session to one reference process.
+            approved = os.environ.get("HARNESS_CREATE_SYSTEM_PROCESS", "")
+            try:
+                if not approved or str(uuid.UUID(approved)) != approved:
+                    raise ValueError
+            except ValueError:
+                raise ValueError(
+                    "创建产品系统须单独指定本机授权的参考过程 UUID。"
+                ) from None
+            bindings[name]["env"]["HARNESS_CREATE_SYSTEM_PROCESS"] = approved
+            continue
+        if (
             operation not in p.readonly_tools
             or operation in p.write_tools
             or operation in p.deny_tools
@@ -131,7 +149,7 @@ def launch_spec(
         env = {**calc.get("env", {}), "LCA_CALC_DIR": str(folder), "LCA_CALC_DRAFT": ""}
         if (
             spec.get("workspace")
-            and spec.get("output") == "foreground"
+            and spec.get("schema", {}).get("x-lca-row-calculation")
             and (cfg.get("controls") is None or "read" in cfg["controls"])
         ):
             env["PYTHONPATH"] = os.pathsep.join([str(root / "src"), str(root)])
@@ -145,6 +163,15 @@ def launch_spec(
                 )
             )
         calc["env"] = env
+    if {
+        "control_openlca.solve_system",
+        "control_openlca.read_system_result",
+        "control_openlca.create_system",
+    }.intersection(cfg.get("tools", [])):
+        folder = output_evidence.directory(control.project, spec["run_id"])
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        olca = bindings["control_openlca"]
+        olca["env"] = {**olca.get("env", {}), "HARNESS_SYSTEM_DIR": str(folder)}
     if "control_openlca.inspect_provider" in cfg.get("tools", []):
         provider_dir = mapping_receipts.directory(control.project, spec["run_id"])
         provider_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -250,6 +277,8 @@ def _verified_receipt(control: Control, tool: str, result: object) -> str | None
         return None
     if tool not in {
         "mcp__control_openlca__inspect_provider",
+        "mcp__control_openlca__solve_system",
+        "mcp__control_openlca__create_system",
         "mcp__calculation__evaluate",
         "mcp__calculation__convert",
     }:
@@ -260,7 +289,17 @@ def _verified_receipt(control: Control, tool: str, result: object) -> str | None
         return None
     project, run = control.project, control.spec["run_id"]
     try:
-        if tool == "mcp__control_openlca__inspect_provider":
+        if tool in (
+            "mcp__control_openlca__solve_system",
+            "mcp__control_openlca__create_system",
+        ):
+            rid = result["system_receipt_id"]
+            record = system_receipts.read_record(
+                output_evidence.directory(project, run), rid
+            )
+            if record["operation"] != tool.split("__")[-1]:
+                return None
+        elif tool == "mcp__control_openlca__inspect_provider":
             rid = result["provider_receipt_id"]
             mapping_receipts.read_provider(
                 mapping_receipts.directory(project, run), rid

@@ -1,0 +1,13 @@
+id: impact_analysis
+order: 40
+title: 贡献分析与敏感性分析
+description: 分析已有清单、影响结果或可复算的模型。独立选择贡献分解、参数变化或两项，明确结果的适用条件。
+output: impact_analysis
+entry: analyst
+agents: [analyst, checker]
+fields:
+  - {id: metric, label: 环境流或影响指标, required: true, placeholder: 说明流向与介质或影响评价方法及单位}
+  - {id: baseline, label: 基准与功能单位, required: true, placeholder: 如 方案 A 每批，注明边界与版本}
+  - {id: scope, label: 分析范围, required: true, options: {contribution: 贡献分析, sensitivity: 敏感性分析, both: 两项均做}}
+  - {id: scenario, label: 变量与变化范围, placeholder: 单因素扰动或已有对照情景}
+  - {id: database, label: 模型与数据库版本, placeholder: 如需重算，在此指明已有产品系统和方法}

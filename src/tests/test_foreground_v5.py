@@ -1,6 +1,7 @@
 """Grouped inventory scope is independent of row order, names and calculation inputs."""
 
 import shutil
+from copy import deepcopy
 
 import pytest
 
@@ -146,31 +147,18 @@ def test_resume_frozen_v4_then_map_and_revise_without_upgrading_history(root):
     resumed = Runner(root, "case", driver=driver).launch(notes="确认", background=False)
     assert resumed["status"] == "committed", resumed
     p = Project(root, "case")
-    task = resolve(
+    with pytest.raises(ValueError, match="绑定"):
+        Plan(workflow="mapping", input_kind="standard", inventory="v1")
+    with pytest.raises(ValueError, match="修订"):
+        Plan(workflow="foreground", mode="revise", base="v1")
+    normal = resolve(
         root,
         p,
-        Plan(
-            workflow="mapping",
-            input_kind="standard",
-            inventory="v1",
-            fields={"database": "trial"},
-        ),
+        Plan(workflow="mapping", source_ids=[sid], fields={"database": "trial"}),
     )
-    assert task["inventory"] == old
-    assert mapping_eligible(task["inventory"]) == ["l"]
-    change = resolve(
-        root,
-        p,
-        Plan(
-            workflow="foreground",
-            input_kind="standard",
-            mode="revise",
-            base="v1",
-            fields={"product": "试验件", "basis": "逐件"},
-        ),
-    )
-    draft = change["baseline"]
-    assert draft == dict(old, type="foreground@5")
+    assert {"inventory", "baseline", "inherited"}.isdisjoint(normal)
+    assert mapping_eligible(p.version("foreground", "v1")) == ["l"]
+    draft = dict(deepcopy(old), type="foreground@5")
     draft["data"]["items"][1].update(role="total", map_as="total")
     assert not validate(draft, SCHEMA)
     assert validate(dict(draft, type="foreground@4"), load_json(legacy))

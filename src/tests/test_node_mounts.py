@@ -222,13 +222,20 @@ def test_unusable_mapping_mount_is_caught_before_inference(tmp_path):
     role.contacts = []
     node.agents = {"editor": role}
     schema = catalog.schemas["mapping"]
-    with pytest.raises(ValueError, match="当前输入方式"):
+    with pytest.raises(ValueError, match="没有可写主稿"):
         _assignment(tmp_path, node, Plan(workflow="mapping"), schema=schema)
+    with pytest.raises(ValueError, match="绑定"):
+        Plan(workflow="mapping", input_kind="standard")
+    role.controls = ["read", "map_record", "deliver", "read_source"]
     bound = _assignment(
-        tmp_path, node, Plan(workflow="mapping", input_kind="standard"), schema=schema
+        tmp_path,
+        node,
+        Plan(workflow="mapping"),
+        schema=schema,
+        sources=[{"id": "sample", "name": "file.json"}],
     )
     assert "map_record" in bound["agents"]["editor"]["actions"]
-    assert bound["agents"]["editor"]["read_targets"] == ["draft", "input"]
+    assert bound["agents"]["editor"]["read_targets"] == ["draft", "source"]
     assert "inspect_schema" not in _prompt(dict(bound, key="mapping"), "", "editor")
 
 

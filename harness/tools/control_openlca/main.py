@@ -29,7 +29,14 @@ from backend.settings import load_flat
 for _key, _value in load_flat(PROJECT_ROOT).items():
     os.environ.setdefault(_key, _value)
 
-from harness.tools.shared.control_openlca import operations, provider, readonly
+from harness.tools.shared.control_openlca import (
+    operations,
+    provider,
+    readonly,
+    system_model,
+    system_receipts,
+    system_solver,
+)
 from harness.tools.shared.control_openlca.calculate import (
     calculate_product_system as run_calculate_product_system,
 )
@@ -59,6 +66,8 @@ from harness.tools.shared.control_openlca.readonly import (
 from harness.tools.shared.control_openlca.readonly import (
     query_descriptors as run_query_descriptors,
 )
+from harness.tools.shared.control_openlca.system_receipts import Section
+from harness.tools.shared.control_openlca.system_solver import FlowTarget, Perturbation
 
 
 def ipc_tool(name):
@@ -246,7 +255,9 @@ def inspect_provider(
 ) -> dict[str, Any]:
     """Query a single quantitative reference with its supporting evidence."""
     host, port = _endpoint_config()
-    return provider.inspect_provider(host, port, process_id, flow_id, _target_category(""))
+    return provider.inspect_provider(
+        host, port, process_id, flow_id, _target_category("")
+    )
 
 
 @mcp.tool(
@@ -527,6 +538,107 @@ def validate_providers_batch(
     return readonly.validate_providers_batch(
         host, port, requirements, target_category=_target_category("")
     )
+
+
+@mcp.tool(
+    description=(
+        "Inspect an exact product system UUID and its target unit and model graph. "
+        "Optional impact_method_id lists its impact categories. Parameters default "
+        "to the reference process, or specify context_id for another member process. "
+        "Use scope=global without context_id to inspect database globals."
+    ),
+    annotations=READ_ONLY_ANNOTATIONS,
+    structured_output=True,
+)
+@ipc_tool("inspect_system")
+def inspect_system(
+    product_system_id: str,
+    impact_method_id: str | None = None,
+    context_id: str | None = None,
+    scope: Literal["process", "global"] = "process",
+    offset: int = 0,
+    limit: int = 20,
+    timeout_sec: int | None = None,
+) -> dict[str, Any]:
+    return system_model.inspect_system(
+        *_endpoint_config(),
+        product_system_id,
+        impact_method_id,
+        context_id,
+        scope,
+        offset,
+        limit,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Read-only calculation of full LCI for amount in the product system target unit, "
+        "plus LCIA if impact_method_id is provided. Select up to 10 flow_ids and/or "
+        "impact_ids for direct process contributions. For a non-unique environmental flow "
+        "use {flow_id,direction,location_id}. A single parameter with name, baseline, "
+        "low, high and optional process context_id recalculates these targets. "
+        "No context_id means global. Read all rows via read_system_result."
+    ),
+    annotations=READ_ONLY_ANNOTATIONS,
+    structured_output=True,
+)
+@ipc_tool("solve_system")
+def solve_system(
+    product_system_id: str,
+    amount: float,
+    impact_method_id: str | None = None,
+    flow_ids: list[str | FlowTarget] | None = None,
+    impact_ids: list[str] | None = None,
+    parameter: Perturbation | None = None,
+    timeout_sec: int | None = None,
+) -> dict[str, Any]:
+    return system_solver.solve_system(
+        *_endpoint_config(),
+        product_system_id,
+        amount,
+        impact_method_id,
+        flow_ids,
+        impact_ids,
+        parameter,
+    )
+
+
+@mcp.tool(
+    description=(
+        "Page through a system calculation receipt in this run, using section, "
+        "offset and limit (1-50). Optional search filters names and IDs. "
+        "The contributions table omits exactly zero terms."
+    ),
+    annotations=READ_ONLY_ANNOTATIONS,
+    structured_output=True,
+)
+def read_system_result(
+    system_receipt_id: str,
+    section: Section,
+    offset: int = 0,
+    limit: int = 20,
+    search: str = "",
+) -> dict[str, Any]:
+    return system_receipts.read_system_result(
+        system_receipt_id, section, offset, limit, search
+    )
+
+
+@mcp.tool(
+    description=(
+        "Create ONE persistent, auto-linked product system for a separately authorized "
+        "reference process UUID, preferring default providers and unit processes. "
+        "Prefer reusing an existing product system. Never retry an uncertain create."
+    ),
+    annotations=DESTRUCTIVE_ANNOTATIONS,
+    structured_output=True,
+)
+@ipc_tool("create_system")
+def create_system(
+    reference_process_id: str, timeout_sec: int | None = None
+) -> dict[str, Any]:
+    return system_model.create_system(*_endpoint_config(), reference_process_id)
 
 
 if __name__ == "__main__":

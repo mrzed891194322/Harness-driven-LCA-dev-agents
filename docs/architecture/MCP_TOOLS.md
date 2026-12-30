@@ -22,18 +22,17 @@
 |---|---|
 | `read: [draft]` | `read()` 访问主稿。查结构、编辑、复核、校验、映射写入和交卷都需要读稿。 |
 | `read: [source]` | `read(source="S1")` 读取本轮选中且已绑定的非 PDF 资料与用户注释。PDF 内容另挂 `file_reader` 的具体操作。 |
-| `read: [input]` | `read(input="inventory")` 读取已绑定的只读清单。仅在有此绑定时出现 `input` 参数。 |
-| `read: [receipt]` | 映射稿可用 `read(provider_receipt_id=…)` 或 `read(calculation_id=…)` 回读本轮回执。 |
+| `read: [receipt]` | 获准角色可用 `read(provider_receipt_id=…)` 或 `read(calculation_id=…)` 回读本轮回执。 |
 | `shared_read`、`shared_write` | 分别读、写本次协作的共享临时材料。 |
 | `send` | 只可发送给 `contacts` 中的成员。不会自行选择下一人。 |
 
-多个目标写在一起，例如 `read: [draft, source, input, receipt]`。直读建行须有 `source`，复用清单建行须有 `input`。单独挂 `map_candidates` 只能加候选。通用 `edit` 允许改整稿，给需要狭窄写入范围的成员时应省略它。证据、复核记录与交卷校验仍独立生效。工具权限控制直接访问，已写入主稿的摘录、主动转发的消息及同事共享的材料可能包含原件信息。
+多个目标写在一起，例如 `read: [draft, source, receipt]`。直读建行须有 `source`。单独挂 `map_candidates` 只能加候选。通用 `edit` 允许改整稿，给需要狭窄写入范围的成员时应省略它。证据、复核记录与交卷校验仍独立生效。工具权限控制直接访问，已写入主稿的摘录、主动转发的消息及同事共享的材料可能包含原件信息。
 
 ## 读取大清单
 
-`read()` 读主稿。仅在绑定后提供 `source` 和 `input`，每次只选一个读取目标。只读清单用 `read(input="inventory",index=true)` 看全部行号，回复长度允许时另给 `mapping_ids` 指明应处置范围。
+`read()` 读主稿，`read(source="S1")` 读取所选原件。两者分开调用。已导出的清单也作为原件读取。
 
-小稿件以 `data` 返回。大稿件改为 JSON 字符串分页。用 `read(index=true)` 查行 ID，再用 `read(item_ids=["I1"])` 取条目。已绑定输入可在相同调用中加 `input="inventory"`。清单索引和指定行也可能需要续读。
+小稿件以 `data` 返回。大稿件改为 JSON 字符串分页。用 `read(index=true)` 查行 ID，再用 `read(item_ids=["I1"])` 取条目。清单索引和指定行也可能需要续读。
 
 保留读取参数，按返回的 `next_offset` 续读并拼接 `text`，直到 `has_more=false`。偏移量按 Unicode 字符计算，序列化后每次回复最多 16 KiB。主稿续读时传回首段的 `revision`，稿件变化后从头重读。无需访问临时路径。
 
@@ -79,7 +78,7 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 下列参数仅示范工具调用。实际 ID、单元格和判断取自本次原件及计划。
 
-1. 直接使用表格可调用 `map_record(id="a", flow="辅料", observations=[{"source":"S1","cell":"领用!B3","unit":"kg"}], reason="待查供方")`。纯文本用 `quote` 加 `value` 与 `unit`，重句另给 `line`。仅为背景信息的观察需写 `field`。已绑定清单则传 `inventory_id`，不抄量、单位、名称。
+1. 直接使用表格可调用 `map_record(id="a", flow="辅料", observations=[{"source":"S1","cell":"领用!B3","unit":"kg"}], reason="待查供方")`。纯文本用 `quote` 加 `value` 与 `unit`，重句另给 `line`。仅为背景信息的观察需写 `field`。
 2. 主量经计算得到时传 `calculation_id` 并附关键原始观察。供方折算另传 `conversion_id`。使用计算工具返回的本次编号，原量、单位和公式由宿主绑定。
 3. 检索员可对已有行提交 `map_candidates(id="a", alternatives=[{"receipt":"本轮回执编号","reason":"适用性待核"}])`。选择时调用 `map_select`，传同一行 ID、`state`、`receipt`、`reason`、`basis_quote`、`boundary` 和 `fulfillment`。用 reason 一并说明口径和边界。按需再传覆盖引文、相关行、运输复核和折算回执。工具带入供方信息，未证实的决定会暂缓或被拒。更换来源或已选项须 `replace=true`。无足够依据可用 `hold=true` 或只保留候选。
 4. 用 `map_summary(database_status="available", gaps=[])` 举例，仅在确认可用且缺口已解决时传这组值。缺口非空时记为部分交付。无可用数据用 `no_data=true` 加 `evidence` 和 `gaps`。用 `validate()` 复查再由授权人 `deliver()`。复杂输入可直接按交付定义写稿，全部入口共用同一最终检查。
@@ -109,7 +108,7 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 计入行声明 `fulfillment=included` 且回执的过程、技术或参考交换说明存在截断时，预检和交付记录在 `mapping_warnings` 给出 `scope_truncated`，列明行和截断字段。该提示不判定语义冲突，也不自动排除有证据的计入。需由 Agent 核实具体过程是否覆盖相关服务。
 
-已有行按明确 ID 或唯一绑定的 `inventory_id` 定位。无行时可直接回交回执。单个候选用 `map_candidates(id,receipt,reason)`。选择供方时用 `basis_quote` 引用计量依据，只有 `included` 用 `scope_quote` 引用覆盖依据。两者填原文短句，或用 `@flow_description`、`@process_description` 等相应字段引用完整短原文。长文本自行摘录。旧工具入参 `basis_field`、`scope_field` 已移除，历史稿仍按原结构读取。引用是否支持采用由作者负责。省略数据库状态时，仅对当前状态未知且通过本轮供方和计入检查的可用行推断服务可用。活动库身份另核。无数据应保留查证位置和缺口。
+已有行按明确 ID 定位。无行时可直接回交回执。单个候选用 `map_candidates(id,receipt,reason)`。选择供方时用 `basis_quote` 引用计量依据，只有 `included` 用 `scope_quote` 引用覆盖依据。两者填原文短句，或用 `@flow_description`、`@process_description` 等相应字段引用完整短原文。长文本自行摘录。旧工具入参 `basis_field`、`scope_field` 已移除，历史稿仍按原结构读取。引用是否支持采用由作者负责。省略数据库状态时，仅对当前状态未知且通过本轮供方和计入检查的可用行推断服务可用。活动库身份另核。无数据应保留查证位置和缺口。
 
 工具核对可精确定位、紧跟读数的常见单位，未指明制式时保留原写法。明确的情景系数应以具名输入和出处另列。推算主量可通过其原始计算编号参与供方折算。预检和交付的可选 `mapping_warnings` 用于提示多个计入项复用直接读数或由该读数推算附带量的风险。是否重复、是否覆盖所需服务仍须结合计划与供方范围判断，不因共享定额自动排除。
 
@@ -125,3 +124,7 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 | 预检和交卷 | `validate` 返回 `valid=false` 计预检失败，调用故障另计。`deliver` 返回 `accepted=false` 计交卷拒收，包含在交卷失败数中。 |
 
 运行时拦截、工具明确拒权、临时文件读写、主动发送和预算回交另有全程计数，避免与映射分项重复相加。是否完成协作由实际发送、接收和后续处理记录核实。
+
+## 系统建模与分析
+
+用 `inspect_system` 检查产品系统、方法和参数。用 `solve_system` 获取环境流清单，按需增加影响方法、贡献目标及单参数情景。用 `read_system_result` 分区读取本轮回执。创建系统需单独授权，默认关闭。详见 [openLCA 操作及限制](../../harness/tools/control_openlca/README.md)。

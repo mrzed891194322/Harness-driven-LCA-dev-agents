@@ -34,7 +34,9 @@ def client(root, driver=None):
 
 
 def upload(api, raw, name, note=""):
-    response = api.post(URL + "/sources", params={"name": name, "note": note}, content=raw)
+    response = api.post(
+        URL + "/sources", params={"name": name, "note": note}, content=raw
+    )
     assert response.status_code == 200, response.text
     return response.json()["id"]
 
@@ -55,7 +57,6 @@ def generated(root, pid="case"):
 def request(*ids, **extra):
     return dict(
         workflow="foreground",
-        input_kind="sources",
         fields={"product": "合成产品", "basis": "1 kg"},
         source_ids=list(ids),
         **extra,
@@ -131,9 +132,7 @@ def test_run_and_resume_read_only_available_annotations(root):
     )
 
     runner = Runner(root, "case", driver=driver)
-    first = runner.launch(
-        Plan(**req, token=preview.json()["token"]), background=False
-    )
+    first = runner.launch(Plan(**req, token=preview.json()["token"]), background=False)
     assert first["status"] == "waiting_input", first
     assert "仅提取质量" in seen[-1]
     assert hidden not in seen[-1] and "隐藏文件的注释" not in seen[-1]
@@ -149,9 +148,7 @@ def test_run_and_resume_read_only_available_annotations(root):
     assert (root / ".local/projects/case/sources" / first_doc["id"] / "raw").is_file()
 
     assert annotate(api, selected, "修改后仅提取体积").is_success
-    stale = api.post(
-        URL + "/start", json={**req, "token": preview.json()["token"]}
-    )
+    stale = api.post(URL + "/start", json={**req, "token": preview.json()["token"]})
     assert stale.status_code == 400
 
     resumed = runner.launch(source_ids=[extra], background=False)
@@ -169,9 +166,9 @@ def test_run_and_resume_read_only_available_annotations(root):
             assert resumed_task["annotations"]["id"] in role["prompt"]
 
     # Historical run documents remain available.
-    assert (
-        root / ".local/projects/case/sources" / first_doc["id"] / "raw"
-    ).read_text("utf-8") == seen[0]
+    assert (root / ".local/projects/case/sources" / first_doc["id"] / "raw").read_text(
+        "utf-8"
+    ) == seen[0]
     assert (other_work / "keep").read_text() == "keep"
 
     assert annotate(api, selected, "").is_success
@@ -224,21 +221,23 @@ def test_all_sources_and_generated_document_cannot_be_primary(root):
             ]
         },
     }
-    primary = upload(api, json.dumps(inventory).encode(), "inventory.json", "主清单说明")
+    primary = upload(
+        api, json.dumps(inventory).encode(), "inventory.json", "主清单说明"
+    )
     evidence = upload(api, b"evidence", "evidence.txt")
     p = Project(root, "case")
     aid = generated(root)[0][0]["id"]
 
     mapping = dict(
         workflow="mapping",
-        input_kind="standard",
         fields={"database": "test"},
         source_ids=[primary],
         all_sources=True,
     )
     task = resolve(root, p, Plan(**mapping))
     assert [s["id"] for s in task["sources"]] == [primary, evidence]
-    assert task["inventory"]["id"] == "foreground"
+    assert {"inventory", "baseline"}.isdisjoint(task)
+    assert load_json(Path(task["sources"][0]["path"])) == inventory
     assert task["annotations"]["id"] == aid
 
     for ids in ([aid], [aid, primary]):
