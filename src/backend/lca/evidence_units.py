@@ -42,14 +42,19 @@ _ALIASES = {
     "千瓦时": "kWh",
 }
 _WORDS = r"(?i:(?:(?:short|long|metric) +)?tons?|tonnes?|(?:(?:US|imperial) +)?gallons?|(?:US|imperial) +gal)"
-_TOKEN = re.compile(
+_SYMBOL = (
     r"[ \t\u00a0\u3000]*("
     + _WORDS
     + "|"
     + "|".join(
         map(re.escape, sorted(_SYMBOLS | _ALIASES.keys(), key=len, reverse=True))
     )
-    + r")(?![a-zA-Z0-9²³⁻])(?!(?:[ \t]*[/·⋅*×^]))"
+    + r")(?![a-zA-Z0-9²³⁻])"
+)
+_TOKEN = re.compile(_SYMBOL + r"(?!(?:[ \t]*[/·⋅*×^]))")
+_RATE = re.compile(
+    _SYMBOL
+    + r"[ \t]*[/／][ \t]*(s|min|h|hr|d|a|yr|sec|hour|day|month|year|秒|分钟|分|时|小时|日|天|月|年)(?![a-zA-Z])"
 )
 _QUALIFIER = re.compile(
     r"\s*[(（]\s*(?:metric|short|long|US|imperial|公吨|美吨|英吨)\s*[）)]", re.I
@@ -71,8 +76,18 @@ def conflict(
     result_unit: str | None,
     *,
     direct_model: bool = False,
+    same_basis: bool = False,
 ) -> str | None:
     """Check literal units. A derived result may intentionally change dimensions."""
+    if same_basis and unit:
+        rate = _RATE.match(block, offset)
+        declared_rate = _RATE.fullmatch(unit.strip())
+        if rate and declared_rate and (
+            _label(rate[1]), rate[2]
+        ) == (_label(declared_rate[1]), declared_rate[2]):
+            return None
+        if rate or (declared_rate and _TOKEN.match(block, offset)):
+            return "候选读数的原单位或时间基准不同，请另记观测后换算。"
     if not unit or not (match := _TOKEN.match(block, offset)):
         return None
     raw = _label(match[1])
@@ -88,7 +103,7 @@ def conflict(
         if target != raw and any({raw, target} <= group for group in _FAMILIES):
             return "所引单位未注明制式，勿直接套换算系数。请保留原写法，若有单独的试算依据，用具名输入记录系数、单位和出处。"
     if (
-        direct_model
+        (direct_model or same_basis)
         and raw not in _AMBIGUOUS
         and declared not in _AMBIGUOUS
         and any(declared in group for group in _FAMILIES)

@@ -8,7 +8,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-
 from harness.tools.shared.control_openlca.health_service import (
     cleanup as run_cleanup_output,
 )
@@ -41,9 +40,9 @@ def _endpoint_config() -> tuple[str, int]:
 
 
 def _target_category() -> str:
-    from harness.tools.shared.control_openlca.category import OPENLCA_PROJECT_CATEGORY
+    from harness.tools.shared.control_openlca.category import locked_category
 
-    return OPENLCA_PROJECT_CATEGORY
+    return locked_category()
 
 
 def _workspace_root() -> Path:
@@ -68,7 +67,9 @@ def run_openlca_clean(
     *,
     progress: Callable[[str], None] | None = None,
 ) -> tuple[bool, str, dict[str, Any]]:
-    """Health-check, preview, and delete workflow entities under the project category."""
+    """The legacy category sweep is read-only, even when invoked from the CLI."""
+    if not dry_run:
+        return False, "按分类删除已禁用，只能预览。", {"deleted_count": 0}
     host, port = _endpoint_config()
     category = _target_category()
     workspace = _workspace_root()
@@ -100,57 +101,8 @@ def run_openlca_clean(
     entity_count = int(preview.get("entity_count", 0))
     print(f"  openLCA 预览: target_category={category}, entity_count={entity_count}")
 
-    if dry_run:
-        return (
-            True,
-            f"dry-run: would delete {entity_count} openLCA entity(ies)",
-            {
-                "health": health,
-                "preview": preview,
-            },
-        )
-
-    if entity_count == 0:
-        return (
-            True,
-            "no openLCA entities to delete",
-            {
-                "health": health,
-                "preview": preview,
-                "deleted_count": 0,
-            },
-        )
-
-    result = run_cleanup_output(
-        host,
-        port,
-        category,
-        confirm=True,
-        workspace=workspace,
-    )
-    _step("delete", step_started, progress)
-    errors = list(result.get("errors") or [])
-    deleted_count = int(result.get("deleted_count", 0))
-    if errors or not result.get("ok"):
-        detail = (
-            "; ".join(str(e) for e in errors) if errors else "cleanup_output failed"
-        )
-        return (
-            False,
-            detail,
-            {
-                "health": health,
-                "preview": preview,
-                "result": result,
-            },
-        )
     return (
         True,
-        f"deleted {deleted_count} openLCA entity(ies)",
-        {
-            "health": health,
-            "preview": preview,
-            "result": result,
-            "deleted_count": deleted_count,
-        },
+        f"read-only preview: {entity_count} openLCA entity(ies)",
+        {"health": health, "preview": preview, "deleted_count": 0},
     )

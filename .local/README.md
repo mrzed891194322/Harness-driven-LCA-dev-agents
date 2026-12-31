@@ -14,6 +14,7 @@
 | `projects/<pid>/sources/` | 上传或粘贴时保存原件及其名称、备注、摘要。再次运行可以选用。 |
 | `projects/<pid>/runs/<run_id>/` | 启动任务后记录计划、状态和本次研究日志 `logs.jsonl`。 |
 | `projects/<pid>/current/`、`projects/<pid>/states/` | 回存的主稿及其修订、归属、摘要等状态信息。 |
+| `projects/<pid>/openLCA.json` | 宿主按运行记录本项目建模创建的前景对象、待核意图和回读状态。单纯引用的背景对象不登记。清单不能单独授权删除。 |
 | `projects/<pid>/records/`、`projects/<pid>/history/` | 回存的节点记录、编辑、检查点和正式版本。正式版本可下载或作为下次修订起点。 |
 
 ## 查找某次实验

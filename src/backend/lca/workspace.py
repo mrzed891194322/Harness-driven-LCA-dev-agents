@@ -8,7 +8,7 @@ from pathlib import Path
 
 from harness.tools.shared.control_openlca import system_receipts
 
-from . import annotations, calculations, revision
+from . import annotations, calculations, openlca_ledger, revision
 from .planning import source_for
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -48,8 +48,8 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
     if previous.is_file():
         prior = safe_id(load_json(previous)["run_id"])
         build = f"records/{prior}--0/build.json"
-        if work._file(build).is_file() and not archive._file(build).exists():
-            atomic_json(archive._file(build), load_json(work._file(build)))
+        if work._file(build).is_file():
+            openlca_ledger.sync(archive, prior, load_json(work._file(build)))
     if task.get("restart_of"):
         prior = safe_id(task["restart_of"])
         if archive._file(f"records/{prior}--0/build.json").exists():
@@ -82,9 +82,16 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
                     reader.read_record(folder, rid)
         if task.get("baseline"):
             parent = revision.copy_parent(work, archive, key, task["baseline"])
+            if (
+                task.get("parent_digest") is not None
+                and task["parent_digest"] != parent["manifest"]["digest"]
+            ):
+                raise ValueError("父版本摘要不匹配，请重新选择修订版本。")
             if "restart_draft" not in task:
                 folder = work._file(f"runs/{safe_id(run_id)}/calculations")
-                for rid, receipt in revision.parent_receipts(parent["manifest"]).items():
+                for rid, receipt in revision.parent_receipts(
+                    parent["manifest"]
+                ).items():
                     atomic_json(folder / f"{safe_id(rid)}.json", receipt)
                     calculations.read_record(folder, rid)
     for name, schema in task["schemas"].items():
@@ -160,7 +167,7 @@ def publish(work: Project, archive: Project, run_id: str, count: int) -> None:
             writes[f"{prefix}/start.json"] = record
             build = f"{prefix}/build.json"
             if work._file(build).is_file():
-                writes[build] = load_json(work._file(build))
+                openlca_ledger.sync(archive, run_id, load_json(work._file(build)))
             reviews = work._file(f"{prefix}/reviews.json")
             if reviews.is_file():
                 writes[f"{prefix}/reviews.json"] = load_json(reviews)

@@ -64,10 +64,15 @@ def _loopback(calls, requests):
 
 
 def _job(tmp_path, raw):
+    from harness.tools.shared.control_openlca.category import locked_category
+
     shutil.copytree(ROOT / "harness", tmp_path / "harness")
     (tmp_path / "src").symlink_to(ROOT / "src", target_is_directory=True)
     (tmp_path / "pyproject.toml").touch()
-    (tmp_path / "config.toml").touch()
+    (tmp_path / "config.toml").write_text(
+        f"[openlca]\nproject_category = {json.dumps(locked_category(), ensure_ascii=False)}\n",
+        encoding="utf8",
+    )
     job = runner.Runner(tmp_path, "offline")
     folder = job.p.path / "sources" / "meter"
     atomic_json(

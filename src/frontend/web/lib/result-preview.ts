@@ -56,7 +56,19 @@ function itemLabel(item: Record<string, unknown>, id: string) {
 
 function itemRefs(item: Record<string, unknown>) {
   const traces = Array.isArray(item.trace) ? item.trace : [];
-  return [...new Set(traces.map(trace => text(record(trace).ref)).filter(Boolean))];
+  return [...new Set(traces.filter(trace => record(trace).origin !== "tool").map(trace => text(record(trace).ref)).filter(Boolean))];
+}
+
+export function readingChoices(value: unknown) {
+  const item = record(value);
+  const selection = record(item.selection);
+  const traces = Array.isArray(item.trace) ? item.trace : [];
+  const choices = traces.map(record).flatMap(trace => {
+    const id = text(trace.evidence_id);
+    const raw = record(trace.raw);
+    return id ? [{ id, ref: text(trace.ref), amount: [raw.value ?? "—", text(raw.unit)].join(" ").trim() }] : [];
+  });
+  return { choices, selected: text(selection.selected), by: text(selection.by), reason: text(selection.reason) };
 }
 
 /** Parent rows for item-level revision. Location uses the stable item ID. */
@@ -66,7 +78,7 @@ export function parentItems(data: unknown) {
     if (!item_id) return [];
     return [{
       item_id, label: itemLabel(item, item_id), quantity: item.quantity ?? null,
-      unit: text(item.unit), refs: itemRefs(item),
+      unit: text(item.unit), refs: itemRefs(item), ...readingChoices(item),
     }];
   });
 }
@@ -78,7 +90,9 @@ export type ItemDiff = {
 
 function amount(item: Record<string, unknown> | undefined) {
   if (!item) return "—";
-  return item.quantity == null && !text(item.unit) ? "—" : [item.quantity ?? "—", text(item.unit) || "—"].join(" ");
+  const value = item.quantity == null && !text(item.unit) ? "—" : [item.quantity ?? "—", text(item.unit) || "—"].join(" ");
+  const selected = text(record(item.selection).selected);
+  return selected ? value + " · " + selected : value;
 }
 
 /** Readable parent/child comparison. Differences are for reading, not delivery. */

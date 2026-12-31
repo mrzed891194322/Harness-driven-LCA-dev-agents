@@ -95,7 +95,20 @@
         "value": {"$ref": "#/$defs/value"},
         "actor": {"$ref": "#/$defs/text"},
         "reason": {"$ref": "#/$defs/text"},
+        "evidence_id": {"$ref": "#/$defs/evidenceID"},
         "decision": {"enum": ["proposed", "adopted", "rejected"]}
+      },
+      "additionalProperties": false
+    },
+    "evidenceID": {"type": "string", "pattern": "^E[1-9][0-9]*$"},
+    "selection": {
+      "description": "同一条目、同一基准和单位的原件读数只采用一项。selected 引用本行 evidence_id，null 表示待定。仅宿主核实的用户指定记 user。",
+      "type": "object",
+      "required": ["selected", "by", "reason"],
+      "properties": {
+        "selected": {"anyOf": [{"$ref": "#/$defs/evidenceID"}, {"type": "null"}]},
+        "by": {"enum": ["agent", "user"]},
+        "reason": {"$ref": "#/$defs/text"}
       },
       "additionalProperties": false
     },
@@ -111,6 +124,7 @@
         "reason": {"$ref": "#/$defs/text"},
         "imported_ref": {"$ref": "#/$defs/text"},
         "raw": {"$ref": "#/$defs/raw"},
+        "evidence_id": {"$ref": "#/$defs/evidenceID"},
         "correction": {"$ref": "#/$defs/correction"},
         "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
         "calculation_id": {
@@ -134,7 +148,7 @@
               "inputs": false, "formula": false
             }
           },
-          "else": {"properties": {"raw": false, "correction": false}}
+          "else": {"properties": {"raw": false, "correction": false, "evidence_id": false}}
         },
         {
           "if": {"properties": {"origin": {"const": "tool"}}},
@@ -192,6 +206,7 @@
         "unit": {"type": ["string", "null"]},
         "basis": {"$ref": "#/$defs/text"},
         "state": {"enum": ["known", "unknown", "excluded", "not_applicable"]},
+        "selection": {"$ref": "#/$defs/selection"},
         "trace": {
           "description": "每行 quantity 最多采用一条计算回执。其他试算保留在计算档案中。",
           "type": "array", "minItems": 1, "items": {"$ref": "#/$defs/trace"},

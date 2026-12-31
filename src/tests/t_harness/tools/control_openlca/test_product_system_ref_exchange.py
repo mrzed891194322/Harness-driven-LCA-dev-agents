@@ -8,6 +8,7 @@ import olca_schema
 import pytest
 
 from harness.tools.shared.control_openlca import importer as imp
+from harness.tools.shared.control_openlca.category import locked_category
 from harness.tools.shared.control_openlca.lci_inventory import _lci_semantic_errors
 
 
@@ -154,41 +155,46 @@ def test_auto_inventory_rejects_incomplete_ref_exchange():
     assert any("incomplete refExchange" in err for err in errors)
 
 
-def test_auto_put_raises_when_readback_ref_exchange_invalid(monkeypatch):
+def test_auto_put_raises_when_readback_ref_exchange_invalid():
     entity = olca_schema.ProductSystem(
         id="ps-declared",
         name="Case",
         ref_process=olca_schema.Ref(id="proc-1"),
     )
-    generated = _generated_ps()
-    generated.id = "ps-generated-temp"
+    root = olca_schema.Process(
+        id="proc-1",
+        name="P",
+        exchanges=[
+            olca_schema.Exchange(
+                internal_id=42,
+                is_input=False,
+                flow=olca_schema.Ref(
+                    id="flow-1", flow_type=olca_schema.FlowType.PRODUCT_FLOW
+                ),
+                is_quantitative_reference=True,
+                amount=1,
+                unit=olca_schema.Ref(id="kg", name="kg"),
+                flow_property=olca_schema.Ref(id="mass"),
+            )
+        ],
+    )
 
     class FakeClient:
-        def create_product_system(self, ref_process, config):
-            return SimpleNamespace(id=generated.id)
+        saved = None
 
         def get(self, model_type, entity_id):
-            if entity_id == generated.id:
-                return generated
-            if entity_id == "ps-declared":
-                # Simulate openLCA keeping empty reference flow after bad put.
-                return olca_schema.ProductSystem(
-                    id="ps-declared",
-                    name="Case",
-                    ref_exchange=olca_schema.ExchangeRef(),
-                )
-            return None
+            if entity_id == root.id:
+                return root
+            return self.saved
 
         def put(self, obj):
-            return SimpleNamespace(id=getattr(obj, "id", None))
+            assert obj.category == locked_category() and obj.id == "ps-declared"
+            assert self.saved is None
+            self.saved = olca_schema.ProductSystem.from_dict(obj.to_dict())
+            self.saved.ref_exchange = olca_schema.ExchangeRef()
+            return SimpleNamespace(id=obj.id)
 
-        def delete(self, ref):
-            return None
-
-    monkeypatch.setattr(imp, "ipc_read_scope", lambda _sec: _NullCtx())
-    monkeypatch.setattr(imp, "product_system_read_sec", lambda: 1.0)
-
-    with pytest.raises(RuntimeError, match="ref_exchange is missing or invalid"):
+    with pytest.raises(ValueError, match="ref_exchange is missing or invalid"):
         imp._put_product_system(
             FakeClient(),
             entity,
@@ -206,13 +212,5 @@ def test_auto_put_raises_when_readback_ref_exchange_invalid(monkeypatch):
                     "data": {"exchanges": []},
                 }
             ],
-            target_category="proj",
+            target_category=locked_category(),
         )
-
-
-class _NullCtx:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *args):
-        return False

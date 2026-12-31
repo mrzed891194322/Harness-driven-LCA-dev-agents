@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -37,6 +38,30 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict]:
             {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
         ],
     }
+    if task.get("baseline") and out == "foreground":
+        if not task.get("parent_draft"):
+            raise ValueError("缺少修订底稿，请重新选择正式版本。")
+        rows = task["parent_draft"]["data"]["items"]
+        metadata["selection_sources"] = {
+            row["id"]: {
+                t["evidence_id"]: {"ref": t["ref"], "raw": deepcopy(t["raw"])}
+                for t in row["trace"]
+                if "evidence_id" in t
+            }
+            for row in rows
+            if row.get("selection")
+        }
+        metadata["requested_selections"] = {
+            r["item_id"]: r["evidence_id"]
+            for r in task["plan"].get("revisions", [])
+            if r.get("evidence_id")
+        }
+        metadata["inherited_selections"] = {
+            row["id"]: row["selection"]["selected"]
+            for row in rows
+            if row.get("selection", {}).get("by") == "user"
+            and row["selection"].get("selected")
+        }
     if task["plan"].get("notes", "").strip() or any(
         s.get("notes", "").strip() for s in task.get("supplements", ())
     ):
@@ -67,6 +92,8 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict]:
     initial = task.get("restart_draft")
     if initial is None and task.get("parent_draft") is not None:
         initial = task["parent_draft"]
+    if initial is None and task.get("baseline"):
+        raise ValueError("缺少修订底稿，请重新选择正式版本。")
     if initial is None:
         initial = initial_draft(spec["schema"])
         if isinstance(initial.get("context"), dict):
@@ -160,7 +187,7 @@ class Runner:
         task["nodes"][0].pop("inputs", None)
         kept_baseline = task.get("baseline")
         kept_notes = task.get("revision_notes")
-        for field in ("restart_draft", "parent_draft", "inventory", "inherited"):
+        for field in ("restart_draft", "inventory", "inherited"):
             task.pop(field, None)
         if kept_baseline:
             task["baseline"] = kept_baseline

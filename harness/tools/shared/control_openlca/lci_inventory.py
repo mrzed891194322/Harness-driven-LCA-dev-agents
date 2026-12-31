@@ -9,11 +9,6 @@ from typing import Any
 
 import olca_schema
 
-from .protocols import OpenLcaClient
-from .readonly import (
-    category_outside_project,
-)
-
 ENTITY_IMPORT_ORDER: tuple[str, ...] = (
     "UnitGroup",
     "FlowProperty",
@@ -505,7 +500,7 @@ def _lci_semantic_errors(inventory: list[dict[str, Any]]) -> list[str]:
                 )
             ref_exchange = data.get("refExchange")
             if ref_exchange is not None:
-                # Host/importer fills reference flow from create_product_system.
+                # Host resolves the reference from the supplied process before writing.
                 # Incomplete stubs (@type/@id only) block that merge — reject them.
                 if not isinstance(ref_exchange, dict):
                     errors.append(
@@ -707,102 +702,6 @@ def _preflight_foreground_provider_reference_errors(
                     f"{item['path']}: exchanges[{index}] defaultProvider Process "
                     f"{provider_id} 既不在本批 LCI 前景过程中，也未在预检数据库 Process "
                     "描述符中找到；请改用 validate_providers_batch 核实的背景数据集"
-                )
-    return errors
-
-
-def _exchange_needs_foreground_provider_repair(
-    saved: olca_schema.Process,
-    *,
-    flow_id: str,
-    provider_id: str,
-    is_input: bool = True,
-) -> bool:
-    for exchange in list(getattr(saved, "exchanges", None) or []):
-        if getattr(exchange, "is_input", None) is not is_input:
-            continue
-        ex_flow = getattr(getattr(exchange, "flow", None), "id", None)
-        if ex_flow != flow_id:
-            continue
-        ex_provider = getattr(getattr(exchange, "default_provider", None), "id", None)
-        return ex_provider != provider_id
-    return True
-
-
-def _repair_foreground_process_providers(
-    client: OpenLcaClient,
-    inventory: list[dict[str, Any]],
-    target_category: str,
-) -> list[str]:
-    """Re-put foreground processes whose defaultProvider refs were dropped on first import."""
-    foreground_process_ids = _foreground_process_ids(inventory)
-    errors: list[str] = []
-    for item in inventory:
-        if item["entity_type"] != "Process":
-            continue
-        process_id = item["id"]
-        expected: list[tuple[str, str, bool]] = []
-        for exchange in item["data"].get("exchanges", []):
-            if not isinstance(exchange, dict):
-                continue
-            is_input = exchange.get("isInput")
-            if not isinstance(is_input, bool):
-                continue
-            flow = exchange.get("flow") or {}
-            flow_id = flow.get("@id")
-            provider_id = _exchange_provider_id(exchange)
-            if (
-                not isinstance(flow_id, str)
-                or not flow_id
-                or not provider_id
-                or provider_id not in foreground_process_ids
-            ):
-                continue
-            expected.append((flow_id, provider_id, is_input))
-        if not expected:
-            continue
-        saved = client.get(olca_schema.Process, process_id)
-        if saved is None:
-            errors.append(
-                f"前景 Process {process_id} ({item['path']}) 尚未导入，无法修复 defaultProvider"
-            )
-            continue
-        saved_category = getattr(saved, "category", None)
-        saved_category_text = (
-            saved_category if isinstance(saved_category, str) else None
-        )
-        if category_outside_project(saved_category_text, target_category):
-            errors.append(
-                f"{item['path']}: @id {process_id} 已存在且不在本项目分类，"
-                "只能在交换里引用，不能作为导入文件"
-            )
-            continue
-        needs_repair = any(
-            _exchange_needs_foreground_provider_repair(
-                saved, flow_id=flow_id, provider_id=provider_id, is_input=is_input
-            )
-            for flow_id, provider_id, is_input in expected
-        )
-        if not needs_repair:
-            continue
-        entity = _deserialize_entity(item, target_category)
-        assert isinstance(entity, olca_schema.Process)
-        client.put(entity)
-        saved_after = client.get(olca_schema.Process, process_id)
-        if saved_after is None:
-            errors.append(
-                f"修复 defaultProvider 后无法读回 Process {process_id} ({item['path']})"
-            )
-            continue
-        for flow_id, provider_id, is_input in expected:
-            if _exchange_needs_foreground_provider_repair(
-                saved_after, flow_id=flow_id, provider_id=provider_id, is_input=is_input
-            ):
-                errors.append(
-                    f"Process {process_id} ({item['name']}) 交换 flow={flow_id} "
-                    f"仍缺少 defaultProvider={provider_id}；"
-                    "openLCA 在 provider 过程不存在时静默丢弃链接，"
-                    "请确认导入顺序与 provider 修复已执行"
                 )
     return errors
 

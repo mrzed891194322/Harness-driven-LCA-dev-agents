@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
 import olca_schema
 
+from .category import locked_category, require_new, verify_identity
 from .connection import (
     build_endpoint,
     close_ipc_client,
@@ -26,7 +28,6 @@ from .lci_inventory import (
     _lci_semantic_errors,
     _plan_by_id,
     _preflight_foreground_provider_reference_errors,
-    _repair_foreground_process_providers,
     build_entity_plan,
     load_lci_inventory,
     stable_hash,
@@ -39,6 +40,8 @@ from .readonly import (
     _resolve_flow_type,
     category_outside_project,
 )
+from .system_links import prepare_system, verify_system
+from .system_model import reference as process_reference
 from .timeout_policy import ipc_read_scope, product_system_read_sec
 
 
@@ -245,11 +248,6 @@ def _build_explicit_product_system(
     *,
     target_category: str,
 ) -> tuple[olca_schema.ProductSystem, dict[str, Any]]:
-    repair_errors = _repair_foreground_process_providers(
-        client, inventory, target_category
-    )
-    if repair_errors:
-        raise ValueError("; ".join(repair_errors))
     ref_process = source_data.get("refProcess") or {}
     ref_process_id = ref_process.get("@id") if isinstance(ref_process, dict) else None
     if not isinstance(ref_process_id, str):
@@ -366,8 +364,8 @@ def _build_explicit_product_system(
     # olca-schema annotates the field as ExchangeRef. Keep the full Exchange on
     # the wire for explicit linking, including its internal_id, flow and unit.
     entity.ref_exchange = cast(olca_schema.ExchangeRef, ref_exchange)
-    if entity.target_amount is None and source_data.get("targetAmount") is not None:
-        entity.target_amount = source_data["targetAmount"]
+    if entity.target_amount is None:
+        entity.target_amount = source_data.get("targetAmount", ref_exchange.amount)
     if (
         entity.target_flow_property is None
         and getattr(ref_exchange, "flow_property", None) is not None
@@ -759,7 +757,7 @@ def _existing_outside_project_errors(
     database_records: list[dict[str, Any]],
     target_category: str,
 ) -> list[str]:
-    """Reject import files whose @id already belongs to a non-project entity."""
+    """A category match alone gives no permission to update an existing ID."""
     by_key = {
         (str(record.get("entity_type")), str(record.get("id"))): record
         for record in database_records
@@ -773,6 +771,7 @@ def _existing_outside_project_errors(
         category = record.get("category")
         category_text = category if isinstance(category, str) else None
         if not category_outside_project(category_text, target_category):
+            errors.append(f"{item['path']}: @id {item['id']} 已存在，禁止覆盖")
             continue
         errors.append(
             f"{item['path']}: @id {item['id']} 已存在且不在本项目分类，"
@@ -786,7 +785,7 @@ def _outside_project_import_refusal(
     item: dict[str, Any],
     target_category: str,
 ) -> str | None:
-    """Second door: skip put when this @id already exists outside the project."""
+    """Second door: skip put if the ID is now in use, in any category."""
     model_type = ENTITY_TYPES.get(str(item.get("entity_type")))
     entity_id = str(item.get("id") or "")
     if model_type is None or not entity_id:
@@ -804,7 +803,7 @@ def _outside_project_import_refusal(
     category = getattr(existing, "category", None)
     category_text = category if isinstance(category, str) else None
     if not category_outside_project(category_text, target_category):
-        return None
+        return f"@id {entity_id} 已存在，禁止覆盖"
     return (
         f"@id {entity_id} 已存在且不在本项目分类，"
         "只能在交换里引用，不能作为导入文件"
@@ -819,9 +818,7 @@ def _inspect_import(
     client: OpenLcaClient | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[tuple[str, OlcaDescriptor]]]:
     endpoint = build_endpoint(host, port)
-    category = target_category.strip()
-    if not category:
-        raise ValueError("target_category must not be empty")
+    category = locked_category(target_category)
     root = Path(lci_dir).resolve()
     inventory, errors = load_lci_inventory(root)
     errors.extend(_lci_semantic_errors(inventory))
@@ -885,7 +882,7 @@ def _inspect_import(
             "entity_type": item["entity_type"],
             "id": item["id"],
             "name": item["name"],
-            "action": "create_or_update",
+            "action": "create",
         }
         for item in inventory
     ]
@@ -1103,18 +1100,20 @@ def _put_product_system_explicit(
     built, build_meta = _build_explicit_product_system(
         client, entity, source_data, inventory, target_category=target_category
     )
-    built.category = target_category
+    built.category = locked_category(target_category)
+    require_new(client, built)
     ps_read = product_system_read_sec()
     with ipc_read_scope(ps_read):
         reference = client.put(built)
-    if reference is None:
-        raise RuntimeError("IPC Server did not return an entity reference")
+    if getattr(reference, "id", None) != built.id:
+        raise RuntimeError("IPC Server did not return the expected entity reference")
     with ipc_read_scope(ps_read):
         read_back = client.get(olca_schema.ProductSystem, str(getattr(built, "id", "")))
     if read_back is None:
         raise RuntimeError(
             f"IPC Server could not read back ProductSystem {getattr(built, 'id', None)}"
         )
+    verify_system(built, read_back)
     meta = {
         "linking_mode_applied": "explicit",
         "linking_mode_declared": "explicit",
@@ -1169,7 +1168,7 @@ def _put_product_system(
     inventory: list[dict[str, Any]] | None = None,
     target_category: str = "",
 ) -> tuple[object, dict[str, Any]]:
-    """Create a Product System (explicit put or openLCA auto-linking API)."""
+    """Create a categorized ProductSystem, without any temporary system."""
     linking_mode = source_data.get("linkingMode")
     if linking_mode not in {"auto", "explicit"}:
         raise ValueError("ProductSystem linkingMode must be 'auto' or 'explicit'")
@@ -1204,20 +1203,16 @@ def _put_product_system(
                 )
             use_explicit = False
             unit_block_note = (
-                "auto preferred explicit host linking but UNIT_PROCESS providers "
-                f"would truncate the supply chain: {unit_ids}; "
-                f"provider_types={provider_types}"
+                "Traversed upstream UNIT_PROCESS supply chains: "
+                f"{unit_ids}; provider_types={provider_types}"
             )
 
-    category = target_category.strip()
-    if category:
-        entity.category = category
+    category = locked_category(target_category)
+    entity.category = category
 
     if use_explicit:
         if inventory is None:
             raise ValueError("explicit ProductSystem import requires LCI inventory")
-        if not category:
-            raise ValueError("ProductSystem import requires target_category")
         reference, meta = _put_product_system_explicit(
             client,
             entity,
@@ -1243,96 +1238,28 @@ def _put_product_system(
     if not isinstance(declared_id, str) or not declared_id.strip():
         raise ValueError("ProductSystem requires a declared UUID")
 
-    prefer_defaults = source_data.get("preferDefaultProviders", True)
-    provider_linking = (
-        olca_schema.ProviderLinking.PREFER_DEFAULTS
-        if prefer_defaults is not False
-        else olca_schema.ProviderLinking.IGNORE_DEFAULTS
+    root = _read_saved_process(client, ref_process.id)
+    generated = prepare_system(
+        client, root, process_reference(client, root), category, prefer_units=False
     )
-    config = olca_schema.LinkingConfig(
-        prefer_unit_processes=False,
-        provider_linking=provider_linking,
-    )
-
-    generated_ref: object | None = None
-    generated_id: str | None = None
-    generated: olca_schema.ProductSystem | None = None
-
-    # No automatic retry: a read timeout on create/readback propagates at once so the
-    # caller's unresponsive probe can mark openLCA down instead of waiting again.
-    ps_read = product_system_read_sec()
-    with ipc_read_scope(ps_read):
-        generated_ref = client.create_product_system(ref_process, config)
-    generated_id = getattr(generated_ref, "id", None)
-    if not generated_id:
-        raise RuntimeError("IPC Server did not create an auto-linked ProductSystem")
-    with ipc_read_scope(ps_read):
-        generated = client.get(olca_schema.ProductSystem, generated_id)
-    if generated is None:
-        raise RuntimeError(
-            f"IPC Server could not read generated ProductSystem {generated_id}"
-        )
-
-    assert generated is not None
+    if set(expected_ids) - {p.id for p in generated.processes or []}:
+        raise ValueError("ProductSystem 缺少预期的前景过程")
     _apply_generated_product_system_fields(entity, generated)
-    if category:
-        entity.category = category
-    if not _product_system_ref_exchange_usable(getattr(entity, "ref_exchange", None)):
-        raise RuntimeError(
-            "auto-linked ProductSystem has no usable ref_exchange after merging "
-            "generated fields (missing internal_id/flow); refusing put"
-        )
-
-    try:
-        with ipc_read_scope(ps_read):
-            reference = client.put(entity)
-        if reference is None:
-            raise RuntimeError("IPC Server did not return an entity reference")
-    except Exception as exc:
-        if generated_ref is not None and generated_id != declared_id:
-            try:
-                client.delete(generated_ref)
-            except Exception as cleanup_exc:
-                if category and generated is not None:
-                    try:
-                        generated.category = category
-                        client.put(generated)
-                    except Exception:
-                        pass
-                raise RuntimeError(
-                    f"{exc}; additionally could not delete temporary ProductSystem "
-                    f"{generated_id}: {cleanup_exc}"
-                ) from exc
-        raise
-
-    saved_id = str(
-        getattr(entity, "id", None)
-        or getattr(reference, "id", None)
-        or declared_id
-        or ""
-    )
-    with ipc_read_scope(ps_read):
-        read_back = client.get(olca_schema.ProductSystem, saved_id)
-    if read_back is None:
-        raise RuntimeError(
-            f"IPC Server could not read back ProductSystem {saved_id} after auto put"
-        )
-    if not _product_system_ref_exchange_usable(
-        getattr(read_back, "ref_exchange", None)
+    if (
+        not entity.ref_exchange
+        or not generated.ref_exchange
+        or entity.ref_exchange.internal_id != generated.ref_exchange.internal_id
     ):
-        raise RuntimeError(
-            f"ProductSystem {saved_id} saved but ref_exchange is missing or invalid "
-            "after put (no usable reference flow); refusing silent success"
-        )
-
-    if generated_ref is not None and generated_id != getattr(reference, "id", None):
-        try:
-            client.delete(generated_ref)
-        except Exception as exc:
+        raise ValueError("ProductSystem reference exchange conflicts with the process")
+    with ipc_read_scope(product_system_read_sec()):
+        require_new(client, entity)
+        reference = client.put(entity)
+        if getattr(reference, "id", None) != declared_id:
             raise RuntimeError(
-                f"saved ProductSystem but could not delete temporary system "
-                f"{generated_id}: {exc}"
-            ) from exc
+                "IPC Server did not return the expected entity reference"
+            )
+        read_back = client.get(olca_schema.ProductSystem, declared_id)
+    verify_system(entity, read_back)
 
     auto_meta: dict[str, Any] = {
         "linking_mode_applied": "auto",
@@ -1366,13 +1293,10 @@ def _execute_import(
     output = emit or (lambda _message: None)
     plan = list(entity_plan or build_entity_plan(inventory))
     plan_lookup = _plan_by_id(plan)
-    providers_repaired = False
+    target_category = locked_category(target_category)
 
-    # No category-wide delete on fresh or resume imports: entities whose UUID is
-    # in this round's LCI are created/overwritten by client.put below; every
-    # other target-category entity is left untouched. ``resume`` and
-    # ``target_descriptors`` are kept for caller compatibility only.
-
+    # The sorted inventory puts providers first. If the server drops a link,
+    # stop immediately instead of re-putting a potentially pre-existing process.
     for item in inventory:
         plan_entry = plan_lookup.get(item["id"])
         if plan_entry and plan_entry.get("status") == "done":
@@ -1380,20 +1304,6 @@ def _execute_import(
             if on_progress is not None:
                 on_progress(records, imported, failed, deleted, errors)
             continue
-        if item["entity_type"] == "ProductSystem" and not providers_repaired:
-            repair_errors = _repair_foreground_process_providers(
-                client, inventory, target_category
-            )
-            providers_repaired = True
-            if repair_errors:
-                failed += len(repair_errors)
-                errors.extend(repair_errors)
-                for message in repair_errors:
-                    output(f"[错误] {message}")
-                if on_progress is not None:
-                    on_progress(records, imported, failed, deleted, errors)
-                return records, imported, failed, deleted, errors
-
         output(f"正在处理文件: {item['path']}...")
         transport_failed = False
         linking_meta: dict[str, Any] = {}
@@ -1402,6 +1312,8 @@ def _execute_import(
             if refusal is not None:
                 raise RuntimeError(refusal)
             entity = _deserialize_entity(item, target_category)
+            if getattr(entity, "id", None) != item["id"]:
+                raise ValueError("实体 UUID 与导入计划不符")
             if isinstance(entity, olca_schema.ProductSystem):
                 reference, linking_meta = _put_product_system(
                     client,
@@ -1411,9 +1323,25 @@ def _execute_import(
                     target_category=target_category,
                 )
             else:
+                require_new(client, entity)
                 reference = client.put(entity)
-            if reference is None:
-                raise RuntimeError("IPC Server did not return an entity reference")
+                if getattr(reference, "id", None) != item["id"]:
+                    raise RuntimeError(
+                        "IPC Server did not return the expected entity reference"
+                    )
+                actual = client.get(type(entity), item["id"])
+                verify_identity(entity, actual)
+                if isinstance(entity, olca_schema.Process):
+
+                    def providers(process):
+                        return Counter(
+                            (e.flow.id, bool(e.is_input), e.default_provider.id)
+                            for e in process.exchanges or []
+                            if e.default_provider
+                        )
+
+                    if providers(entity) != providers(actual):
+                        raise ValueError("前景过程回读的默认供方不符，已停止导入")
             imported += 1
             returned_id = getattr(reference, "id", None) or item["id"]
             if plan_entry is not None:
@@ -1430,7 +1358,7 @@ def _execute_import(
                     "name": item["name"],
                     "content_hash": item.get("sha256", ""),
                     "entity_status": "done",
-                    "action": "create_or_update",
+                    "action": "create",
                     "status": "success",
                     "error": None,
                     **linking_meta,
@@ -1466,24 +1394,13 @@ def _execute_import(
                     "name": item["name"],
                     "content_hash": item.get("sha256", ""),
                     "entity_status": entity_status,
-                    "action": "create_or_update",
+                    "action": "create",
                     "status": "failed",
                     "error": str(exc),
                 }
             )
         if on_progress is not None:
             on_progress(records, imported, failed, deleted, errors)
-        if transport_failed:
-            return records, imported, failed, deleted, errors
-    if not providers_repaired and any(
-        item["entity_type"] == "Process" for item in inventory
-    ):
-        repair_errors = _repair_foreground_process_providers(
-            client, inventory, target_category
-        )
-        if repair_errors:
-            failed += len(repair_errors)
-            errors.extend(repair_errors)
-            for message in repair_errors:
-                output(f"[错误] {message}")
+        if failed:
+            break
     return records, imported, failed, deleted, errors

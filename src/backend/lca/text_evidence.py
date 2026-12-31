@@ -155,6 +155,7 @@ def _contains(
     *,
     direct_model: bool = False,
     percentage: bool = False,
+    same_basis: bool = False,
 ) -> bool:
     raw = str(claimed).strip()
     if not raw:
@@ -188,7 +189,8 @@ def _contains(
             if actual != number:
                 continue
             conflict = evidence_units.conflict(
-                block, match.end(), unit, result_unit, direct_model=direct_model
+                block, match.end(), unit, result_unit,
+                direct_model=direct_model, same_basis=same_basis,
             )
             if not conflict:
                 return True
@@ -297,6 +299,7 @@ def check_lines(
                     claim.result_unit,
                     direct_model=direct_model,
                     percentage=claim.percentage,
+                    same_basis=claim.same_basis,
                 ):
                     continue
                 msg = (

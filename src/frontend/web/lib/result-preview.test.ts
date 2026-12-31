@@ -267,3 +267,18 @@ test("covered subtotal cannot masquerade as full metric, including zero", () => 
   assert.equal(metricSummary({ metric: { total: v, unallocated: v } })?.remainder, "0 kg");
   assert.equal(metricSummary({}), null);
 });
+
+test("the selected source and alternatives stay visible even when readings agree", () => {
+  const study = (selected: string | null) => ({ data: { items: [
+    { id: "water", quantity: 0, unit: "kg", selection: { by: "user", selected, reason: "measured" },
+      trace: [{ evidence_id: "E1", ref: "file#L1", raw: { value: 0, unit: "kg" } },
+              { evidence_id: "E2", ref: "file#L2", raw: { value: 0, unit: "kg" } }] }
+  ] } });
+  const row = parentItems(study("E1"))[0];
+  assert.equal(row.choices[1].amount, "0 kg");
+  assert.equal(row.choices[1].ref, "file#L2");
+  assert.equal(row.selected, "E1");
+  assert.equal(row.by, "user");
+  assert.equal(parentItems(study(null))[0].selected, "");
+  assert.equal(itemDiffs(study("E1"), study("E2"))[0].after, "0 kg · E2");
+});

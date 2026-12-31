@@ -353,7 +353,7 @@ def plan(control, items):
     schema = spec["schema"].copy()
     schema.pop("allOf", None)
     draft = dict(doc, data={"items": rows})
-    issues = validate(draft, schema, metadata)
+    issues = validate(draft, schema, metadata, draft=True)
     if not issues and any("calculation_id" in entry for entry in items):
         records = {}
         folder = calculations.directory(control.project, spec["run_id"])

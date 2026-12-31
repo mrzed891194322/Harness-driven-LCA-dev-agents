@@ -15,7 +15,7 @@
 
 - 每个节点独立注册计划和 Agent。旧任务和个人旧计划仍可读取。暂不配置跨节点串联。
 - 数据结构归 Schema。角色要求写入任务提示，研究口径归计划。协作许可归节点，权限由工具接口独立检查。原始材料随项目按需绑定。
-- 研究入口为 [foreground@5](ARTIFACTS.md#清单行与映射)、[model@1](ARTIFACTS.md#建模与基准计算) 与 impact_analysis@1。旧定义用于历史计划与个人模板。前景清单可从已有项目的父版修订，面板入口已开放。
+- 研究入口为 [foreground@5](ARTIFACTS.md#清单行与映射)、[model@1](ARTIFACTS.md#建模与基准计算) 与 impact_analysis@1。旧定义用于历史计划与个人模板。前景清单和建模成果可从已有项目的父版修订，面板入口已开放。
 - 本版暂不提供整条自动化 LCA 流水线。每个自定义节点声明一个输出类型。新增主稿类型前先考虑能否通过情景和稳定的行 ID 表达。
 
 [节点与协作](WORKFLOW_DESIGN.md) · [文件与版本](ARTIFACTS.md) · [MCP](MCP_TOOLS.md) · [会话](PI_SESSION_INJECTION.md)

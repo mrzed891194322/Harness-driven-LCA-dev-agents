@@ -5,8 +5,8 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { calculationCounts, itemDiffs, mappingPreview, metricSummary, modelPreview, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
-import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, reviseHref, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
+import { calculationCounts, itemDiffs, mappingPreview, metricSummary, modelPreview, readingChoices, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
+import { canRevise, canResume, localTime, REVISION_LOCKED, revisionLockMessage, reviseHref, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
 
@@ -45,13 +45,24 @@ function AccountingCell({ decision }: { decision: Mapping["rows"][number] }) {
   </div>;
 }
 
-function InventoryTable({ data, mapping, model }: {
+function InventoryTable({ data, mapping, model, historyPath, version }: {
+  historyPath: string; version?: Version;
   data: DocumentState["data"]; mapping?: Mapping; model: ReturnType<typeof modelPreview>;
 }) {
   const t = useText();
   const [limit, setLimit] = useState(50);
   const items = (data.data as { items?: unknown } | null)?.items;
   if (!Array.isArray(items) || !items.length) return null;
+  const originals = new Map(version?.metadata?.sources?.map(s => [s.id, s.name]));
+  function evidence(ref: string) {
+    const [id] = ref.split("#", 1);
+    const name = originals.get(id);
+    if (!name) return <small>{ref}</small>;
+    return <small>
+      <a href={"/api/lca/" + historyPath + "/sources/" + encodeURIComponent(id)} download
+        title={t("下载该版本的原件", "Download this version’s original file")}>{name}</a> · {ref}
+    </small>;
+  }
   const states: Record<string, string> = {
     known: t("已知", "Known"), unknown: t("未知", "Unknown"), not_applicable: t("不适用", "Not applicable"),
     matched: t("已匹配", "Matched"), proxy: t("代理过程", "Proxy"), pending: t("待核对", "Pending"),
@@ -67,13 +78,23 @@ function InventoryTable({ data, mapping, model }: {
       </tr></thead>
       <tbody>{items.slice(0, limit).map((item, index) => {
         const row = resultRow(item);
+        const readings = readingChoices(item);
         const decision = mapping?.rows[index];
         const actual = model?.readback(item);
         return <tr key={index}>
           <td>{model && <div>{String(item?.process ?? "—")}</div>}{String(item?.id ?? index + 1)}</td>
-          <td>{row.flow}{row.refs.map(ref => <div key={ref}><small>{ref}</small></div>)}</td>
+          <td>{row.flow}{row.refs.filter(ref => !readings.choices.some(c => c.ref === ref)).map(ref => <div key={ref}>{evidence(ref)}</div>)}</td>
           <td>
             {row.amount !== "—" || !row.selected ? <div>{row.amount}</div> : null}
+            {readings.choices.length > 0 && <details>
+              <summary>{readings.selected
+                ? t("采用", "Selected") + " " + readings.selected + " · " + (readings.by === "user" ? t("用户指定", "User") : t("智能体选择", "Agent"))
+                : t("待定", "Pending")} · {t("查看全部来源", "All sources")} ({readings.choices.length})</summary>
+              {readings.choices.map(c => <div key={c.id}>
+                <strong>{c.id === readings.selected ? "✓ " : ""}{c.id}</strong> · {c.amount} · {evidence(c.ref)}
+              </div>)}
+              {readings.reason && <p>{readings.reason}</p>}
+            </details>}
             {row.provider && <div>{row.provider}</div>}
             {row.selected && <small>{row.selected}</small>}
           </td>
@@ -285,7 +306,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
       </div>}
       {version && <Reviews version={version}/>}
       {version && <CalculationReceipts version={version}/>}
-      <InventoryTable data={doc.data} mapping={mapping} model={model}/>
+      <InventoryTable data={doc.data} mapping={mapping} model={model} historyPath={historyPath} version={version}/>
       <RecordTables data={doc.data}/>
       {version?.parent && <section className="lca-stack">
         <strong>{t("相对父版的差异", "Changes from parent")} · {version.parent}</strong>
@@ -349,7 +370,7 @@ function Documents({ catalog, project, setHold }: { catalog: Catalog; project: P
       <strong>{t("正式版本", "Saved versions")} · {versions.length}</strong>
       {versions.map(v => <button className="lca-version" key={v.version} disabled={dirty} aria-pressed={v.version === version?.version}
         onClick={() => setVersion(v.version)}>{v.version}<small>{localTime(v.created_at)}</small></button>)}
-      {version && flow && (REVISION_LOCKED ? <>
+      {version && flow && canRevise(output) && (REVISION_LOCKED ? <>
         <button type="button" disabled title={revisionLockMessage(t)}>{t("从此版修订", "Revise this version")}</button>
         <small>{revisionLockMessage(t)}</small>
       </> : <Link href={reviseHref(project.project_id, flow.id, version.version)}>{t("从此版修订", "Revise this version")} →</Link>)}

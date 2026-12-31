@@ -30,10 +30,10 @@ class _Client:
 
     def __init__(self) -> None:
         self.deleted: list[str] = []
+        self.saved = {}
         self.puts: list[str] = []
         self.descriptors = {
             olca_schema.Flow: [
-                _Desc(LFP_FLOW, "LFP flow", CAT),
                 _Desc("sal-f1", "salbutamol flow", CAT),
                 _Desc("bg-1", "background flow", "ecoinvent"),
             ],
@@ -45,9 +45,11 @@ class _Client:
         return list(self.descriptors.get(model_type, []))
 
     def get(self, model_type, entity_id):
-        return None
+        return self.saved.get(entity_id)
 
     def put(self, entity):
+        assert entity.category == CAT
+        self.saved[entity.id] = entity
         self.puts.append(entity.id)
         return SimpleNamespace(id=entity.id)
 
@@ -85,20 +87,21 @@ def test_preflight_lists_other_project_entities_as_retained(tmp_path):
 
 
 def test_preflight_hash_still_covers_full_target_category(tmp_path):
-    result, _, targets = imp._inspect_import("127.0.0.1", 1, _lci(tmp_path), CAT, _Client())
+    result, _, targets = imp._inspect_import(
+        "127.0.0.1", 1, _lci(tmp_path), CAT, _Client()
+    )
     legacy_scope = sorted(
-        (
-            {**imp._descriptor_record(t, d), "action": "delete"}
-            for t, d in targets
-        ),
+        ({**imp._descriptor_record(t, d), "action": "delete"} for t, d in targets),
         key=lambda item: (item["entity_type"], str(item["id"] or "")),
     )
-    assert len(legacy_scope) == 4  # includes the LFP flow that is in this LCI
+    assert len(legacy_scope) == 3
     assert result["target_scope_fingerprint"] == stable_hash(legacy_scope)
 
 
 def test_fresh_import_does_not_delete_other_project_entities(tmp_path):
-    _, inventory, targets = imp._inspect_import("127.0.0.1", 1, _lci(tmp_path), CAT, _Client())
+    _, inventory, targets = imp._inspect_import(
+        "127.0.0.1", 1, _lci(tmp_path), CAT, _Client()
+    )
     client = _Client()
     _, imported, failed, deleted, errors = imp._execute_import(
         client, inventory, targets, CAT
@@ -109,8 +112,28 @@ def test_fresh_import_does_not_delete_other_project_entities(tmp_path):
 
 
 def test_resume_import_does_not_delete_other_project_entities(tmp_path):
-    _, inventory, targets = imp._inspect_import("127.0.0.1", 1, _lci(tmp_path), CAT, _Client())
+    _, inventory, targets = imp._inspect_import(
+        "127.0.0.1", 1, _lci(tmp_path), CAT, _Client()
+    )
     client = _Client()
     imp._execute_import(client, inventory, targets, CAT, resume=True)
     assert client.deleted == []
     assert client.puts == [LFP_FLOW]
+
+
+def test_preflight_and_import_reject_existing_id_in_any_category(tmp_path):
+    root = _lci(tmp_path)
+    for category in (CAT, CAT + "/sub", "background", None):
+        client = _Client()
+        existing = _Desc(LFP_FLOW, "prior", category)
+        client.descriptors[olca_schema.Flow].append(existing)
+        client.saved[LFP_FLOW] = existing
+        result, inventory, targets = imp._inspect_import(
+            "offline", 1, root, CAT, client
+        )
+        assert not result["ok"] and result["errors"]
+        _, imported, failed, deleted, errors = imp._execute_import(
+            client, inventory, targets, CAT
+        )
+        assert errors and failed == 1 and imported == deleted == 0
+        assert not client.puts and not client.deleted

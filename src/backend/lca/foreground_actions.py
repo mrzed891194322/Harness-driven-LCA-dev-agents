@@ -1,9 +1,10 @@
-"""Narrow foreground@5 write actions. Each action has one shape and required fields."""
+"""Narrow foreground@5 write actions, each validated before committing the draft."""
 
 from __future__ import annotations
 
 import re
 from copy import deepcopy
+from typing import Never
 
 from harness.tools.calculation.main import (
     CalculationError,
@@ -12,7 +13,13 @@ from harness.tools.calculation.main import (
     _quantity,
 )
 
-from . import calculations, cell_evidence, schema_fields, text_evidence
+from . import (
+    calculations,
+    cell_evidence,
+    foreground_selection,
+    schema_fields,
+    text_evidence,
+)
 from .definitions import validate
 from .foreground_edit import _EXCHANGES, _fill, _source
 
@@ -349,16 +356,29 @@ def descriptors(control_spec, *, receipts=False):
             ),
         ),
         "correct_item": (
-            "为已登记行追加独立更正。原值保留。",
+            "同基准同单位，传 ref、value、decision 追加读数，或传 selected 改选已有编号。",
             _object(
                 {
                     "item_id": _TEXT,
                     "ref": {**_TEXT, "description": _REF_HELP},
                     "value": {"type": "number"},
                     "reason": _TEXT,
-                    "decision": {"enum": ["proposed", "adopted", "rejected"]},
-                }
-            ),
+                    "decision": {
+                        "enum": ["candidate", "select", "pending", "proposed", "adopted", "rejected"],
+                        "description": "候选用 candidate 保持原选择、select 采用新值、pending 待定。勘误用 proposed、adopted 或 rejected。",
+                    },
+                    "selected": {
+                        "type": ["string", "null"],
+                        "pattern": "^E[1-9][0-9]*$",
+                        "description": "采用本行已有编号，如 E2。待定填 null。",
+                    },
+                },
+                required=["item_id", "reason"],
+            ) | {
+                "if": {"required": ["selected"]},
+                "then": {"properties": {"ref": False, "value": False, "decision": False}},
+                "else": {"required": ["ref", "value", "decision"]},
+            },
         ),
         "remove_item": (
             "删除未被其他行引用的草稿行。",
@@ -434,7 +454,7 @@ def _classify_exchange(exchange):
     return kind, direction
 
 
-def _row_error(index, item_id, message):
+def _row_error(index, item_id, message) -> Never:
     label = f"rows[{index}]"
     if item_id:
         label += f" (id={item_id})"
@@ -560,7 +580,7 @@ def _derived_ref(control, aliases, ref):
     return f"{sid}#{locator}"
 
 
-def _resolved_inputs(entry):
+def _resolved_inputs(control, aliases, entry):
     resolved = []
     names = set()
     for index, item in enumerate(entry["inputs"]):
@@ -569,6 +589,8 @@ def _resolved_inputs(entry):
         if name in names:
             raise ValueError(f"inputs[{index}] 违反约束：变量名 {name} 重复。")
         names.add(name)
+        if "ref" in current:
+            current["ref"] = _derived_ref(control, aliases, current["ref"])
         if "observation" in current and "item_id" in current:
             raise ValueError(
                 f"inputs[{index}] 违反约束：同行原始读数用 observation，跨行引用用 item_id，不能同时填写。"
@@ -585,7 +607,9 @@ def _check_formula(formula, inputs, quantity):
         except CalculationError as exc:
             raise ValueError(f"inputs 违反约束：{exc}") from exc
     try:
-        value, _named = _evaluate(formula.strip(), variables)
+        value, named = _evaluate(formula.strip(), variables)
+        if inputs and not named:
+            raise ValueError("formula 未使用 inputs，请用变量名列式。")
         expected = _quantity(value)
     except ZeroDivisionError:
         raise ValueError("formula 违反约束：分母为零，请检查输入值。") from None
@@ -597,7 +621,7 @@ def _check_formula(formula, inputs, quantity):
 
 def _prepare_derived_row(control, aliases, entry, *, role):
     plan = _plan(control)
-    inputs = _resolved_inputs(entry)
+    inputs = _resolved_inputs(control, aliases, entry)
     _check_formula(entry["formula"], inputs, entry["quantity"])
     row = {
         "id": entry["id"],
@@ -673,7 +697,7 @@ def _check_draft(control, doc, rows, submitted, *, receipts=False):
     schema = control.spec["schema"].copy()
     schema.pop("allOf", None)
     draft = dict(doc, data={"items": rows})
-    issues = validate(draft, schema, control.spec["metadata"])
+    issues = validate(draft, schema, control.spec["metadata"], draft=True)
     if not issues and receipts:
         records = {}
         folder = calculations.directory(control.project, control.spec["run_id"])
@@ -880,7 +904,7 @@ def _adopt(control, name, args):
 
 
 def _add_derived(control, name, args):
-    current = _require_revision(control)
+    _require_revision(control)
     aliases = _aliases(control)
     role = {
         "add_derived_flow": "flow",
@@ -901,53 +925,26 @@ def _correct_item(control, args):
     if index is None:
         raise ValueError(f"item_id 违反约束：清单中没有 id={item_id}。")
     row = deepcopy(rows[index])
-    source = next((t for t in row["trace"] if t.get("origin") == "source"), None)
-    if not source or "raw" not in source:
-        raise ValueError(f"item_id (id={item_id}) 违反约束：该行没有可更正的原件读数。")
-    original_ref = source["ref"]
-    original_value = source["raw"]["value"]
-    submitted_ref = args["ref"]
-    sid, _, locator = submitted_ref.partition("#")
-    resolved = aliases.get(sid, sid)
-    submitted_full = f"{resolved}#{locator.strip()}"
-    if submitted_full == original_ref and args["value"] == original_value:
-        raise ValueError(
-            f"item_id (id={item_id}) 违反约束：更正出处和数值与原值相同。"
-        )
-    reason = args["reason"]
-    if not isinstance(reason, str) or not reason.strip():
-        raise ValueError("reason 违反约束：真实更正须填写非空 reason。")
-    unit = source["raw"].get("unit") or row.get("unit")
-    corrected = _source(
-        control, aliases, args["ref"], "correction_value", args["value"], unit
-    )
-    source["correction"] = dict(
-        value=args["value"],
-        actor=control.actor,
-        reason=reason,
-        decision=args["decision"],
-    )
-    row["trace"] = [
-        source if trace.get("origin") == "source" and trace.get("fields") == ["quantity"]
-        else trace
-        for trace in row["trace"]
-        if not (
-            trace.get("origin") == "source"
-            and trace.get("fields") == ["correction_value"]
-        )
-    ]
-    row["trace"].append(corrected)
-    if args["decision"] == "adopted":
-        row["quantity"] = args["value"]
+    new = None
+    if "selected" not in args:
+        new = _source(control, aliases, args["ref"], "quantity", args["value"], row["unit"])
+    foreground_selection.choose(row, args, new, control.spec["metadata"])
     patch = [dict(op="replace", path=f"/data/items/{index}", value=row)]
     updated_rows = [*rows[:index], row, *rows[index + 1 :]]
     _check_draft(control, current["data"], updated_rows, [row])
-    return _commit(control, patch, item_id=item_id)
+    reply = _commit(control, patch, item_id=item_id)
+    if new:
+        reply["evidence_id"] = new["evidence_id"]
+    reply["selected"] = row["selection"]["selected"]
+    return reply
 
 
 def _remove_item(control, args):
     current = _require_revision(control)
     item_id = args["item_id"]
+    metadata = control.spec["metadata"]
+    if item_id in foreground_selection.user_choices(metadata) or item_id in metadata.get("selection_sources", {}):
+        raise ValueError("请保留父版的候选读数，通过 selected 改选。")
     rows = current["data"]["data"]["items"]
     if not any(row["id"] == item_id for row in rows):
         raise ValueError(f"item_id 违反约束：清单中没有 id={item_id}。")

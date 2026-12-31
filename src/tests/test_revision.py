@@ -219,3 +219,20 @@ def test_revision_restart_reloads_the_saved_draft_and_notes(root):
         ][0]["quantity"]
         == 21
     )
+
+
+def test_version_source_links_are_bound_to_id_and_original_bytes(root):
+    api, sid, version = _deliver_parent(root)
+    other = upload(api, b"21 kg sludge", "table.txt")
+    prefix = URL + f"/history/foreground/{version}/sources/"
+    r = api.get(prefix + sid)
+    assert r.status_code == 200 and r.content == b"20 kg sludge"
+    assert r.headers["content-disposition"].startswith("attachment")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert api.get(prefix + other).status_code == 404
+    assert api.get(prefix + "missing").status_code == 404
+    assert api.get(URL + f"/history/model/{version}/sources/{sid}").status_code == 400
+    folder = root / ".local/projects/case/sources" / sid
+    (folder / "raw").chmod(0o600)
+    (folder / "raw").write_bytes(b"edited")
+    assert api.get(prefix + sid).status_code == 400

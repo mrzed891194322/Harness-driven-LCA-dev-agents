@@ -110,15 +110,9 @@ def ipc_tool(name):
 mcp = MCPServer(
     "openLCA-Control",
     instructions=(
-        "Independent access to the openLCA IPC Server configured "
-        "with OPENLCA_IPC_HOST and OPENLCA_IPC_PORT. import_lci and cleanup_output "
-        "are destructive; import_lci requires matching preflight scope (run, endpoint, "
-        "category, lci_dir). Same-run LCI rework may change file content and "
-        "overwrites entities in this LCI by UUID; other entities in the target category are never "
-        "deleted and are listed read-only by preflight_import_lci as retained_project_entities; "
-        "import_lci(resume_operation_id=...) skips unchanged entities. "
-        "Long-running tools accept optional timeout_sec (300-7200) for IPC session "
-        "budget and per-request HTTP reads; do not wrap tools in shell timeout."
+        "Use the configured openLCA IPC server. Imports require matching preflight "
+        "and fresh IDs. Existing objects are read-only. Cleanup is preview-only. "
+        "Long-running tools accept timeout_sec (300-7200)."
     ),
 )
 
@@ -338,7 +332,7 @@ def get_flow_providers(
     description=(
         "Read and validate the supplied LCI directory, "
         "inspect the active database and target category, and list "
-        "the entities to create/overwrite plus retained_project_entities (target-category "
+        "the new entities plus retained_project_entities (target-category "
         "entities in the database that are not in this LCI; informational only, never "
         "deleted). This tool performs no database writes. "
         "lci_dir must be readable by the caller and operation_dir must be inside the "
@@ -371,16 +365,9 @@ def preflight_import_lci(
 
 @mcp.tool(
     description=(
-        "Import the supplied LCI directory after rerunning preflight. Pass the same "
-        "lci_dir, operation_dir and scope_id as preflight_import_lci, its preflight_id, "
-        "and a stable request_id. A timeout is not a cancellation: read "
-        "get_import_operation before any retry, never blindly re-import. Preflight scope "
-        "(run, endpoint, category, lci_dir) must match; LCI file content may "
-        "change within the same run and updates entities by UUID in the target category. "
-        "Import never deletes other entities in the target category. "
-        "Use resume_operation_id after partial_failure; resume skips unchanged entities. "
-        "Optional timeout_sec (300-7200) extends the IPC session budget; do not wrap "
-        "this tool in shell timeout."
+        "Create new LCI objects in the project category. Use fresh UUIDs and "
+        "the same lci_dir, operation_dir, scope_id and preflight_id as preflight_import_lci. "
+        "Use a stable request_id. Check get_import_operation after a timeout."
     ),
     annotations=DESTRUCTIVE_ANNOTATIONS,
     structured_output=True,
@@ -496,12 +483,10 @@ def calculate_product_system(
 
 @mcp.tool(
     description=(
-        "Preview or delete ProductSystem, Process, and Flow entities under the "
-        "configured project category. Use confirm=false to list scope only; "
-        "confirm=true executes deletion. Optional timeout_sec (300-7200) sets the IPC "
-        "session budget."
+        "Preview project-category systems, processes and flows. Leave confirm=false. "
+        "Deletion is disabled."
     ),
-    annotations=DESTRUCTIVE_ANNOTATIONS,
+    annotations=READ_ONLY_ANNOTATIONS,
     structured_output=True,
 )
 @ipc_tool("cleanup_output")
@@ -515,12 +500,7 @@ def cleanup_output(
         return {
             "status": "failed",
             "errors": [
-                {
-                    "message": (
-                        "cleanup_output(confirm=true) is host-only; "
-                        "agents must use confirm=false preview"
-                    )
-                }
+                {"message": "Deletion is disabled. Use confirm=false to preview."}
             ],
         }
     host, port = _endpoint_config()

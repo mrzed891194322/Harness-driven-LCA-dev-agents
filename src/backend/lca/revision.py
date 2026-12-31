@@ -11,7 +11,7 @@ from .storage import Project, load_json, safe_id
 KIND = "revision_notes"
 NAME = "条目-用户意见.md"
 PROMPT_PREFIX = "条目修订说明："
-REVISABLE = {"foreground"}
+REVISABLE = {"foreground", "model"}
 
 
 def is_generated(info: dict) -> bool:
@@ -31,7 +31,12 @@ def parent_manifest(p: Project, key: str, version: str) -> dict:
         data = p.version(key, version)
     except FileNotFoundError:
         raise ValueError("找不到可用的父版。请确认项目、节点和正式版本。") from None
-    if manifest.get("version") != version or manifest.get("key") != key:
+    if (
+        manifest.get("version") != version
+        or manifest.get("key") != key
+        or not manifest.get("accepted")
+        or manifest.get("checkpoint")
+    ):
         raise ValueError("父版记录不完整。请另选正式版本。")
     return {"data": data, "manifest": manifest}
 
@@ -46,10 +51,22 @@ def item_rows(data: dict, schema: dict) -> list[dict]:
         if not isinstance(item_id, str) or not item_id.strip():
             continue
         refs = []
+        choices = []
         for trace in row.get("trace") or []:
             ref = trace.get("ref") if isinstance(trace, dict) else None
             if isinstance(ref, str) and ref.strip():
-                refs.append(ref)
+                if trace.get("origin") != "tool":
+                    refs.append(ref)
+                if eid := trace.get("evidence_id"):
+                    raw = trace.get("raw", {})
+                    choices.append(
+                        {
+                            "id": eid,
+                            "ref": ref,
+                            "value": raw.get("value"),
+                            "unit": raw.get("unit"),
+                        }
+                    )
         quantity = row.get("quantity")
         unit = row.get("unit")
         rows.append(
@@ -59,9 +76,83 @@ def item_rows(data: dict, schema: dict) -> list[dict]:
                 "quantity": quantity,
                 "unit": unit if isinstance(unit, str) else "",
                 "refs": list(dict.fromkeys(refs)),
+                **(
+                    {"choices": choices, "selection": row.get("selection")}
+                    if choices
+                    else {}
+                ),
             }
         )
     return rows
+
+
+def referenced_sources(parent: dict) -> set[str]:
+    """Return source IDs from evidence fields only, without opening unselected files."""
+
+    def walk(value, field=""):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield from walk(child, key)
+        elif isinstance(value, list):
+            for child in value:
+                yield from walk(child, field)
+        elif isinstance(value, str) and field in ("ref", "evidence") and "#" in value:
+            yield value.partition("#")[0]
+
+    return set(walk(parent["data"])) | set(walk(parent_receipts(parent["manifest"])))
+
+
+def editable_model(data: dict, fields: dict) -> dict:
+    """Restore study inputs only. Previous database objects may no longer exist."""
+    from .mapping_actions import _sync_gaps
+    from .model_contract import RESULT_FIELDS
+
+    draft = deepcopy({k: v for k, v in data.items() if k not in RESULT_FIELDS})
+    draft["context"] = {**fields, "database_status": "unknown"}
+    rows = draft["data"]["items"]
+    for row in rows:
+        for key in ("selected", "conversion", "adoption"):
+            row.pop(key, None)
+        row["candidates"] = []
+        row["trace"] = [
+            t
+            for t in row["trace"]
+            if t["origin"] != "tool" and "conversion.quantity" not in t["fields"]
+        ]
+        if row["state"] in ("matched", "proxy", "unmatched"):
+            row.update(state="pending", reason="请按本轮数据库核对供方")
+    _sync_gaps(draft, rows, {})
+    if draft["gaps"] and rows:
+        draft["coverage"] = "partial"
+    return draft
+
+
+def _model_hints(data: dict) -> list[str]:
+    groups = {}
+    for row in data["data"]["items"]:
+        for candidate in row["candidates"]:
+            if candidate["id"] == row.get("selected"):
+                key = (
+                    candidate["id"],
+                    candidate["name"],
+                    candidate.get("flow_id", ""),
+                    row["state"],
+                    row["unit"],
+                    row.get("exchange", "external"),
+                )
+                groups.setdefault(key, []).append(row["id"])
+    lines = [
+        "## 建模修订",
+        "",
+        "已载入工序、连接、用量与原始依据。修改用量用 mapping.record，沿用行 ID 并传 replace=true。",
+        "下列旧供方只供定位。用 openlca.inspect_provider 核对当前过程和参考流。计量和边界一致的多行可用 mapping.select 的 ids 一起选定。核对后新建模型。",
+        "",
+    ]
+    for (pid, name, flow_id, state, unit, kind), ids in groups.items():
+        lines.append(
+            f"- {', '.join(ids)} · {state} · {unit} · {kind} · {name} · process_id={pid} · flow_id={flow_id}"
+        )
+    return lines + [""]
 
 
 def _text(value) -> str:
@@ -86,7 +177,7 @@ def build(
         "# 条目-用户意见",
         "",
         "本文件记录研究者对父版条目的修改要求。它是任务说明，不是原始研究证据。",
-        "请按稳定条目 ID 定位。界面重排后仍以 ID 为准。如何改稿、是否重算下游、如何保留用户点名留下的内容，由你根据本稿和资料自行决定。",
+        "按稳定条目 ID 定位，保留用户指定的来源，检查改动涉及的其他用量。不确定时保留缺口。",
         "",
         f"- 项目 ID：`{project_id}`",
         f"- 输出：`{output}`",
@@ -98,7 +189,7 @@ def build(
     if source_ids:
         lines.extend(
             [
-                "## 本轮补充资料",
+                "## 本轮资料",
                 "",
                 *[f"- `{sid}`" for sid in source_ids],
                 "",
@@ -111,9 +202,14 @@ def build(
         lines.append("")
     for item in revisions:
         row = catalog[item["item_id"]]
-        amount = " ".join(
-            part for part in (_text(row["quantity"]), row["unit"]) if part and part != "—"
-        ) or "—"
+        amount = (
+            " ".join(
+                part
+                for part in (_text(row["quantity"]), row["unit"])
+                if part and part != "—"
+            )
+            or "—"
+        )
         refs = "；".join(row["refs"]) if row["refs"] else "—"
         lines.extend(
             [
@@ -121,10 +217,23 @@ def build(
                 "",
                 f"- 原值：{amount}",
                 f"- 原出处：{refs}",
+                *[
+                    f"- {c['id']} · {c.get('value')} {c.get('unit', '')} · {c['ref']}"
+                    for c in row.get("choices", [])
+                ],
+                *(
+                    [
+                        f"- 用户指定采用 {item['evidence_id']}。用 schema.correct_item 传 item_id、selected 和 reason。"
+                    ]
+                    if item.get("evidence_id")
+                    else []
+                ),
                 f"- 用户要求：{item['request'].strip()}",
                 "",
             ]
         )
+    if data.get("type") == "model@1":
+        lines.extend(_model_hints(data))
     content = "\n".join(lines).rstrip() + "\n"
     raw = content.encode("utf-8")
     sha = hashlib.sha256(raw).hexdigest()

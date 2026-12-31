@@ -20,7 +20,8 @@ from .storage import Project, load_json, safe_id
 class ItemRevision(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     item_id: str = Field(min_length=1)
-    request: str = Field(min_length=1)
+    request: str = ""
+    evidence_id: str | None = Field(default=None, min_length=1)
 
 
 class Plan(BaseModel):
@@ -51,7 +52,9 @@ class Plan(BaseModel):
         mode = data.get("mode", "new")
         base = data.get("base") or ""
         if mode == "new" and (base or data.get("revisions")):
-            raise ValueError("普通新建不能绑定父版或条目意见。请改用修订，或去掉这些字段。")
+            raise ValueError(
+                "普通新建不能绑定父版或条目意见。请改用修订，或去掉这些字段。"
+            )
         if mode == "revise" and not str(base).strip():
             raise ValueError("修订须选定父版。请保留原版本，另行选择资料新建任务。")
         if mode not in ("new", "revise"):
@@ -238,6 +241,26 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     flow = cat.plans[plan.workflow]
     target = cat.nodes[flow.target]
     output = target.output
+    parent = None
+    previous_sources = {}
+    if plan.mode == "revise":
+        if output not in revision.REVISABLE:
+            raise ValueError("当前仅开放前景清单和建模的修订。")
+        parent = revision.parent_manifest(p, output, plan.base)
+        schema = cat.schemas[output]
+        expected = schema.get("properties", {}).get("type", {}).get("const")
+        if expected and parent["data"].get("type") != expected:
+            raise ValueError("父版结构与当前节点不一致，不能直接修订。")
+        metadata = parent["manifest"].get("metadata", {})
+        previous_sources = {
+            item["id"]: item["sha256"] for item in metadata.get("sources", [])
+        }
+        old_fields = metadata.get("plan_fields", {})
+        fields = {f.id: old_fields[f.id] for f in flow.fields if f.id in old_fields}
+        updates: dict = {"fields": {**fields, **plan.fields}}
+        if "source_ids" not in plan.model_fields_set:
+            updates["source_ids"] = list(previous_sources)
+        plan = plan.model_copy(update=updates)
     if set(plan.fields) - {f.id for f in flow.fields}:
         raise ValueError("计划含其他节点的字段，请刷新预览")
     for field in flow.fields:
@@ -271,20 +294,32 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             )
         )
         plan = plan.model_copy(update={"source_ids": source_ids})
-    sources = [source_for(p, s) for s in source_ids]
+    if parent:
+        missing = (revision.referenced_sources(parent) & previous_sources.keys()) - set(
+            source_ids
+        )
+        if missing:
+            raise ValueError("请勾选父版仍在引用的资料：" + "、".join(sorted(missing)))
+    sources = []
+    for sid in source_ids:
+        try:
+            sources.append(source_for(p, sid))
+        except FileNotFoundError:
+            if sid in previous_sources:
+                raise ValueError(f"父版原件 {sid} 缺失，请核对项目档案。") from None
+            raise
     if any(revision.generated(s) for s in sources):
         raise ValueError("系统生成的说明文档不能作为输入资料")
-    parent = None
     revision_doc = None
-    if plan.mode == "revise":
-        if output not in revision.REVISABLE:
-            raise ValueError("当前仅开放前景清单的修订。请保留原版本，另行选择资料新建任务。")
-        parent = revision.parent_manifest(p, output, plan.base)
-        schema = cat.schemas[output]
-        expected = schema.get("properties", {}).get("type", {}).get("const")
-        if expected and parent["data"].get("type") != expected:
-            raise ValueError("父版结构与当前节点不一致，不能直接修订。")
-        known = {row["item_id"] for row in revision.item_rows(parent["data"], schema)}
+    if parent:
+        if any(
+            s["id"] in previous_sources and s["sha256"] != previous_sources[s["id"]]
+            for s in sources
+        ):
+            raise ValueError("父版原件已变化，不能按旧编号修订。")
+        known = {
+            row["item_id"]: row for row in revision.item_rows(parent["data"], schema)
+        }
         seen = set()
         cleaned = []
         for item in plan.revisions:
@@ -293,7 +328,19 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
             if item.item_id in seen:
                 raise ValueError(f"条目 {item.item_id} 的意见重复。")
             seen.add(item.item_id)
-            cleaned.append(item.model_dump())
+            if item.evidence_id:
+                choices = known[item.item_id].get("choices", [])
+                if output != "foreground" or item.evidence_id not in {
+                    c["id"] for c in choices
+                }:
+                    raise ValueError(f"条目 {item.item_id} 没有这个候选来源。")
+                if not item.request.strip():
+                    item = item.model_copy(
+                        update={"request": f"采用 {item.evidence_id}"}
+                    )
+            elif not item.request.strip():
+                raise ValueError("请填写条目意见或点选候选来源。")
+            cleaned.append(item.model_dump(exclude_none=True))
         if not (cleaned or plan.notes.strip()):
             raise ValueError("请至少点名一条修订意见，或填写整稿说明。")
         plan = plan.model_copy(
@@ -339,7 +386,12 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
         result["annotations"] = annotation_doc
     if parent:
         result["baseline"] = plan.base
-        result["parent_draft"] = parent["data"]
+        result["parent_digest"] = parent["manifest"]["digest"]
+        result["parent_draft"] = (
+            revision.editable_model(parent["data"], plan.fields)
+            if output == "model"
+            else parent["data"]
+        )
         result["revision_notes"] = revision_doc
     result["token"] = digest(result)
     return result

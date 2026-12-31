@@ -14,10 +14,22 @@ import time
 import uuid
 from pathlib import Path
 
+from .connection import (
+    build_endpoint,
+    close_ipc_client,
+    create_ipc_client,
+    is_transport_error,
+)
+from .guard import prior_uncertain_marker
 from .importer import (
     _execute_import,
     _inspect_import,
     find_uncertain_leftover_entities,
+)
+from .ipc_failure import (
+    NON_RETRYABLE_KIND,
+    as_import_recoverable,
+    on_ipc_transport_failure,
 )
 from .lci_inventory import (
     _write_json_atomic,
@@ -25,20 +37,6 @@ from .lci_inventory import (
     sha256_file,
     stable_hash,
     utc_now,
-)
-from .connection import (
-    build_endpoint,
-)
-from .connection import (
-    close_ipc_client,
-    create_ipc_client,
-    is_transport_error,
-)
-from .guard import prior_uncertain_marker
-from .ipc_failure import (
-    NON_RETRYABLE_KIND,
-    as_import_recoverable,
-    on_ipc_transport_failure,
 )
 
 IDENTITY_SCOPE_KEYS = (
@@ -135,7 +133,7 @@ def run_owned_entity_ids(operation_dir, run_id, scope: dict) -> set[str]:
             if entity_id:
                 owned.add(str(entity_id))
         for entry in report.get("entities") or []:
-            if entry.get("action") != "create_or_update":
+            if entry.get("action") not in ("create", "create_or_update"):
                 continue
             entity_id = entry.get("id")
             if entity_id:

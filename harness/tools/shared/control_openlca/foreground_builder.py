@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import olca_schema as o
 
+from .category import locked_category, require_new, verify_identity
+from .system_links import prepare_system, verify_system
 from .system_model import exact, load_model, number, reference
 from .timeout_policy import ipc_read_scope, product_system_read_sec
 
@@ -65,12 +67,13 @@ def _basis(client, groups, symbol, prop=None):
     return prop, unit.to_ref()
 
 
-def _new_process(name, row, basis):
+def _new_process(name, row, basis, category):
     prop, unit = basis
     label = f"{name} | {row['id']} | {row['product']}"
     flow = o.Flow(
         id=str(uuid4()),
         name=label,
+        category=category,
         version="01.00.000",
         flow_type=o.FlowType.PRODUCT_FLOW,
         flow_properties=[
@@ -95,6 +98,7 @@ def _new_process(name, row, basis):
     process = o.Process(
         id=str(uuid4()),
         name=label,
+        category=category,
         version="01.00.000",
         process_type=o.ProcessType.UNIT_PROCESS,
         exchanges=[output],
@@ -176,7 +180,7 @@ def _resolve(client, groups, processes, row):
     return source.to_ref(), ref.flow, ref.flow_property, ref.unit
 
 
-def _prepare(client, plan):
+def _prepare(client, plan, category):
     """Resolve every reference and every link before issuing the first write."""
     groups = client.get_all(o.UnitGroup)
     products, processes, parents = {}, {}, {}
@@ -184,7 +188,7 @@ def _prepare(client, plan):
         pid = row["id"]
         _require(pid not in processes, "重复的工序 ID")
         products[pid], processes[pid] = _new_process(
-            plan["name"], row, _basis(client, groups, row["unit"])
+            plan["name"], row, _basis(client, groups, row["unit"]), category
         )
         parents[pid] = set()
     root = plan["reference_process_id"]
@@ -223,16 +227,34 @@ def _prepare(client, plan):
     return products, processes, order, index
 
 
+def _event(obj, phase):
+    data = dict(
+        phase=phase,
+        kind=type(obj).__name__,
+        id=obj.id,
+        name=obj.name,
+        category=obj.category,
+    )
+    if isinstance(obj, o.ProductSystem):
+        if not obj.ref_process or not obj.ref_process.id:
+            raise ValueError("产品系统缺少参考过程")
+        data["reference_process_id"] = obj.ref_process.id
+    return data
+
+
 def _put(client, obj, record):
-    kind = type(obj).__name__
-    _require(client.get(type(obj), obj.id) is None, f"{kind} ID 已存在")
-    event = dict(kind=kind, id=obj.id, name=obj.name)
-    record(dict(phase="intent", **event))
+    require_new(client, obj)
+    record(_event(obj, "intent"))
     saved = client.put(obj)
-    _require(_id(saved) == obj.id, f"{kind} 新增结果不明，请核查，禁止重试")
-    record(dict(phase="created", **event))
+    _require(
+        _id(saved) == obj.id, f"{type(obj).__name__} 新增结果不明，请核查，禁止重试"
+    )
+    record(_event(obj, "created"))
+
+
+def _readback(client, obj):
     actual = exact(client, type(obj), obj.id)
-    _require(actual.name == obj.name, f"{kind} 名称回读不符")
+    verify_identity(obj, actual)
     return actual
 
 
@@ -264,9 +286,19 @@ def _verify_process(expected, actual):
 
 def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
     """Persist and read back one new foreground and its linked product system."""
-    flows, processes, order, index = _prepare(client, plan)
+    category = locked_category()
+    flows, processes, order, index = _prepare(client, plan, category)
+    root = processes[plan["reference_process_id"]]
+    ref = root.exchanges[0]
+    prepared = prepare_system(
+        client, root, ref, category, processes=processes.values(), flows=flows.values()
+    )
+    sid = prepared.id
+    if not sid:
+        raise ValueError("产品系统缺少 UUID")
     for pid in order:
-        flow = _put(client, flows[pid], record)
+        _put(client, flows[pid], record)
+        flow = _readback(client, flows[pid])
         props = flow.flow_properties or []
         _require(
             flow.flow_type == o.FlowType.PRODUCT_FLOW
@@ -277,23 +309,16 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
             == _id(flows[pid].flow_properties[0].flow_property),
             "新建产品流回读不符",
         )
+        record(_event(flow, "verified"))
         process = processes[pid]
-        _verify_process(process, _put(client, process, record))
+        _put(client, process, record)
+        _verify_process(process, _readback(client, process))
+        record(_event(process, "verified"))
 
-    root = processes[plan["reference_process_id"]]
-    config = o.LinkingConfig(
-        prefer_unit_processes=True,
-        provider_linking=o.ProviderLinking.PREFER_DEFAULTS,
-    )
-    event = dict(kind="ProductSystem", name=root.name, reference_process_id=root.id)
-    record(dict(phase="intent", id=None, **event))
     with ipc_read_scope(product_system_read_sec()):
-        sid = _id(client.create_product_system(root, config))
-    if not isinstance(sid, str) or not sid:
-        raise ValueError("产品系统创建结果不明，请核查，禁止重试")
-    record(dict(phase="created", id=sid, **event))
+        _put(client, prepared, record)
     system, current_root, unit, prop, info = load_model(client, endpoint, sid)
-    ref = root.exchanges[0]
+    verify_system(prepared, system)
     _require(
         info["graph"]["status"] == "success"
         and info["reference_process_id"] == root.id
@@ -313,6 +338,7 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
             if process.id == root.id
             else exact(client, o.Process, process.id)
         )
+        verify_identity(process, actual_process)
         saved[process.id] = _verify_process(process, actual_process)
     expected = Counter(
         (pid, n, ex.flow.id, ex.default_provider.id)
@@ -331,6 +357,7 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
         if _id(link.process) in saved
     )
     _require(actual == expected, "系统实际连接与工序交换或供方不一致")
+    record(_event(system, "verified"))
     exchanges = []
     for key, (pid, n) in index.items():
         ex = saved[pid][n]

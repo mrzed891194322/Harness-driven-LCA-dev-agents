@@ -226,3 +226,10 @@ test("grouped role displays only its active public operations", () => {
   assert.deepEqual(agentOperations(role), operations);
   assert.deepEqual(agentOperations(role, true), operations);
 });
+
+test("revision keeps explicit reading IDs even without a free-text request", () => {
+  const revisions = [{ item_id: "I17", evidence_id: "E2", request: "" }];
+  const draft = restorePlan(flow, "revise", "v2", JSON.stringify({ revisions }));
+  assert.deepEqual(activePlan(draft, flow, planNodes(catalog, flow)).revisions, revisions);
+  assert.equal(activePlan({ ...draft, mode: "new" }, flow, []).revisions, undefined);
+});

@@ -13,6 +13,7 @@ from harness.tools.shared.control_openlca import (
     system_receipts,
     system_solver,
 )
+from harness.tools.shared.control_openlca.category import locked_category
 
 SYS, ROOT, UPSTREAM, PRODUCT, RESOURCE, CO2, METHOD, IMPACT, GLOBAL, LOC = [
     str(UUID(int=i)) for i in range(1, 11)
@@ -75,9 +76,26 @@ class Fake(olca_ipc.Client):
             ],
         )
         self.method = o.ImpactMethod(id=METHOD, impact_categories=[self.impact])
+        supplier = o.Process(
+            id=UPSTREAM,
+            name="Supplier",
+            exchanges=[
+                o.Exchange(
+                    internal_id=1,
+                    flow=self.feed,
+                    is_input=False,
+                    is_quantitative_reference=True,
+                    amount=1,
+                )
+            ],
+        )
         self.entities = {
-            e.id: e for e in [self.system, self.process, self.method, self.parameter]
+            e.id: e
+            for e in [self.system, self.process, supplier, self.method, self.parameter]
         }
+
+    def get(self, model_type, uid=None, name=None):
+        return super().get(model_type, uid) if uid in self.entities else None
 
     def rpc_call(self, method, params=None):
         self.calls.append(method)
@@ -91,13 +109,19 @@ class Fake(olca_ipc.Client):
         if method == "data/get/descriptors":
             assert params == {"@type": "Parameter"}
             return [self.parameter.to_ref().to_dict()], None
-        if method == "data/create/system":
+        if method == "data/get/providers":
+            assert params["@id"] == RESOURCE
+            return [o.TechFlow(flow=self.feed, provider=self.upstream).to_dict()], None
+        if method == "data/put":
             self.creates += 1
-            assert params["process"]["@id"] == ROOT
-            assert params["config"]["preferUnitProcesses"] is True
+            assert params["refProcess"]["@id"] == ROOT
+            assert params["category"] == locked_category()
+            obj = o.ProductSystem.from_dict(params)
+            assert obj.id not in self.entities
+            self.entities[obj.id] = obj
             if self.failure == "create":
                 raise RuntimeError("Unknown outcome")
-            return self.system.to_ref().to_dict(), None
+            return obj.to_ref().to_dict(), None
         if method == "result/calculate":
             self.setups.append(params)
             return {"@id": str(len(self.setups))}, None
@@ -293,12 +317,13 @@ def test_create_only_when_authorized_and_only_once(ipc, monkeypatch):
         main.create_system(UPSTREAM)
     assert ipc.creates == 0
     result = call("create_system", reference_process_id=ROOT)
-    assert result["operation"] == "create_system" and result["product_system_id"] == SYS
+    assert result["operation"] == "create_system" and result["product_system_id"] != SYS
+    assert ipc.entities[result["product_system_id"]].category == locked_category()
     with pytest.raises(ValueError):
         main.create_system(ROOT)
     assert (
         ipc.creates == 1
-        and "data/put" not in ipc.calls
+        and "data/create/system" not in ipc.calls
         and "data/delete" not in ipc.calls
     )
 

@@ -13,7 +13,8 @@ export type Workflow = {
   fields: { id: string; label: string; required: boolean; placeholder: string; options?: Record<string, string> | null }[];
 };
 export type Catalog = { origins: Record<string, string>; projects: string[]; project_names?: Record<string, string>; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
-export type ItemRevision = { item_id: string; request: string };
+export type ItemRevision = { item_id: string; request: string; evidence_id?: string };
+export const canRevise = (output: string) => output === "foreground" || output === "model";
 export type ParentItem = {
   item_id: string; label: string; quantity: unknown; unit: string; refs: string[];
 };
@@ -41,6 +42,7 @@ export type Version = {
   reviews?: unknown; revision?: number; accounting?: unknown; unreviewed_reason?: unknown;
   calculations?: unknown; supporting_calculations?: unknown; unresolved_calculations?: unknown;
   build?: unknown; systems?: unknown;
+  metadata?: { source_ids?: string[]; sources?: { id: string; name: string }[] };
 };
 export type Project = {
   project_id: string; name?: string; sources: Source[]; current: Record<string, DocumentState>;
@@ -224,7 +226,7 @@ export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[
   const roles = new Set(nodes.flatMap(node => Object.keys(node.agents).map(id => node.id + "." + id)));
   const visible = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).filter(([name, text]) => roles.has(name) && text.trim()));
-  const revisions = (plan.revisions ?? []).filter(item => item.item_id.trim() && item.request.trim());
+  const revisions = (plan.revisions ?? []).filter(item => item.item_id.trim() && (item.request.trim() || item.evidence_id?.trim()));
   return {
     workflow: workflow.id, mode: plan.mode, notes: plan.notes,
     source_ids: plan.source_ids,

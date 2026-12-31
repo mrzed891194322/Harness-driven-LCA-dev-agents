@@ -31,6 +31,7 @@ class _Claim(NamedTuple):
     result_unit: str | None = None
     percentage: bool = False
     require_literal: bool = False
+    same_basis: bool = False
 
 
 def _literal_inputs(path, inputs, unit, foreground):
@@ -83,8 +84,10 @@ def _claims(data):
                     require_literal=(
                         foreground
                         and item["state"] == "unknown"
+                        and "selection" not in item
                         and trace["fields"] == ["quantity"]
                     ),
+                    same_basis=foreground and "evidence_id" in trace,
                 )
             elif foreground and not trace.get("calculation_id"):
                 yield from _literal_inputs(

@@ -12,7 +12,7 @@ import { PlanTemplateActions } from "../../components/plan/plan-template-actions
 import { basePath, message, Notice, NodePath, projectPath, request, Roles, send, useText, Workspace, type View } from "../../components/workspace";
 import { parentItems } from "../../lib/result-preview";
 import {
-  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, planNodes, planTitle, projectLabel,
+  activePlan, canResume, canRevise, decidePanelTarget, draftKey, newPanelProjectId, planNodes, planTitle, projectLabel,
   restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type ItemRevision, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
@@ -51,15 +51,15 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
   const [busy, setBusy] = useState(false);
   const workflow = catalog.workflows.find(item => item.id === workflowId) || catalog.workflows[0];
   // Bookmarks from older builds can still point to a specific revision.
-  if (REVISION_LOCKED && query.has("base")) return <div className="lca-stack">
-    <p role="status">{revisionLockMessage(t)}</p>
+  if ((REVISION_LOCKED || !initialBase) && query.has("base")) return <div className="lca-stack">
+    <p role="status">{REVISION_LOCKED ? revisionLockMessage(t) : t("找不到指定父版，请重新选择。", "Select an available parent version.")}</p>
     <Link href="/results">{t("查看历史版本", "View saved versions")} →</Link>
     <Link href="/plan">{t("新建任务", "Create a task")} →</Link>
   </div>;
   if (!workflow) return <Notice error={t("当前没有可用的节点。", "No nodes available.")} />;
   const versions = project.history[workflow.output] || [];
   const id = draftKey(workflow.id, mode, base, mode === "revise" ? project.project_id : "");
-  const revisable = workflow.output === "foreground";
+  const revisable = canRevise(workflow.output);
 
   async function pickProject(pid: string) {
     setProjectError("");
@@ -85,7 +85,7 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
           <button type="button" role="radio" aria-checked={mode === "new"} onClick={() => { setMode("new"); setBase(""); }}>
             {t("新建", "Create")}
           </button>
-          <button type="button" role="radio" aria-checked={mode === "revise"} disabled={REVISION_LOCKED}
+          <button type="button" role="radio" aria-checked={mode === "revise"} disabled={REVISION_LOCKED || !revisable}
             title={REVISION_LOCKED ? revisionLockMessage(t) : undefined}
             onClick={() => {
               if (REVISION_LOCKED) return;
@@ -121,7 +121,7 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
     </aside>;
 
   const reviseBlocked = mode === "revise" && (!revisable
-    ? t("当前仅开放前景清单的修订。请保留原版本，另行选择资料新建任务。", "Only foreground inventories can be revised in this version.")
+    ? t("当前可修订前景清单和建模成果。", "Choose a foreground inventory or model to revise.")
     : !listedProjects.length
       ? t("没有可选的已有项目。", "No existing projects to revise.")
       : !base
@@ -156,6 +156,11 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     let raw: string | null = null;
     try { raw = localStorage.getItem(storageId); } catch { /* local storage unavailable */ }
     const draft = restorePlan(workflow, mode, base, raw);
+    const originals = base && project.history[workflow.output]?.find(v => v.version === base)?.metadata?.source_ids;
+    if (!raw && Array.isArray(originals)) {
+      draft.all_sources = false;
+      draft.source_ids = originals;
+    }
     draft.source_ids = selectedSourceIds(project.sources, draft);
     return draft;
   });
@@ -194,9 +199,10 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     return () => controller.abort();
   }, [base, path, workflow]);
   const items = parentItems(parentDoc);
-  function setRevision(item_id: string, requestText: string, selected: boolean) {
+  const sourceNames = new Map(project.sources.map(file => [file.id, file.name]));
+  function setRevision(item_id: string, requestText: string, selected: boolean, evidence_id?: string) {
     const rest = (plan.revisions ?? []).filter(item => item.item_id !== item_id);
-    const revisions: ItemRevision[] = selected ? [...rest, { item_id, request: requestText }] : rest;
+    const revisions: ItemRevision[] = selected ? [...rest, { item_id, request: requestText, ...(evidence_id ? { evidence_id } : {}) }] : rest;
     update({ revisions });
   }
 
@@ -340,7 +346,9 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       </div>}
       {step === 0 && mode === "revise" && !blocked && <section className="lca-stack plan-revision-items">
         <strong>{t("已有成果", "Saved result")}</strong>
-        <small>{t("按条目 ID 点名并写下修改要求。如何改稿由执行任务的智能体决定。", "Name items by ID and write the requested change. The agent decides how to edit.")}</small>
+        {buildsModel
+          ? <small>{t("从归档载入工序、连接和用量。原产品系统无需保留。重新核对供方后新建模型，旧版结果保留。", "Loads archived processes, links and amounts. After checking providers, the run builds a new system and keeps the previous results.")}</small>
+          : <small>{t("勾选条目写下要求，或直接指定要采用的来源。", "Select an item to add instructions or choose a reading directly.")}</small>}
         {!items.length && <p>{t("父版没有可点名的条目。可只填写整稿说明。", "The parent version has no named items. A whole-document note is enough.")}</p>}
         {items.map(item => {
           const chosen = (plan.revisions ?? []).find(row => row.item_id === item.item_id);
@@ -352,9 +360,20 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
               <strong>{item.item_id}</strong> {item.label}
             </label>
             <small>{t("原值", "Original")} · {amount || "—"} · {t("出处", "Source")} · {item.refs.join("；") || "—"}</small>
-            {chosen && <textarea rows={3} value={chosen.request} required
+            {item.choices.length > 0 && <label className="lca-field">
+              <span>{t("父版采用", "Previously used")} · {item.selected || t("待定", "Pending")} · {item.reason}</span>
+              {t("本次指定来源", "Use this reading")}
+              <select value={chosen?.evidence_id || ""} onChange={e => setRevision(item.item_id,
+                chosen?.request ?? "", Boolean(e.target.value || chosen?.request), e.target.value)}>
+                <option value="">{t("不另行指定", "No new instruction")}</option>
+                {item.choices.map(c => <option value={c.id} key={c.id}>
+                  {c.id} · {c.amount} · {sourceNames.get(c.ref.split("#", 1)[0])} · {c.ref}
+                </option>)}
+              </select>
+            </label>}
+            {chosen && <textarea rows={3} value={chosen.request} required={!chosen.evidence_id}
               placeholder={t("写下这一条的修改要求", "Describe the change for this item")}
-              onChange={e => setRevision(item.item_id, e.target.value, true)}/>}
+              onChange={e => setRevision(item.item_id, e.target.value, true, chosen.evidence_id)}/>}
           </div>;
         })}
       </section>}

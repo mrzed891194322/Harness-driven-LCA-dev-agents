@@ -6,7 +6,13 @@ from pathlib import Path
 import olca_schema as o
 import pytest
 
-from backend.lca import mapping_receipts, model_contract, runner, workspace
+from backend.lca import (
+    mapping_receipts,
+    model_contract,
+    openlca_ledger,
+    runner,
+    workspace,
+)
 from backend.lca.control import Control
 from backend.lca.output_evidence import directory
 from backend.lca.planning import Plan, resolve
@@ -196,6 +202,18 @@ def test_model_delivery(task, tmp_path):
     result = ok(c, "build_model")
     assert db.disposed and db.setup["amount"] == 2 and len(db.writes) == 5
     assert result["exchanges"] == 3 and result["inventory"] == 1
+    # The index is durable even before delivery. Linked background providers
+    # and flows are visible in the model but have no creation events.
+    journal = openlca_ledger.preview(archive)
+    assert (
+        journal["allowed"] is False
+        and "database_identity_unknown" in journal["blockers"]
+    )
+    created = journal["runs"]["trial"]["objects"]
+    assert [item["id"] for item in created] == [item.id for item in db.writes]
+    assert all(item["readback_verified"] for item in created)
+    assert not set(db.power.values()).intersection(item["id"] for item in created)
+    assert not c.project._file("openLCA.json").exists()
     assert not c.call("build_model")["ok"] and len(db.writes) == 5
     assert ok(c, "validate")["valid"]
     assert ok(c, "deliver")["accepted"]
@@ -205,7 +223,12 @@ def test_model_delivery(task, tmp_path):
     assert (
         manifest["build"]["status"] == "verified" and manifest["provider_receipts"][rid]
     )
-    assert len(manifest["accounting"]) == 2 and len(manifest["build"]["events"]) == 10
+    assert len(manifest["accounting"]) == 2
+    assert [e["phase"] for e in manifest["build"]["events"]] == [
+        "intent",
+        "created",
+        "verified",
+    ] * len(db.writes)
     assert (
         manifest["systems"][result["system_receipt_id"]]["inventory"]
         == doc["inventory"]
@@ -216,6 +239,14 @@ def test_model_delivery(task, tmp_path):
     else:
         assert not doc["impacts"]
     assert load_json(archive._file("records/trial--0/build.json")) == manifest["build"]
+    assert openlca_ledger.preview(archive) == journal
+    with pytest.raises(ValueError, match="父版本摘要"):
+        workspace.stage(
+            tmp_path,
+            archive,
+            dict(output="model", baseline="v1", parent_digest="bad"),
+            "again",
+        )
 
 
 @pytest.mark.parametrize("task", [False], indirect=True)
@@ -234,13 +265,38 @@ def test_missing_no_writes(task):
     assert "solver" not in draft and "product_system" not in draft
 
 
-def test_build_model_uses_current_database(task):
+def test_build_model_uses_current_database(task, monkeypatch):
     c = prepare(task)
+    db, archive = task[1], task[3]
+    put = db.put
+
+    def checked_put(obj):
+        # Each new UUID must have a durable intent *before* the IPC write.
+        entry = openlca_ledger.preview(archive)["runs"]["trial"]
+        assert entry["pending_intents"][0]["id"] == obj.id
+        assert [o["id"] for o in entry["objects"]] == [o.id for o in db.writes]
+        assert all(o["readback_verified"] for o in entry["objects"])
+        return put(obj)
+
+    monkeypatch.setattr(db, "put", checked_put)
     ok(c, "build_model")
     log = load_json(model_contract.build_path(c))
     assert log["status"] == "verified"
     assert log["database"] == COPY
     assert task[1].writes
+
+
+def test_category_changed_before_first_write(task, monkeypatch):
+    from harness.tools.shared.control_openlca import foreground_builder
+
+    c = prepare(task)
+    # Config switched after the host established the run scope.
+    category = foreground_builder.locked_category()
+    monkeypatch.setattr(
+        foreground_builder, "locked_category", lambda: category + "/other"
+    )
+    assert not c.call("build_model")["ok"] and not task[1].writes
+    assert not task[3]._file("openLCA.json").exists()
 
 
 def change(c, path, value):
@@ -297,6 +353,12 @@ def test_uncertain_never_retries(task, tmp_path, fault):
             tmp_path, task[3], {"restart_of": "trial", "output": "model"}, "next"
         )
     assert task[3]._file("records/trial--0/build.json").is_file()
+    journal = openlca_ledger.preview(task[3])
+    assert journal["allowed"] is False and "trial:check_required" in journal["blockers"]
+    if fault == "timeout":
+        entry = journal["runs"]["trial"]
+        assert not entry["objects"]
+        assert entry["pending_intents"][0]["id"] == db.writes[0].id
 
 
 @pytest.mark.parametrize(

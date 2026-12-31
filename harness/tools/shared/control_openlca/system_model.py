@@ -11,11 +11,13 @@ from uuid import UUID
 
 import olca_schema as o
 
+from .category import locked_category, require_new
 from .connection import build_endpoint, close_ipc_client, create_ipc_client
 from .graph import model_graph_from_product_system
 from .guard import prior_uncertain_marker
 from .lci_inventory import utc_now
 from .readonly import _flow_type_name, _is_provider_exchange, database_identity
+from .system_links import prepare_system, verify_system
 from .system_receipts import directory, save
 from .timeout_policy import ipc_read_scope, product_system_read_sec
 
@@ -257,7 +259,10 @@ def create_system(host: str, port: int, reference_process_id: str):
     client = create_ipc_client(host, port)
     try:
         process = exact(client, o.Process, reference_process_id)
-        reference(client, process)
+        prepared = prepare_system(
+            client, process, reference(client, process), locked_category()
+        )
+        require_new(client, prepared)
         config = o.LinkingConfig(
             prefer_unit_processes=True,
             provider_linking=o.ProviderLinking.PREFER_DEFAULTS,
@@ -268,6 +273,8 @@ def create_system(host: str, port: int, reference_process_id: str):
         start = {
             "endpoint": build_endpoint(host, port),
             "reference_process_id": process.id,
+            "product_system_id": prepared.id,
+            "category": prepared.category,
             "started_at": utc_now(),
         }
         try:
@@ -277,16 +284,21 @@ def create_system(host: str, port: int, reference_process_id: str):
             raise ValueError("本轮已尝试创建，请核对产品系统。") from None
         try:
             with ipc_read_scope(product_system_read_sec()):
-                created = client.create_product_system(process, config)
+                created = client.put(prepared)
             system_id = getattr(created, "id", None)
-            if not system_id:
+            if (
+                not isinstance(system_id, str)
+                or not system_id
+                or system_id != prepared.id
+            ):
                 raise ValueError("No system ID")
         except Exception as exc:
             raise RuntimeError("创建结果未知。请在 openLCA 查询，禁止重试。") from exc
         try:
             with intent.with_suffix(".created").open("x", encoding="utf8") as journal:
                 json.dump({"product_system_id": system_id}, journal)
-            _, _, _, _, info = load_model(client, start["endpoint"], system_id)
+            actual, _, _, _, info = load_model(client, start["endpoint"], system_id)
+            verify_system(prepared, actual)
             if (
                 info["reference_process_id"] != reference_process_id
                 or info["graph"]["status"] != "success"

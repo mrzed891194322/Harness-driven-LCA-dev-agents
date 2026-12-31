@@ -6,6 +6,7 @@ import olca_ipc
 import olca_schema as o
 import pytest
 
+from harness.tools.shared.control_openlca.category import locked_category
 from harness.tools.shared.control_openlca.foreground_builder import build, same_unit
 
 
@@ -82,6 +83,7 @@ class MemoryDB(olca_ipc.Client):
             return obj.to_dict(), None
         if method == "data/put":
             obj = getattr(o, params["@type"]).from_dict(params)
+            assert params["category"] == locked_category()
             assert obj.id not in self.entities
             self.writes.append(obj)
             self.entities[obj.id] = obj
@@ -99,62 +101,32 @@ class MemoryDB(olca_ipc.Client):
                     obj.exchanges[0].flow_property = self.groups[
                         "item"
                     ].default_flow_property
+            if self.fault == type(obj).__name__ + "_category":
+                obj.category = None
+            if isinstance(obj, o.ProductSystem):
+                assert all(p.id in self.entities for p in obj.processes)
+                if self.fault == "redistribute":
+                    ex1, ex2 = [
+                        ex
+                        for p in self.writes
+                        if isinstance(p, o.Process)
+                        for ex in p.exchanges
+                        if ex.default_provider
+                        and ex.default_provider.id == self.power["provider"]
+                    ]
+                    ex1.amount -= 2
+                    ex2.amount += 2
+                if self.fault == "wrong_provider":
+                    obj.process_links[0].provider = o.Ref(
+                        id=uid(), name="Unselected provider"
+                    )
+                if self.fault == "duplicate":
+                    obj.process_links.append(obj.process_links[0])
+                if self.fault == "target":
+                    obj.target_amount = 100
             if self.fault == "timeout":
                 raise TimeoutError("response lost")
             return obj.to_ref().to_dict(), None
-        if method == "data/create/system":
-            root = self.entities[params["process"]["@id"]]
-            assert params["config"]["providerLinking"] == "PREFER_DEFAULTS"
-            processes = [p for p in self.writes if isinstance(p, o.Process)]
-            sources = {
-                e.default_provider.id
-                for p in processes
-                for e in p.exchanges
-                if e.default_provider
-            }
-            processes += [
-                self.entities[key] for key in sources - {p.id for p in processes}
-            ]
-            links = [
-                o.ProcessLink(
-                    process=p.to_ref(),
-                    provider=e.default_provider,
-                    exchange=o.ExchangeRef(internal_id=e.internal_id),
-                    flow=e.flow,
-                )
-                for p in processes
-                for e in p.exchanges
-                if e.default_provider
-            ]
-            if self.fault == "redistribute":
-                # The system is still connected and energy total is unchanged.
-                ex1, ex2 = [
-                    ex
-                    for p in processes
-                    for ex in p.exchanges
-                    if ex.default_provider
-                    and ex.default_provider.id == self.power["provider"]
-                ]
-                ex1.amount -= 2
-                ex2.amount += 2
-            if self.fault == "wrong_provider":
-                links[0].provider = o.Ref(id=uid(), name="Unselected provider")
-            if self.fault == "duplicate":
-                links.append(links[0])
-            system = o.ProductSystem(
-                id=uid(),
-                name=root.name,
-                processes=[p.to_ref() for p in processes],
-                process_links=links,
-                ref_process=root.to_ref(),
-                ref_exchange=o.ExchangeRef(internal_id=1),
-                target_amount=100
-                if self.fault == "target"
-                else root.exchanges[0].amount,
-            )
-            self.entities[system.id] = system
-            self.writes.append(system)
-            return system.to_ref().to_dict(), None
         raise AssertionError(method)
 
 
@@ -228,9 +200,10 @@ def test_assembly(setup, basis):
     plan["processes"][0]["unit"] = basis
     receipt = build(db, "offline", plan, events.append)
     assert receipt["target_amount"] == 2 and same_unit(receipt["target_unit"], basis)
+    assert all(e["category"] == locked_category() for e in events)
     assert len(db.writes) == 5
-    assert [r["phase"] for r in events] == ["intent", "created"] * 5
-    assert [r["id"] for r in events[1::2]] == [obj.id for obj in db.writes]
+    assert [r["phase"] for r in events] == ["intent", "created", "verified"] * 5
+    assert [r["id"] for r in events[2::3]] == [obj.id for obj in db.writes]
     assert (
         receipt["graph"]["status"] == "success" and receipt["graph"]["total_edges"] == 4
     )
@@ -292,6 +265,9 @@ def test_unconnected_before_writing(setup):
         "duplicate",
         "target",
         "redistribute",
+        "Flow_category",
+        "Process_category",
+        "ProductSystem_category",
     ],
 )
 def test_wrong_readback(setup, fault):
@@ -299,7 +275,8 @@ def test_wrong_readback(setup, fault):
     db.fault = fault
     with pytest.raises(ValueError):
         build(db, "offline", plan, events.append)
-    assert len(events) == 2 * len(db.writes)
+    assert len(events) == 3 * len(db.writes) - 1
+    assert events[-1]["phase"] == "created"
 
 
 def test_lost_put_response_stops_after_one_intent(setup):
@@ -363,3 +340,110 @@ def test_single_process_with_three_separate_exchanges(setup):
     assert receipt["graph"]["total_nodes"] == 2
     assert receipt["graph"]["total_edges"] == 3
     assert len(db.writes) == 3
+
+
+def _consume(db, consumer, source):
+    process = db.entities[consumer["provider"]]
+    process.exchanges.append(
+        o.Exchange(
+            internal_id=len(process.exchanges) + 1,
+            flow=db.entities[source["flow_id"]].to_ref(),
+            amount=1,
+            is_input=True,
+            default_provider=db.entities[source["provider"]].to_ref(),
+        )
+    )
+
+
+def test_supply_cycle_and_repeated_consumption_are_preserved(setup):
+    db, plan, events = setup
+    upstream = db.supplier("kg", o.FlowType.PRODUCT_FLOW)
+    _consume(db, db.power, upstream)
+    _consume(db, db.power, upstream)
+    _consume(db, upstream, db.power)
+    prior = {key: obj.to_dict() for key, obj in db.entities.items()}
+    receipt = build(db, "offline", plan, events.append)
+    assert receipt["graph"]["total_edges"] == 7
+    assert receipt["graph"]["total_nodes"] == 5
+    assert all(db.entities[k].to_dict() == v for k, v in prior.items())
+    assert not set(prior).intersection(obj.id for obj in db.writes)
+
+
+def test_background_link_loss_after_put_is_detected(setup, monkeypatch):
+    db, plan, events = setup
+    _consume(db, db.power, db.supplier("kg", o.FlowType.PRODUCT_FLOW))
+    rpc = db.rpc_call
+
+    def drop(method, params=None):
+        if method == "data/put" and params["@type"] == "ProductSystem":
+            params["processLinks"] = [
+                link
+                for link in params["processLinks"]
+                if link["process"]["@id"] != db.power["provider"]
+            ]
+        return rpc(method, params)
+
+    monkeypatch.setattr(db, "rpc_call", drop)
+    with pytest.raises(ValueError):
+        build(db, "offline", plan, events.append)
+    assert events[-1]["phase"] == "created" and events[-1]["kind"] == "ProductSystem"
+
+
+def test_deep_supply_chain_no_python_recursion(setup):
+    db, plan, events = setup
+    consumer = db.power
+    for _ in range(1100):
+        supplier = db.supplier("kg", o.FlowType.PRODUCT_FLOW)
+        _consume(db, consumer, supplier)
+        consumer = supplier
+    receipt = build(db, "offline", plan, events.append)
+    assert receipt["graph"]["total_edges"] == 1104
+    assert len(db.writes) == 5
+
+
+@pytest.mark.parametrize("fault", ["missing", "unrelated", "ambiguous", "timeout"])
+def test_unresolved_background_or_budget_exhaustion_stops_before_writing(
+    setup, fault, monkeypatch
+):
+    from harness.tools.shared.control_openlca import system_links
+
+    db, plan, events = setup
+    supplier = db.supplier("kg", o.FlowType.PRODUCT_FLOW)
+    _consume(db, db.power, supplier)
+    if fault == "missing":
+        del db.entities[supplier["provider"]]
+    if fault == "unrelated":
+        db.entities[db.power["provider"]].exchanges[-1].default_provider = db.entities[
+            db.waste["provider"]
+        ].to_ref()
+    if fault == "ambiguous":
+        db.entities[db.power["provider"]].exchanges[-1].default_provider = None
+        monkeypatch.setattr(
+            db,
+            "get_providers",
+            lambda flow: [
+                o.TechFlow(
+                    flow=flow, provider=o.Ref(id=uid(), ref_type=o.RefType.Process)
+                )
+                for _ in range(2)
+            ],
+        )
+    if fault == "timeout":
+        monkeypatch.setattr(system_links, "product_system_read_sec", lambda: 0.0)
+    with pytest.raises(ValueError):
+        build(db, "offline", plan, events.append)
+    assert not db.writes and not events
+
+
+def test_custom_scope_sent_on_first_write_and_ledger_event(
+    setup, tmp_path, monkeypatch
+):
+    from harness.tools.shared.control_openlca import category
+
+    db, plan, events = setup
+    cfg = tmp_path / "config.toml"
+    cfg.write_text('[openlca]\nproject_category="sandbox/项目 A"', encoding="utf8")
+    monkeypatch.setattr(category, "_CONFIG", cfg)
+    build(db, "offline", plan, events.append)
+    assert all(obj.category == "sandbox/项目 A" for obj in db.writes)
+    assert all(event["category"] == "sandbox/项目 A" for event in events)

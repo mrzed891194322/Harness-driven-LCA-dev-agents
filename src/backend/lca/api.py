@@ -11,13 +11,14 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import annotations, revision
 from .activity import read_activity
 from .definitions import Catalog
-from .planning import Plan, preview, resolve
+from .planning import Plan, preview, resolve, source_for
 from .runner import Runner
 from .storage import Project, atomic_json, load_json, safe_id
 
@@ -275,6 +276,25 @@ def router(root: Path, *, driver=None):
     @api.get("/projects/{pid}/history/{key}/{version}")
     def saved(pid: str, key: str, version: str):
         return Project(root, pid).version(key, version)
+
+    @api.get("/projects/{pid}/history/{key}/{version}/sources/{sid}")
+    def original(pid: str, key: str, version: str, sid: str):
+        p = Project(root, pid)
+        parent = revision.parent_manifest(p, key, version)
+        sources = parent["manifest"].get("metadata", {}).get("sources", [])
+        record = next((s for s in sources if s.get("id") == sid), None)
+        if not record:
+            raise FileNotFoundError
+        info = source_for(p, sid)
+        if revision.generated(info) or info["sha256"] != record.get("sha256"):
+            raise ValueError("该原件与所选版本不符，请核对项目档案。")
+        name = Path(record["name"].replace("\\", "/")).name
+        if name in ("", ".", "..") or not name.isprintable():
+            name = sid
+        return FileResponse(
+            info["path"], filename=name, media_type="application/octet-stream",
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
 
     @api.get("/projects/{pid}/history/{key}/{version}/archive")
     def archive(pid: str, key: str, version: str):

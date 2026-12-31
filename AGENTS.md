@@ -35,7 +35,7 @@
 - 节点使用自己的输出 Schema。可用 `x-lca-draft` 定义初稿，用 `x-lca-index` 和 `x-lca-id` 声明索引。不要按节点名分配权限或推断输入格式。
 - 当前研究入口为 `foreground@5`、`model@1`、`impact_analysis@1`。旧映射和计算定义保留给历史项目。建模在同一稿内完成供方选择、工序连接、写库回读与基准求解。`build_model` 仅授予建模者，同时要求本机操作者确认工作副本。创建意图和回执须保留，写入异常禁止自动重试。
 
-- 历史独立映射按 [mapping@4](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，旧输入编号仅用于查阅历史。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2、@3 保持只读。只有通过本轮供方、计划指定的过程类型、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。面板可从已有项目的前景正式版进入修订，不将修订请求改作新建。
+- 历史独立映射按 [mapping@4](harness/schemas/mapping.json) 交付。原件行用完整资料 ID 和位置引用，旧输入编号仅用于查阅历史。查证后有缺口可交 partial 或 no_data。历史 mapping@1、@2、@3 保持只读。只有通过本轮供方、计划指定的过程类型、计量、边界和计算检查的 ready 行进入 manifest.accounting。不得从 selected 或整稿 coverage 推断可计入量。面板可从已有项目的前景清单或建模正式版进入修订，不将修订请求改作新建。
 
 - 前景清单按 [foreground@5](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3、@4 冻结供读取，修订另存新版。汇总和小计声明 `map_as`，逐级选择本行或其子项。`observation` 保留其他基准的原始流，和参数一样不直接映射。
 - 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。

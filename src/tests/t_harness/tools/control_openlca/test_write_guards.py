@@ -50,7 +50,7 @@ def test_import_guard_allows_not_found():
     assert _outside_project_import_refusal(_Client(), item, PROJECT) is None
 
 
-def test_delete_skips_foreign_and_deletes_project_entities():
+def test_no_legacy_deletion_even_inside_category():
     store = {
         "own": SimpleNamespace(id="own", category=f"{PROJECT}/flows"),
         "foreign": SimpleNamespace(id="foreign", category="Elementary flows/air"),
@@ -69,15 +69,43 @@ def test_delete_skips_foreign_and_deletes_project_entities():
         [olca_schema.Flow, olca_schema.UnitGroup],
         project_name=PROJECT,
     )
-    assert client.deleted == ["own"]
-    assert count == 1
-    assert len(errors) == 2
+    assert client.deleted == [] and count == 0 and errors
 
 
 def test_delete_skips_when_lookup_errors():
     client = _Client(raise_on_get=True)
     count, errors = delete_entities(
-        client, [(olca_schema.Flow, _desc("own"))], [olca_schema.Flow],
+        client,
+        [(olca_schema.Flow, _desc("own"))],
+        [olca_schema.Flow],
         project_name=PROJECT,
     )
     assert count == 0 and client.deleted == [] and errors
+
+
+def test_legacy_confirmation_blocked_before_connection(monkeypatch):
+    from harness.tools.shared.control_openlca import cleanup, cleanup_service
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("must not connect")
+
+    monkeypatch.setattr(cleanup, "connect_ipc", forbidden)
+    monkeypatch.setattr(cleanup_service, "health_check", forbidden)
+    for cat in ("", PROJECT, "background"):
+        result = cleanup.run_cleanup_output("offline", 1, cat, confirm=True)
+        assert not result["ok"] and result["deleted_count"] == 0
+    ok, _, data = cleanup_service.run_openlca_clean(dry_run=False)
+    assert not ok and data["deleted_count"] == 0
+
+
+def test_low_level_rpc_blocks_unsafe_mutations():
+    import pytest
+
+    from harness.tools.shared.control_openlca.connection import BoundedIPCClient
+
+    client = object.__new__(BoundedIPCClient)
+    for method in ("data/create/system", "data/delete", "data/put"):
+        with pytest.raises(PermissionError):
+            client.rpc_call(method, {})
+    with pytest.raises(ValueError):
+        client.rpc_call("data/put", {"category": "background"})

@@ -123,6 +123,10 @@ def _observations(doc: Document) -> dict:
                         and unit.strip()
                     ):
                         readings[row_id, field, ref] = (value, unit)
+                        # Assigning the first ID to an old reading is allowed.
+                        # Once assigned, its locator and row-local ID must stay paired.
+                        if isinstance(evidence_id := trace.get("evidence_id"), str):
+                            readings[row_id, field, ref, evidence_id] = (value, unit)
                     elif (
                         field != "quantity" and isinstance(value, str) and value.strip()
                     ):
@@ -204,7 +208,8 @@ class Project:
         pending = self._file(".pending.json")
         if pending.exists():
             for name, value in load_json(pending).items():
-                if name.split("/")[0] not in {
+                ledger = not self.workspace and name == "openLCA.json"
+                if not ledger and name.split("/")[0] not in {
                     "current",
                     "inputs",
                     "states",

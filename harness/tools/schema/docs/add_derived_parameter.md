@@ -7,3 +7,5 @@
 ```
 
 计划指定情景时补 `scenario`。已有计算回执时改用 `schema.adopt_calculated_parameter`。
+
+每个输入变量都须在公式里使用。输入的 `ref` 可直接写 `S1#L3`，工具保存完整资料编号。

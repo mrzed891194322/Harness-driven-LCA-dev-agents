@@ -158,69 +158,8 @@ def delete_entities(
     host: str | None = None,
     port: int | None = None,
 ) -> tuple[int, list[str]]:
-    """Delete entities, re-checking each one is inside ``project_name`` first.
-
-    Defensive: callers already filter, but every target (including supporting
-    FlowProperty/UnitGroup) is looked up again by descriptor only (never a full
-    ``data/get``, which can block openLCA IPC for minutes on large product systems) and skipped unless its live
-    category is the project category. Missing or unverifiable targets are
-    skipped, never deleted.
-    """
-    deleted_count = 0
-    errors: list[str] = []
-    deleted: list[str] = []
-    for model_type in model_types:
-        current = [item for item in entities if item[0] == model_type]
-        for _, descriptor in current:
-            entity_id = str(getattr(descriptor, "id", "") or "")
-            label = f"{model_type.__name__} {getattr(descriptor, 'name', '')} ({entity_id})"
-            if not entity_id:
-                logger.warning("cleanup skip %s: missing @id", label)
-                continue
-            try:
-                live = get_descriptor_only(client, model_type, entity_id)
-            except Exception as exc:
-                logger.warning("cleanup skip %s: lookup failed: %s", label, exc)
-                errors.append(f"Skipped {label}: lookup failed, not deleted: {exc}")
-                continue
-            if live is None:
-                logger.info("cleanup skip %s: not found", label)
-                continue
-            category = getattr(live, "category", None)
-            if not is_in_project_category(
-                category if isinstance(category, str) else None, project_name
-            ):
-                logger.warning(
-                    "cleanup skip %s: outside project category (%r)", label, category
-                )
-                errors.append(
-                    f"Skipped {label}: outside project category {category!r}, not deleted"
-                )
-                continue
-            try:
-                client.delete(descriptor.to_ref())
-                deleted_count += 1
-                deleted.append(label)
-            except Exception as exc:
-                errors.append(
-                    f"Failed to delete {descriptor.name} ({descriptor.id}): {exc}"
-                )
-                if is_transport_error(exc) and host is not None and port is not None:
-                    on_ipc_transport_failure(
-                        host,
-                        port,
-                        exc,
-                        operation="cleanup_delete",
-                        entity={
-                            "entity_type": model_type.__name__,
-                            "id": descriptor.id,
-                            "name": descriptor.name,
-                        },
-                    )
-                    logger.info("cleanup deleted %d: %s", deleted_count, deleted)
-                    return deleted_count, errors
-    logger.info("cleanup deleted %d: %s", deleted_count, deleted)
-    return deleted_count, errors
+    """Compatibility stub. A category or an LCI reference never proves ownership."""
+    return 0, ["按分类或引用删除已禁用，只能预览。"]
 
 
 def _model_types(*, include_supporting: bool) -> list[type]:
@@ -355,9 +294,9 @@ def run_cleanup_output(
     confirm: bool = False,
     workspace: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Preview or delete ProductSystem, Process, and Flow under a project category."""
+    """Read-only inventory. Never authorize deletion from references or categories."""
     project_name = target_category.strip()
-    if not project_name:
+    if confirm or not project_name:
         return {
             "ok": False,
             "target_category": target_category,
@@ -365,7 +304,11 @@ def run_cleanup_output(
             "entity_count": 0,
             "deleted_count": 0,
             "entities": [],
-            "errors": ["target_category cannot be empty"],
+            "errors": [
+                "按分类删除已禁用，只能预览。"
+                if confirm
+                else "target_category cannot be empty"
+            ],
         }
 
     model_types = _model_types(include_supporting=include_supporting)
@@ -381,9 +324,9 @@ def run_cleanup_output(
         uuid_skipped: list[dict[str, str]] = []
         if workspace is not None:
             workspace_path = Path(workspace)
-            uuid_targets = _lci_entity_targets(workspace_path) + _journal_entity_targets(
+            uuid_targets = _lci_entity_targets(
                 workspace_path
-            )
+            ) + _journal_entity_targets(workspace_path)
             uuid_entities, uuid_skipped = _resolve_uuid_targets(
                 client, project_name, uuid_targets, host=host, port=port
             )
@@ -399,48 +342,17 @@ def run_cleanup_output(
                 known_ids.add(key)
                 entities.append((model_type, entity))
         serialized = _serialize_entities(entities)
-        if not confirm:
-            payload = {
-                "ok": True,
-                "target_category": project_name,
-                "confirm": False,
-                "entity_count": len(serialized),
-                "deleted_count": 0,
-                "entities": serialized,
-                "errors": [],
-            }
-            if uuid_skipped:
-                payload["skipped_uuid_cleanup"] = uuid_skipped
-            return payload
-
-        deleted_count, errors = delete_entities(
-            client,
-            entities,
-            model_types,
-            project_name=project_name,
-            host=host,
-            port=port,
-        )
         payload = {
-            "ok": not errors,
+            "ok": True,
             "target_category": project_name,
-            "confirm": True,
+            "confirm": False,
             "entity_count": len(serialized),
-            "deleted_count": deleted_count,
+            "deleted_count": 0,
             "entities": serialized,
-            "errors": errors,
+            "errors": [],
         }
         if uuid_skipped:
             payload["skipped_uuid_cleanup"] = uuid_skipped
-        if errors and any(
-            "timeout" in str(item).lower() or "timed out" in str(item).lower()
-            for item in errors
-        ):
-            payload.update(
-                retryable=False,
-                error_kind="openlca_unresponsive",
-                agent_action="stop_and_submit_failed",
-            )
         return payload
     except RuntimeError as exc:
         return {

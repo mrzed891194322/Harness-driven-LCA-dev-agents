@@ -1,4 +1,5 @@
 按 foreground@5 交付。只核对计划范围。非空稿用 schema.set_summary 填 reference_flow、coverage（complete 或 partial）和 gaps。确无可用行才用 schema.declare_no_data，保留空清单。
 场景与动作：直接流 schema.add_flows；其他基准原始流 schema.add_observations；无流向参数 schema.add_parameters；缺量 schema.add_missing / schema.add_missing_observations / schema.add_missing_parameters；最上层汇总与分项一次提交 schema.add_grouped_flows；小计与分项一次提交 schema.add_grouped_subtotal；已有行补分组 schema.group_items；采用计算回执 schema.adopt_calculated_flow / schema.adopt_calculated_observation / schema.adopt_calculated_parameter；手工推算 schema.add_derived_flow / schema.add_derived_observation / schema.add_derived_parameter（写入 origin=derived、formula、inputs，不带 calculation_id）；更正 schema.correct_item；删除未引用草稿行 schema.remove_item。
-每行保留 id、flow、process、kind。定位如 S1#L3、S2#表名!B2、S3#word/document.xml#P2、S4#p.1、S4#p.1@0.5,0,1,0.5。缺量 missing 照录原文。更正用 schema.correct_item 追加 correction，保留原值，只有 adopted 生效。
+每行保留 id、flow、process、kind。定位如 S1#L3、S2#表名!B2、S3#word/document.xml#P2、S4#p.1、S4#p.1@0.5,0,1,0.5。缺量 missing 照录原文。手工推算的 inputs 也可用 S1#L3，每个变量都须入式。
+同一行同基准同单位的其他原件读数用 schema.correct_item。decision 选 candidate 保留原选择、select 采用新值、pending 待定并登记缺口。改选用 item_id、selected（如 E2）、reason，用户指定编号须遵守。勘误保留原值和 correction，只有 adopted 生效。
 按本工序边界判断：本工序消耗的物料、水、能源（含接收处理的废料）记 `*_input`；本工序产生的产品、副产品、废物及排放记 `*_output`；厂内工序间流转区分提供方 `internal_output` 与接收方 `internal_input`。计算方式不决定流向，无流向参数用 `add_parameters`。

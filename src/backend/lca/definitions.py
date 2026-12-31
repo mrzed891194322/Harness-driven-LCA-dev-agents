@@ -491,7 +491,9 @@ def mapping_eligible(data: dict) -> list[str]:
     return [row["id"] for row in rows if row["id"] in selected]
 
 
-def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict]:
+def validate(
+    data: Any, schema: dict, metadata: dict | None = None, *, draft=False
+) -> list[dict]:
     """Pure structural checks; no business decisions, dispatch or network access."""
     meta = metadata or {}
     type_rule = schema.get("properties", {}).get("type")
@@ -557,6 +559,11 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
     rows = data["data"]["items"]
     known = set(meta.get("source_ids", []))
     seen = set()
+    if contract == "foreground@5":
+        from . import foreground_selection
+
+        requested = foreground_selection.user_choices(meta)
+        inherited = meta.get("selection_sources", {})
     if contract in _AMOUNT_CONTRACTS and "reference_flow" in data:
         finite(data["reference_flow"]["quantity"], "/reference_flow/quantity")
     for i, row in enumerate(rows):
@@ -588,6 +595,16 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(path + "/selected", "reference", "选定项不在候选中")
         if contract in _RAW_CONTRACTS:
             _check_observations(row, path, error, finite)
+        if contract == "foreground@5":
+            foreground_selection.check(
+                row,
+                path,
+                error,
+                coverage=data["coverage"],
+                requested=requested.get(row["id"]),
+                inherited=inherited.get(row["id"]),
+                final=not draft,
+            )
         for j, t in enumerate(row["trace"]):
             if contract in _AMOUNT_CONTRACTS:
                 for k, original in enumerate(t.get("inputs", [])):
@@ -602,6 +619,9 @@ def validate(data: Any, schema: dict, metadata: dict | None = None) -> list[dict
                 error(f"{path}/trace/{j}/ref", "reference", "资料 ID 未绑定")
         if len(out) >= 40:
             break
+    if contract == "foreground@5" and not draft:
+        for key in (requested.keys() | inherited.keys()) - seen:
+            error("/data/items", "selection", f"请保留已有候选来源的条目 {key}。")
     if contract in ("mapping@2", "mapping@3", "mapping@4"):
         validate_mapping(data, meta, error)
     if contract in _GROUP_CONTRACTS and not out:
@@ -701,7 +721,7 @@ def _check_observations(row, path, error, finite):
         readings[field] = (value, unit)
         if field == "quantity" and isinstance(value, str):
             error(pointer + "/raw/value", "type", "原文数量必须是数值并附原单位。")
-        if field == "quantity" and row["state"] != "known":
+        if field == "quantity" and (row["state"] != "known" or "evidence_id" in trace):
             continue
         if isinstance(row.get(field), (int, float, str)) and (
             row[field] != value or (field == "quantity" and row["unit"] != unit)
