@@ -18,6 +18,7 @@ from . import (
     schema_fields,
     shared_notes,
     tool_groups,
+    tool_help,
 )
 from .pages import document, encode, fits
 from .storage import REVIEW_WARNING, Project, atomic_json, load_json, safe_id
@@ -75,6 +76,78 @@ _READ_TARGETS = {
     "calculation_id": "read_receipt",
     "provider_receipt_id": "read_receipt",
 }
+
+
+_EDIT_SHORTCUTS = ("factor_analysis", "system_result", "process", "transfer", "items")
+_MODEL_INSPECT_HINT = (
+    "工序用 schema.edit(process=...)，厂内流转用 schema.edit(transfer=...)，外购用 mapping.record。"
+)
+_FOREGROUND_TOP_HINT = (
+    "id 与 context 已由系统预填，请从 fields 删去 type、id、context；"
+    "有清单行时传 reference_flow、coverage、gaps，"
+    "无有效资料（coverage='no_data'）时传 coverage='no_data'、非空 evidence 和非空 gaps"
+    "（items 保持为空）。"
+)
+_FOREGROUND_NO_DATA_TIPS = (
+    "coverage='no_data' 时请补齐顶层非空 evidence 和非空 gaps，并保持 items 为空。"
+)
+
+
+def _foreground_contract(schema):
+    rule = schema.get("properties", {}).get("type") if isinstance(schema, dict) else None
+    return isinstance(rule, dict) and rule.get("const") == "foreground@5"
+
+
+def _sanitize_foreground_fields(doc, fields):
+    cleaned = dict(fields)
+    for frozen in ("type", "id", "context"):
+        if frozen not in cleaned:
+            continue
+        if cleaned[frozen] == doc.get(frozen):
+            del cleaned[frozen]
+        else:
+            raise ValueError(_FOREGROUND_TOP_HINT)
+    return cleaned
+
+
+def _shortcut_name(value):
+    if not isinstance(value, str):
+        return None
+    token = value.strip().lstrip("#").strip("/")
+    if not token or "/" in token or "." in token:
+        return None
+    return token
+
+
+def _edit_shortcut(control, value):
+    name = _shortcut_name(value)
+    if not name or "edit" not in control.tools:
+        return None
+    props = control.tools["edit"]["inputSchema"].get("properties", {})
+    if name not in _EDIT_SHORTCUTS or name not in props:
+        return None
+    if name in control.spec.get("schema", {}).get("properties", {}):
+        return None
+    return {
+        "field": name,
+        "parameter": props[name],
+        "hint": f"{name} 是 schema.edit 的快捷写入参数，请调用 schema.edit({name}=...)。",
+    }
+
+
+def _inspect_miss_text(control, text):
+    if "build_model" in control.tools and _MODEL_INSPECT_HINT not in text:
+        return text + " " + _MODEL_INSPECT_HINT
+    return text
+
+
+def _inspect_miss(control, info):
+    if "build_model" in control.tools:
+        info = dict(info)
+        info["hint"] = _inspect_miss_text(
+            control, info.get("hint") or "未找到该字段，用 path 空串查顶层。"
+        )
+    return info
 
 
 def _edit_options(spec: dict, role: dict, contract: str | None) -> dict:
@@ -240,7 +313,40 @@ def descriptors(spec: dict, actor: str) -> dict:
                 tools.pop("map_record", None)
             if not allowed("read_source"):
                 tools["map_summary"][1]["properties"].pop("reference_flow", None)
-    if allowed("edit", role.get("write")):
+    foreground_writer = (
+        isinstance(type_rule, dict)
+        and type_rule.get("const") == "foreground@5"
+        and role.get("grouped")
+        and {"read", "read_source"} <= set(grants or ())
+        and spec.get("sources")
+    )
+    if foreground_writer:
+        from .foreground_actions import RECEIPT_ACTIONS, descriptors as fg_actions
+
+        receipts = allowed("read_receipt")
+        for action, (desc, schema) in fg_actions(spec, receipts=receipts).items():
+            if action in RECEIPT_ACTIONS and not receipts:
+                continue
+            if allowed(action):
+                tools[action] = (desc, schema)
+    contract = type_rule.get("const") if isinstance(type_rule, dict) else None
+    hide_generic_edit = foreground_writer and any(
+        allowed(action) for action in ("set_summary", "add_flows", "declare_no_data")
+    )
+    # Frozen foreground@4 drafts still need the generic writer; v5 editor uses
+    # the narrow actions and must not see schema.edit.
+    legacy_foreground_edit = (
+        isinstance(contract, str)
+        and contract.startswith("foreground@")
+        and contract != "foreground@5"
+        and role.get("grouped")
+        and allowed("deliver")
+        and allowed("add_flows")
+        and allowed("read")
+    )
+    if (
+        allowed("edit", role.get("write")) or legacy_foreground_edit
+    ) and not hide_generic_edit:
         options = _edit_options(
             spec, role, type_rule.get("const") if isinstance(type_rule, dict) else None
         )
@@ -249,7 +355,7 @@ def descriptors(spec: dict, actor: str) -> dict:
         if indexed:
             hint += "改行用 item_id 和 fields，删行只传 remove_id。"
         if "items" in options:
-            hint = "新增清单行只传 items。" + hint
+            hint = "新增清单行可与顶层 fields 同传 items。" + hint
         elif "process" in options:
             hint = "工序只传 process，厂内流转只传 transfer。外购用 map_record。" + hint
         elif options:
@@ -300,11 +406,25 @@ def descriptors(spec: dict, actor: str) -> dict:
             "提交已核对的主稿。复核后改稿可再送审，若直接提交则说明 unreviewed_reason。",
             _object(unreviewed_reason=_MESSAGE),
         )
-    return {
+    result = {
         k: {"name": k, "description": desc, "inputSchema": schema}
         for k, (desc, schema) in tools.items()
-        if k == "read" or allowed(k)
+        if k == "read" or allowed(k) or (k == "edit" and legacy_foreground_edit)
     }
+    if allowed("help", False) and role.get("grouped"):
+        index = tool_help.catalog(role, result)
+        if index:
+            result["help"] = {
+                "name": "help",
+                "description": "只读手册。tool 选 "
+                + " 或 ".join(index)
+                + "，省略 topic 查目录。",
+                "inputSchema": {
+                    **_object(tool=_TEXT, topic=_TEXT),
+                    "required": ["tool"],
+                },
+            }
+    return result
 
 
 class Control:
@@ -458,14 +578,21 @@ class Control:
                     raise mapping_actions.InvalidArguments(
                         "一次只传 " + " 或 ".join(sorted(standalone)) + "。"
                     )
+                combined_foreground = (
+                    standalone == {"items"}
+                    and set(args) == {"fields", "items"}
+                    and _foreground_contract(self.spec.get("schema", {}))
+                )
                 if (
                     standalone
                     and len(args) != 1
                     and set(args) != {"item_id", "changes"}
+                    and not combined_foreground
                 ):
                     option = next(iter(standalone))
                     raise mapping_actions.InvalidArguments(
                         f"只传 {option}，去掉其他参数。"
+                        "（顶层 fields 可与新增行 items 同传，其余参数请分开调用 schema.edit）。"
                     )
             if name == "read":
                 grants = self.spec["agents"][self.actor].get("controls")
@@ -523,6 +650,21 @@ class Control:
             result = {"ok": False, "error": str(exc)[:750]}
             if isinstance(exc, mapping_actions.InvalidArguments):
                 result["code"] = "invalid_arguments"
+        if "help" in self.tools and result.get("code") != "permission_denied":
+            if name == "validate" and result.get("valid") is False:
+                result["help"] = {"tool": "schema", "topic": "validate"}
+            elif not result.get("ok"):
+                if name == "inspect_schema" and "values" in args:
+                    result["help"] = {"tool": "schema", "topic": "inspect"}
+                elif name == "edit" and result.get("code") == "invalid_arguments":
+                    result["help"] = {
+                        "tool": "schema",
+                        "topic": tool_help.edit_topic(args),
+                    }
+                elif result.get("code") == "invalid_arguments":
+                    topic = tool_help.action_topic(name)
+                    if topic:
+                        result["help"] = {"tool": "schema", "topic": topic}
         if not fits(result):
             # Never let Pi replace a long receipt or validation error with a temp path.
             if "errors" in result:
@@ -641,22 +783,34 @@ class Control:
 
     def _invoke(self, name: str, args: dict) -> dict:
         key, owner = self.spec["key"], self.spec["owner"]
+        if name == "help":
+            index = tool_help.catalog(self.spec["agents"][self.actor], self.tools)
+            return tool_help.read(index, **args) or self.denied()
         if name == "shared_write":
             return shared_notes.write(self.project, self.spec, self.actor, **args)
         if name == "shared_read":
             return shared_notes.read(self.project, self.spec, **args)
         if name == "read":
             return self._read(args)
-        if self.implicit_read and name in {"edit", "review", "deliver"}:
+        from .foreground_actions import ACTIONS as FOREGROUND_ACTIONS
+
+        if self.implicit_read and name in {"edit", "review", "deliver", *FOREGROUND_ACTIONS}:
             raise ValueError("前序操作由工具自动读取。" + _READ_DRAFT)
         if name == "inspect_schema":
             schema = self.spec["schema"]
+            shortcut = _edit_shortcut(self, args.get("field") or args.get("path"))
+            if shortcut and "values" not in args:
+                if self.spec["agents"][self.actor].get("grouped"):
+                    shortcut["hint"] = tool_groups.hint(shortcut["hint"])
+                return document(shortcut, args, field="schema")
             if "field" in args:
                 if "values" in args:
                     raise ValueError("试填用 path 和 values，请去掉 field。")
                 info = schema_fields.lookup(
                     schema, key, args["field"], args.get("path")
                 )
+                if not info["matches"]:
+                    info = _inspect_miss(self, info)
                 return document(info, args, field="schema")
             if "path" in args:
                 path = schema_fields.inspect_pointer(schema, key, args["path"])
@@ -678,7 +832,10 @@ class Control:
                         raise
                     # Scalars, lists of scalars and deeper fields may have no
                     # object in the draft. Show definitions, never pick a row.
-                    info = schema_fields.definition_at(schema, path)
+                    try:
+                        info = schema_fields.definition_at(schema, path)
+                    except ValueError as exc:
+                        raise ValueError(_inspect_miss_text(self, str(exc))) from exc
                 if "readOnly" in info:
                     info["writable"] = "edit" in self.tools and not info["readOnly"]
                 return document(
@@ -698,6 +855,15 @@ class Control:
                         self.spec["schema"], current["data"], errors[0]
                     )
                 )
+            doc = current["data"]
+            if (
+                errors
+                and _foreground_contract(self.spec.get("schema", {}))
+                and isinstance(doc, dict)
+                and doc.get("coverage") == "no_data"
+                and (not doc.get("evidence") or not doc.get("gaps"))
+            ):
+                result["tips"] = _FOREGROUND_NO_DATA_TIPS
             if errors and "build_model" in self.tools:
                 doc = current["data"]
                 if self.revision is None or self.implicit_read:
@@ -725,6 +891,14 @@ class Control:
             return execute(self)
         if name in mapping_actions.OPERATIONS:
             return mapping_actions.write(self, name, args)
+        from .foreground_actions import ACTIONS as FOREGROUND_ACTIONS
+
+        if name in FOREGROUND_ACTIONS:
+            if self.revision is None:
+                raise ValueError(_READ_DRAFT)
+            from . import foreground_actions
+
+            return foreground_actions.write(self, name, args)
         if name == "edit":
             if self.revision is None:
                 raise ValueError(_READ_DRAFT)
@@ -736,10 +910,22 @@ class Control:
                 from . import solver_edit
 
                 return solver_edit.write(self, args["system_result"])
-            if set(args) == {"items"}:
+            if set(args) in ({"items"}, {"fields", "items"}):
                 from . import foreground_edit
 
-                patch = foreground_edit.plan(self, args["items"])
+                patch = []
+                if "fields" in args:
+                    schema = self.spec["schema"]
+                    doc = self.project.read(key)["data"]
+                    fields = args["fields"]
+                    if _foreground_contract(schema):
+                        fields = _sanitize_foreground_fields(doc, fields)
+                    if fields:
+                        patch.extend(
+                            schema_fields.plan_edit(schema, doc, {"fields": fields})
+                        )
+                items_patch = foreground_edit.plan(self, args["items"])
+                patch.extend(items_patch)
                 if not patch:
                     return {"ok": True, "revision": self.revision}
             elif set(args) in ({"process"}, {"transfer"}):
@@ -757,6 +943,16 @@ class Control:
                     from .model_edit import check_fields
 
                     check_fields(self, args.get("path", ""), args["fields"])
+                if (
+                    "fields" in args
+                    and "item_id" not in args
+                    and not args.get("path")
+                    and _foreground_contract(schema)
+                ):
+                    args = {
+                        **args,
+                        "fields": _sanitize_foreground_fields(doc, args["fields"]),
+                    }
                 patch = schema_fields.plan_edit(schema, doc, args)
             rule = self.spec["schema"].get("properties", {}).get("type")
             role = self.spec["agents"][self.actor]
@@ -781,7 +977,14 @@ class Control:
                 remove_id=args.get("remove_id"),
             )
             self.revision = updated["revision"]
-            return {"ok": True, "revision": self.revision}
+            result = {"ok": True, "revision": self.revision}
+            if set(args) == {"process"}:
+                from .model_edit import process_id_tip
+
+                tip = process_id_tip(self, args["process"])
+                if tip:
+                    result["tips"] = tip
+            return result
         if name in ("send", "pause", "review"):
             field = {"send": "message", "pause": "reason", "review": "note"}[name]
             # Check here instead of SDK pre-validation, which would echo the text.

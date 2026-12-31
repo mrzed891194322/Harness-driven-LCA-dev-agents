@@ -227,14 +227,21 @@ def describe(schema, doc, path, values=None):
     )
 
 
-def _check(view, old_rules, rules, old, new, supplied):
+def _check(view, old_rules, rules, old, new, supplied, *, within_item=False):
     if _locked(old_rules + rules):
         raise ValueError("不能改写只读字段。")
+    nested_row_list = (
+        within_item
+        and isinstance(old, list)
+        and isinstance(new, list)
+        and any(isinstance(x, (dict, list)) for x in old)
+    )
     if (
         isinstance(old, dict)
         and not isinstance(new, dict)
         or isinstance(old, list)
         and any(isinstance(x, (dict, list)) for x in old)
+        and not nested_row_list
     ):
         raise ValueError("为保留未传字段，请按对象或数组行路径局部修改。")
     if isinstance(old, list) and old:
@@ -262,10 +269,11 @@ def _check(view, old_rules, rules, old, new, supplied):
                 before,
                 new[key],
                 supplied[key],
+                within_item=within_item,
             )
 
 
-def changes(schema, doc, path, fields):
+def changes(schema, doc, path, fields, *, within_item=False):
     """Plan only explicitly supplied keys. Full validation belongs to validate/deliver."""
     if not fields:
         raise ValueError("请至少提供一个字段。")
@@ -273,7 +281,7 @@ def changes(schema, doc, path, fields):
     old, new, exists, previous, rules, locked = _scope(view, schema, doc, path, fields)
     if locked:
         raise ValueError("不能改写只读对象。")
-    _check(view, previous, rules, old, new, fields)
+    _check(view, previous, rules, old, new, fields, within_item=within_item)
     if not exists:
         return [dict(op="add", path=path, value=new)]
     return [
@@ -299,7 +307,10 @@ def find_fields(schema: dict, field: str) -> dict:
         if isinstance(base, dict):
             node = {**base, **node}
         keys = ("type", "description", "readOnly", "enum", "const", "required", "$ref")
-        return {k: node[k] for k in keys if k in node}
+        info = {k: node[k] for k in keys if k in node}
+        if isinstance(node.get("properties"), dict):
+            info["fields"] = list(node["properties"])
+        return info
 
     def visit(rule, parts, conditional=False):
         if (
@@ -376,6 +387,10 @@ def preview(schema, doc, path, values=None):
 
 def inspect_pointer(schema, key, path):
     """Read-only notations. A real top-level property wins over the draft name."""
+    if isinstance(path, str) and path.startswith("#"):
+        path = path[1:]
+    if isinstance(path, str) and path not in ("", "/") and path.endswith("/"):
+        path = path.rstrip("/")
     if path in (".", "$", "/") and path not in schema.get("properties", {}):
         return ""
     if key and key not in schema.get("properties", {}):
@@ -416,8 +431,65 @@ def lookup(schema, key, field, parent=None) -> dict:
     return result
 
 
+def _definition_summary(schema, node, path, field):
+    view = _View(schema)
+    base = view.refs.get(node.get("$ref")) if isinstance(node, dict) else None
+    merged = {**base, **node} if isinstance(base, dict) and isinstance(node, dict) else node
+    info = {}
+    if isinstance(merged, dict):
+        for key in ("type", "description", "readOnly", "enum", "const", "required", "$ref"):
+            if key in merged:
+                info[key] = merged[key]
+        if isinstance(merged.get("properties"), dict):
+            info["fields"] = list(merged["properties"])
+        if "items" in merged:
+            item = merged["items"]
+            item_base = view.refs.get(item.get("$ref")) if isinstance(item, dict) else None
+            item_node = (
+                {**item_base, **item} if isinstance(item_base, dict) else item
+            )
+            if isinstance(item_node, dict):
+                info["items"] = {
+                    k: item_node[k]
+                    for k in ("type", "description", "enum", "$ref")
+                    if k in item_node
+                }
+                if isinstance(item_node.get("properties"), dict):
+                    info["items"]["fields"] = list(item_node["properties"])
+    return dict(path=path, field=field, **info)
+
+
 def definition_at(schema, path) -> dict:
-    parts = _pointer(path).parts
+    parts = list(_pointer(path).parts)
+    if parts and parts[0] == "$defs":
+        defs = schema.get("$defs")
+        if not isinstance(defs, dict) or len(parts) < 2 or parts[1] not in defs:
+            raise ValueError("此处未找到该字段。用 field 查名称，或用 path 空串查顶层。")
+        node = defs[parts[1]]
+        walked = ["$defs", parts[1]]
+        for token in parts[2:]:
+            if not isinstance(node, dict):
+                raise ValueError("此处未找到该字段。用 field 查名称，或用 path 空串查顶层。")
+            view = _View(schema)
+            if "$ref" in node:
+                node = view.refs.get(node["$ref"], node)
+            if token in ("-", "*"):
+                node = node.get("items") if isinstance(node, dict) else None
+            elif isinstance(node, dict) and token in node.get("properties", {}):
+                node = node["properties"][token]
+            elif isinstance(node, dict) and token in node:
+                node = node[token]
+            else:
+                raise ValueError("此处未找到该字段。用 field 查名称，或用 path 空串查顶层。")
+            walked.append(token)
+        if not isinstance(node, dict):
+            raise ValueError("此处未找到该字段。用 field 查名称，或用 path 空串查顶层。")
+        pointer = JsonPointer.from_parts(walked).path
+        return dict(
+            matches=[_definition_summary(schema, node, pointer, walked[-1])],
+            limited=False,
+            hint="这是 Schema 内部定义，不是主稿可写路径。",
+        )
     if parts and parts[-1] in ("-", "*"):
         parts.pop()
     if not parts:
@@ -477,7 +549,9 @@ def plan_edit(schema, doc, args):
         path = row_path + path
     if "fields" not in args or set(args) - {"fields", "path", "item_id"}:
         raise ValueError("顶层只传 fields，子对象另传 path。")
-    return changes(schema, doc, path, args["fields"])
+    return changes(
+        schema, doc, path, args["fields"], within_item="item_id" in args
+    )
 
 
 def guard_edit(schema, before, after, patch, *, remove_id=None, item_id=None):
@@ -558,7 +632,19 @@ def repair_hint(schema, doc, problem):
         return {}
     if sum(isinstance(r, dict) and r.get(id_field(schema)) == key for r in rows) != 1:
         return {}
-    return {
-        "item_id": key,
-        "tips": f"用 item_id 和 fields 修订该行{('的 ' + field[:56]) if field else ''}。",
-    }
+    contract = schema.get("properties", {}).get("type", {})
+    model = isinstance(contract, dict) and contract.get("const") == "model@1"
+    if model and path.startswith("/data/items/"):
+        tips = (
+            "映射行请用 mapping.record(replace=true)、mapping.select 或 mapping.defer 修订，"
+            "不要手写 selected 或 adoption。"
+        )
+    elif field and "/" in field:
+        root = field.split("/", 1)[0]
+        tips = (
+            f"用 item_id 和 fields 修订该行，嵌套字段写成 fields={{'{root}': {{...}}}}，"
+            f"不要把路径写进键名。"
+        )
+    else:
+        tips = f"用 item_id 和 fields 修订该行{('的 ' + field[:56]) if field else ''}。"
+    return {"item_id": key, "tips": tips}

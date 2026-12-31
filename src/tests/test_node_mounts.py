@@ -137,6 +137,7 @@ def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
         (["read", "edit"], "唯一交卷人"),
         (["edit", "deliver"], "需要挂载 read"),
         (["read", "deliver", "edit", "bash"], "未知或重复"),
+        (["read", "deliver", "edit", "help"], "tools.workflow"),
         (["read", "deliver", "edit", "map_select"], "mapping@4"),
         (["read", "deliver", "edit", "harness_control.edit"], "不能通过业务工具"),
         (

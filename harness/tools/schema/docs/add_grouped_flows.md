@@ -1,0 +1,9 @@
+# 一次提交汇总与分项
+
+最上层汇总及其直属分项用 `schema.add_grouped_flows` 一次提交。`total` 须含 `map_as`，`components` 为 1 至 20 行。例如电耗总量与分项
+
+```json
+{"total":{"id":"E0","flow":"电","process":"涂布","kind":"energy","exchange":"external_input","ref":"S1#L9","value":10,"unit":"kWh","map_as":"total"},"components":[{"id":"E1","flow":"电","process":"涂布","kind":"energy","exchange":"external_input","ref":"S1#L10","value":6,"unit":"kWh"}]}
+```
+
+`map_as` 选 `total` 或 `components`。计划指定情景时在各行补 `scenario`。已有行补分组改用 `schema.group_items`。

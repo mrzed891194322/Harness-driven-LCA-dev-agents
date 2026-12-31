@@ -45,8 +45,6 @@ def schema() -> dict:
         },
         factor_ref=_REF,
     )
-    item["if"] = {"required": ["ref"]}
-    item["else"] = {"required": ["activity_ref", "factor_ref"]}
     excluded = _object("id reason ref", id=_TEXT, reason=_TEXT, ref=_REF)
     scenario = _object(
         "id changed_id changed_field ref",
@@ -136,6 +134,11 @@ def _prepare(spec, data):
             if "activity_ref" in item or "factor_ref" in item:
                 raise ValueError(f"items[{i}] 同一出处只传 ref，分开引用请删掉 ref。")
             item["activity_ref"] = item["factor_ref"] = item.pop("ref")
+        elif "activity_ref" not in item or "factor_ref" not in item:
+            raise ValueError(
+                f"items[{i}] (id={item['id']}) 缺少出处：活动量与因子同一出处请传 ref='S1#L2'；"
+                "不同出处请同时传 activity_ref 和 factor_ref。"
+            )
         item["unit"] = item["unit"].strip()
         item["factor_unit"] = item["factor_unit"].strip()
         _check_units(item, data["unit"])
@@ -311,7 +314,9 @@ def write(control, payload) -> dict:
     ):
         raise ValueError("请核对本轮主稿类型与计划字段。")
     if draft != doc and not payload.get("replace"):
-        raise ValueError("主稿已有内容，请先核对，确认整稿替换时传 replace=true。")
+        raise ValueError(
+            "主稿已有内容，确认整稿替换时请在 factor_analysis 对象内传 replace=true。"
+        )
     data = deepcopy(payload)
     doc["upstream"] = _prepare(spec, data)
     errors = cell_evidence.check_factor_sources(

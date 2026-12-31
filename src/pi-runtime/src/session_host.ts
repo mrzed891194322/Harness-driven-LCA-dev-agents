@@ -46,7 +46,7 @@ import {
   writeJson,
 } from "./injection.js";
 import { exportTranscript, type TranscriptState } from "./transcript.js";
-import { SettleGuard, settlePolicyOf } from "./settle_guard.js";
+import { appendSoftLimitHint, SettleGuard, settlePolicyOf } from "./settle_guard.js";
 import { installSubmitBoundary } from "./submit_boundary.js";
 import { installArgCoerceOnSession } from "./arg_coerce.js";
 import { installGuardedReadToolsOnSession } from "./guarded_read_tools.js";
@@ -420,6 +420,16 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
     systemPrompt: systemPromptFromSpec(spec),
     extensionFactories: [
       (pi) => {
+        const pendingArgs = new Map<string, Record<string, unknown>>();
+        let pendingSoftHint = "";
+        pi.on("tool_execution_start", (event) => {
+          pendingSoftHint = "";
+          const args =
+            event.args && typeof event.args === "object" && !Array.isArray(event.args)
+              ? (event.args as Record<string, unknown>)
+              : {};
+          pendingArgs.set(event.toolCallId, args);
+        });
         pi.on("tool_call", (event, ctx) => {
           // MCP reconnects may register additional operations after session setup.
           if (roleTools && !roleTools.has(event.toolName)) {
@@ -437,20 +447,55 @@ async function createPiSessionOnce(spec: SessionLaunchSpec): Promise<LiveSession
           if (settle) return settle.onToolCall(event.toolName, input, () => ctx.abort());
           return undefined;
         });
+        pi.on("tool_execution_end", (event, ctx) => {
+          const input = pendingArgs.get(event.toolCallId) ?? {};
+          pendingArgs.delete(event.toolCallId);
+          if (!settle || !event.isError) return;
+          const text = Array.isArray(event.result?.content)
+            ? event.result.content
+                .filter((part: { type?: string; text?: string }) => part?.type === "text")
+                .map((part: { text?: string }) => String(part.text ?? ""))
+                .join("\n")
+            : typeof event.result === "string"
+              ? event.result
+              : "";
+          // Schema validation runs before tool_call, so identical invalid calls
+          // would otherwise bypass same_tool_limit.
+          if (text.startsWith("Validation failed for tool ")) {
+            const diagnostic = modelDiagnostic(text);
+            const noted = settle.noteClientValidation(
+              event.toolName,
+              input,
+              () => ctx.abort(),
+              diagnostic,
+            );
+            if (noted?.phase === "soft") pendingSoftHint = noted.reason;
+          } else {
+            settle.noteToolError(event.toolName, input, modelDiagnostic(text) || text);
+          }
+        });
         if (roleTools) {
           // Validator errors may occur before MCP execution. Remove the redundant
           // argument echo from subsequent model requests, including restored turns.
           pi.on("context", (event) => ({
-            messages: event.messages.map(message => {
-              if (message.role !== "toolResult" || !message.isError) return message;
-              // The SDK may reject unlisted tools before tool_call.
-              if (message.toolName.startsWith("mcp__") && !roleTools.has(message.toolName)) {
-                return { ...message, content: [{ type: "text" as const, text: accessDenied }] };
-              }
-              return { ...message, content: message.content.map(part =>
-                part.type === "text" ? { ...part, text: modelDiagnostic(part.text) } : part
-              ) };
-            }),
+            messages: appendSoftLimitHint(
+              event.messages.map(message => {
+                if (message.role !== "toolResult" || !message.isError) return message;
+                // The SDK may reject unlisted tools before tool_call.
+                if (message.toolName.startsWith("mcp__") && !roleTools.has(message.toolName)) {
+                  return { ...message, content: [{ type: "text" as const, text: accessDenied }] };
+                }
+                const helpFor = roleTools.has("mcp__workflow__help") ? message.toolName : undefined;
+                return { ...message, content: message.content.map(part =>
+                  part.type === "text" ? { ...part, text: modelDiagnostic(part.text, helpFor) } : part
+                ) };
+              }),
+              pendingSoftHint,
+            ),
+          }));
+        } else if (settle) {
+          pi.on("context", (event) => ({
+            messages: appendSoftLimitHint(event.messages, pendingSoftHint),
           }));
         }
         // MCP may re-register tools after connect/reconnect; re-wrap prepareArguments.

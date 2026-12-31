@@ -11,7 +11,7 @@
 | `mapping` 映射判断 | `record` 登记用量，`candidates` 补备选，`select` 选择，`defer` 暂缓，`summary` 管理人工缺口 | 操作当前稿，不修改数据库。候选登记不等于选定 |
 | `openlca` 数据库和求解 | `query_descriptors` 查找，`inspect_provider` 核实供方，`build_model` 实建并计算，系统分析用 `inspect_system`、`solve_system` 等 | 逐项授权。写库必须有已确认的本机工作副本和完整证据。中断后先查记录 |
 | `calculation` 数值计算 | `evaluate` 算式，`convert` 同量纲换算 | 签发本轮计算回执，不代替专业判断 |
-| `workflow` 协作与提交 | `shared_write`、`shared_read` 共享临时材料，`send` 交接，`review` 复核，`pause` 暂停，`deliver` 交卷 | 只联系本岗位获准的成员，复核对应实读修订，只有交卷人可正式提交 |
+| `workflow` 运行控制 | `help` 查操作手册，`shared_write`、`shared_read` 共享临时材料，`send` 交接，`review` 复核，`pause` 暂停，`deliver` 交卷 | 只联系本岗位获准的成员，复核对应实读修订，只有交卷人可正式提交 |
 
 按需挂载。例如一名只读复核员可用以下配置。
 
@@ -19,10 +19,25 @@
 tools:
   reader: [read, pdf]
   schema: [read, receipt, inspect, validate]
-  workflow: [review, send, pause]
+  workflow: [help, review, send, pause]
 ```
 
 `pdf` 和 `receipt` 是授权项，不新增同名调用。未选原件时不挂载阅读器。没有 PDF 时不向模型展示页码等选项。主稿不接收原件参数。原件引用使用正式编号，快捷输入可传短编号，实际写入时展开。
+
+## 按需查手册
+
+在岗位的 `tools.workflow` 中加 `help`。启动时只提供调用说明和本岗位可查的工具组。Agent 可以直接查某一页，也可以先查目录。
+
+| 调用 | 返回内容 |
+|---|---|
+| `workflow.help(tool="schema")` | `topics` 列出可见主题及标题。上面的复核员可见 read、receipt、inspect、validate |
+| `workflow.help(tool="schema", topic="batch_edit")` | 仅当本轮实际提供 `schema.edit` 且带 `items` 时，`text` 返回[批量新增示例](../../harness/tools/schema/docs/batch_edit.md) |
+| `workflow.help(tool="schema", topic="add_flows")` | 前景清单编辑岗按窄动作查阅，例如[登记直接流](../../harness/tools/schema/docs/add_flows.md)。该岗看不到 `edit`、`batch_edit` 以及讲解 `schema.edit` 的页面 |
+| `workflow.help(tool="calculation", topic="variables")` | 有 `calculation.evaluate` 权限时可读[变量示例](../../harness/tools/calculation/docs/variables.md)。只挂载 convert 时只能读换算说明 |
+
+查询不会读取主稿、取得修订号、执行示例或结束回合。校验有缺项、编辑参数混用、窄动作参数不符、公式缺少变量等情况可返回 `help` 引用。窄动作失败时引用指向该动作自己的主题。工具报错时 Pi 在简短原因后给出对应的查询写法。是否查阅和如何纠正由 Agent 决定。未授权的查询只提示“当前角色无权限。”。
+
+第一版覆盖 Schema Editor 和 Calculation。[主题索引](../../src/backend/lca/tool_help.py)按角色实际拿到的工具描述过滤，不以配置里是否登记过 `edit` 为准。新增主题时，在对应工具的 `docs/` 放入 UTF-8 Markdown，在索引中声明权限条件并补测试。每页至多 8 KiB，较长的说明按任务拆页。查询只接受已登记的工具和主题，不支持路径、符号链接或任意目录扫描。
 
 ## 常用操作
 

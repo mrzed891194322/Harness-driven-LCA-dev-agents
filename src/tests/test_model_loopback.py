@@ -275,57 +275,73 @@ def test_grouped_author_delivers_through_pi(tmp_path, monkeypatch, workflow):
     job = _job(tmp_path, b"water 4 kg\nwater factor 3 L/kg\n")
     if workflow == "foreground":
         fields = dict(product="Product", basis="1 kg")
-        edits = [
-            dict(
-                items=[
-                    dict(
-                        id="w",
-                        flow="water",
-                        process="workshop",
-                        kind="water",
-                        exchange="external_input",
-                        ref="S1#L1",
-                        value=4,
-                        unit="kg",
-                    )
-                ]
+        writes = [
+            (
+                "mcp__schema__add_flows",
+                dict(
+                    rows=[
+                        dict(
+                            id="w",
+                            flow="water",
+                            process="workshop",
+                            kind="water",
+                            exchange="external_input",
+                            ref="S1#L1",
+                            value=4,
+                            unit="kg",
+                        )
+                    ]
+                ),
             ),
-            dict(item_id="w", fields={"reason": "recorded input"}),
-            dict(
-                fields=dict(
+            (
+                "mcp__schema__set_summary",
+                dict(
                     coverage="complete",
+                    gaps=[],
                     reference_flow=dict(name="Product", quantity=1, unit="kg"),
                 ),
             ),
         ]
         actor = "editor"
+        formula = dict(expression="a/b", unit="1")
+        help_calls = [
+            ("mcp__calculation__evaluate", formula),
+            ("mcp__workflow__help", dict(tool="calculation", topic="variables")),
+            ("mcp__calculation__evaluate", dict(formula, values={"a": 3, "b": 4})),
+            ("mcp__workflow__help", dict(tool="schema")),
+        ]
     else:
+        help_calls = []
         fields = dict(metric="water", baseline="1 kg", scope="contribution")
-        edits = [
-            dict(
-                factor_analysis=dict(
-                    unit="L",
-                    method="direct",
-                    items=[
-                        dict(
-                            id="w",
-                            activity=4,
-                            unit="kg",
-                            activity_ref="S1#L1",
-                            factor=3,
-                            factor_unit="L/kg",
-                            factor_ref="S1#L2",
-                        )
-                    ],
-                    excluded=[],
-                )
+        writes = [
+            (
+                "mcp__schema__edit",
+                dict(
+                    factor_analysis=dict(
+                        unit="L",
+                        method="direct",
+                        items=[
+                            dict(
+                                id="w",
+                                activity=4,
+                                unit="kg",
+                                activity_ref="S1#L1",
+                                factor=3,
+                                factor_unit="L/kg",
+                                factor_ref="S1#L2",
+                            )
+                        ],
+                        excluded=[],
+                    )
+                ),
             )
         ]
         actor = "analyst"
     calls = [
+        *help_calls,
         ("mcp__schema__read", {}),
         ("mcp__reader__read", {"source": "S1"}),
-        *[("mcp__schema__edit", edit) for edit in edits],
+        *writes,
         ("mcp__workflow__deliver", {}),
     ]
     requests = []
@@ -360,3 +376,22 @@ def test_grouped_author_delivers_through_pi(tmp_path, monkeypatch, workflow):
     assert not any("mapping" in name or "harness_control" in name for name in offered)
     assert ("mcp__openlca__solve_system" in offered) == (workflow == "impact_analysis")
     assert job.p.version(workflow, "v1")["coverage"] == "complete"
+    if workflow == "foreground":
+        manual = (ROOT / "harness/tools/calculation/docs/variables.md").read_text(
+            "utf8"
+        )
+        assert manual.splitlines()[0] not in str(requests[0])
+        error = requests[1]["messages"][-1]["content"]
+        assert 'workflow.help(tool="calculation", topic="variables")' in error
+        page, retry, index, draft = [
+            json.loads(req["messages"][-1]["content"]) for req in requests[2:6]
+        ]
+        assert page["text"].strip() == manual.strip()
+        assert retry["quantity"] == 0.75
+        assert "edit" not in index["topics"] and "batch_edit" not in index["topics"]
+        assert "process" not in index["topics"]
+        assert "add_flows" in index["topics"] and "set_summary" in index["topics"]
+        assert "text" not in index
+        assert draft["revision"] == 1
+        assert "mcp__schema__edit" not in offered
+        assert "mcp__schema__add_flows" in offered

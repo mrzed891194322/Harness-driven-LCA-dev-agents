@@ -8,10 +8,12 @@ import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-work
 import { arr, nullable, obj, str } from "@earendil-works/pi-schema";
 import {
   coerceStringifiedArrayArgs,
+  dropOptionalEmptyStrings,
   installArgCoerceOnSession,
   schemaAllowsArray,
   tryParseJsonArray,
 } from "./arg_coerce.js";
+import { compile } from "@earendil-works/pi-schema";
 
 const submitParams = {
   type: "object",
@@ -187,4 +189,68 @@ test("SDK: submit receives parsed artifacts and write preserves JSON-looking tex
     await session.abort();
     session.dispose();
   }
+});
+
+test("optional empty strings are dropped; required empty strings stay blocked", () => {
+  const schema = {
+    type: "object",
+    properties: {
+      id: { type: "string", pattern: "\\S" },
+      note_id: { type: "string", pattern: "\\S" },
+      items: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id"],
+          properties: {
+            id: { type: "string", pattern: "\\S" },
+            calculation_id: { type: "string", pattern: "\\S" },
+            reason: { type: "string", pattern: "\\S" },
+            correction: {
+              type: "object",
+              required: ["reason"],
+              properties: { reason: { type: "string" } },
+            },
+          },
+        },
+      },
+    },
+    required: ["id"],
+  };
+  const optional = {
+    id: "row",
+    note_id: "",
+    items: [{ id: "a", calculation_id: "", reason: "", correction: { reason: "" } }],
+  };
+  dropOptionalEmptyStrings(optional, schema);
+  assert.equal("note_id" in optional, false);
+  assert.equal("calculation_id" in optional.items[0], false);
+  assert.equal("reason" in optional.items[0], false);
+  assert.equal(optional.items[0].correction.reason, "");
+
+  const requiredEmpty = { id: "", items: [{ id: "" }] };
+  dropOptionalEmptyStrings(requiredEmpty, schema);
+  assert.equal(requiredEmpty.id, "");
+  assert.equal(requiredEmpty.items[0].id, "");
+  assert.equal(compile(schema).validate(requiredEmpty).ok, false);
+});
+
+test("schema.inspect path empty string is preserved; unconstrained optional blanks stay", () => {
+  const inspect = {
+    type: "object",
+    properties: {
+      path: { type: "string" },
+      field: { type: "string", minLength: 1 },
+      values: { type: "object" },
+    },
+  };
+  const preview = { path: "", values: { coverage: "partial" } };
+  dropOptionalEmptyStrings(preview, inspect);
+  assert.equal(preview.path, "");
+  assert.deepEqual(preview.values, { coverage: "partial" });
+
+  const blankField = { path: "", field: "" };
+  dropOptionalEmptyStrings(blankField, inspect);
+  assert.equal(blankField.path, "");
+  assert.equal("field" in blankField, false);
 });

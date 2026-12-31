@@ -112,6 +112,7 @@ def test_pi_counts_and_private_csv(journal, tmp_path, monkeypatch, capsys):
         turn="b",
     )
     call(j, "4", "map_summary", {"ok": True}, turn="b")
+    call(j, "5", "help", {"ok": True, "text": SECRET}, server="workflow", turn="b")
     j.append("turn", agent=SECRET, turn_id="c")
     j.append("turn", agent="editor", turn_id="d")
     for _ in range(310):
@@ -135,6 +136,7 @@ def test_pi_counts_and_private_csv(journal, tmp_path, monkeypatch, capsys):
     ]
     assert row["实际参与角色"] == "editor,search,agent_1"
     assert row["协作回合数"] == 4
+    assert row["查阅手册调用数"] == 1 and row["查阅手册失败数"] == 0
     assert row["预检调用数"] == 3
     assert row["预检失败数"] == row["预检调用故障数"] == 1
     assert row["编辑失败数"] == row["读取失败数"] == row["交卷拒收数"] == 1

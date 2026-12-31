@@ -257,3 +257,100 @@ def test_flat_value_requires_original_dimension(task):
     result = c.call("map_record", **meter(unit="kg"))
     assert not result["ok"] and "量纲" in result["error"]
     assert ok(c, "read") == before
+
+
+def test_guard_model_blocks_raw_edit_into_data_items_and_uuid_process_id(task):
+    c = task[0]
+    ok(c, "read")
+    before = ok(c, "read")
+    forged = dict(
+        op="add",
+        path="/data/items/-",
+        value=dict(
+            id="HT-elec",
+            flow="electricity",
+            quantity=5,
+            unit="kWh",
+            state="matched",
+            reason="forged",
+            candidates=[],
+            trace=[],
+            process="finish",
+            selected="x",
+            adoption=dict(status="ready", basis="matched"),
+        ),
+    )
+    blocked = c.call("edit", changes=[forged])
+    assert not blocked["ok"]
+    assert "mapping.record" in blocked["error"] or "map_record" in blocked["error"]
+    assert ok(c, "read") == before
+    uid = "be274628-ee19-4171-9e9f-c43690a551cd"
+    bad_process = c.call("edit", process=output(id=uid))
+    assert not bad_process["ok"]
+    assert "UUID" in bad_process["error"] or "工序代号" in bad_process["error"]
+    ok(c, "edit", process=output())
+    bad_map = c.call("map_record", **meter(process=uid))
+    assert not bad_map["ok"]
+    assert "UUID" in bad_map["error"] or "工序代号" in bad_map["error"]
+
+
+def test_map_record_deduplicates_identical_observations_and_pinpoints_missing_unit_in_rows(
+    task,
+):
+    c = task[0]
+    ok(c, "read")
+    ok(c, "edit", process=output())
+    row = meter()
+    obs = {k: row[k] for k in ("source", "line", "value", "unit")}
+    saved = ok(c, "map_record", **row, observations=[obs])
+    assert saved["quantity"] == 5
+    conflict = c.call(
+        "map_record",
+        **meter(id="other", line=1, value=10),
+        observations=[dict(source="S1", line=1, value=9, unit="kWh")],
+    )
+    assert not conflict["ok"]
+    assert "observations" in conflict["error"]
+    missing = meter(id="m-elec", value=29)
+    del missing["unit"]
+    unknown = meter(id="m-gas", flow="gas", line=5, unknown=True, reason="not metered")
+    del unknown["value"], unknown["unit"]
+    batch = c.call(
+        "map_record",
+        rows=[
+            dict(missing, reason="meter"),
+            unknown,
+        ],
+    )
+    assert not batch["ok"]
+    assert "rows[0]" in batch["error"]
+    assert "unit" in batch["error"]
+    assert "unknown=true" in batch["error"]
+
+
+def test_map_record_rows_schema_orders_value_before_unit_and_guides_state_removal(
+    task,
+):
+    c, _, rid, _ = task
+    props = c.tools["map_record"]["inputSchema"]["properties"]["rows"]["items"][
+        "properties"
+    ]
+    keys = list(props)
+    assert keys.index("value") + 1 == keys.index("unit")
+    assert props["unit"].get("description")
+    assert props["state"].get("description")
+    assert props["unknown"].get("description")
+    ok(c, "read")
+    ok(c, "edit", process=output())
+    before = ok(c, "read")
+    rows = [meter(), meter(id="extra", line=1, value=10)]
+    for row in rows:
+        row.pop("reason")
+    rows[0]["state"] = "pending"
+    picked = select(rid)
+    picked.pop("basis_quote")
+    reply = c.call("map_record", rows=rows, choice=picked)
+    assert not reply["ok"]
+    assert "state" in reply["error"]
+    assert "删去" in reply["error"] or "省略" in reply["error"]
+    assert ok(c, "read") == before

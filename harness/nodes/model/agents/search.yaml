@@ -6,4 +6,4 @@ tools:
   schema: [read, receipt, inspect, validate]
   mapping: [candidates]
   openlca: [health_check, query_descriptors, query_descriptors_batch, get_process_details, get_flow_providers, validate_providers_batch, inspect_provider]
-  workflow: [shared_read, shared_write, send, pause]
+  workflow: [help, shared_read, shared_write, send, pause]

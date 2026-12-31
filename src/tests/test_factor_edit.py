@@ -333,14 +333,38 @@ def test_receipt_fraction_mismatch_blocks_delivery(tmp_path):
     assert not ctrl.call("deliver")["accepted"]
 
 
+def test_partial_ref_gives_explicit_missing_ref_guidance_and_replace_hint(tmp_path):
+    ctrl = editor(tmp_path)
+    assert ctrl.call("read")["ok"]
+    partial = example()
+    del partial["items"][0]["activity_ref"]
+    reply = ctrl.call("edit", factor_analysis=partial)
+    assert not reply["ok"]
+    assert "参数不符合工具定义" not in reply["error"]
+    assert "同一出处" in reply["error"] and "activity_ref" in reply["error"]
+    assert "factor_ref" in reply["error"]
+    missing = example()
+    del missing["items"][0]["activity_ref"]
+    del missing["items"][0]["factor_ref"]
+    blank = ctrl.call("edit", factor_analysis=missing)
+    assert not blank["ok"]
+    assert "同一出处" in blank["error"] and "ref" in blank["error"]
+    data = example()
+    write(ctrl, data)
+    again = ctrl.call("edit", factor_analysis=data)
+    assert not again["ok"]
+    assert "factor_analysis" in again["error"] and "replace=true" in again["error"]
+
+
 def test_short_form_parameter_error_identifies_missing_field(tmp_path):
     ctrl = editor(tmp_path)
     assert ctrl.call("read")["ok"]
     request = example()
     del request["items"][0]["factor_ref"]
     result = ctrl.call("edit", factor_analysis=request)
-    assert result["code"] == "invalid_arguments"
+    assert not result["ok"]
     assert "factor_ref" in result["error"] and "items[0]" in result["error"]
+    assert "参数不符合工具定义" not in result["error"]
 
 
 def _cited_estimate(tmp_path):

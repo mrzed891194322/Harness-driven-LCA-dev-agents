@@ -17,6 +17,9 @@ _LINES = re.compile(r"L([0-9]+)(?:-L?([0-9]+))?" + _NOTE, re.I)
 _CHINESE = re.compile(r"第\s*([0-9]+)(?:\s*[-至–]\s*([0-9]+))?\s*行" + _NOTE)
 _PREFIX = re.compile(r"行\s*([0-9]+)(?:\s*[-至–]\s*行?\s*([0-9]+))?" + _NOTE)
 _PARAGRAPH = re.compile(r"(?:word/\w+\.xml|Slide[0-9]+)#P[0-9]+")
+_PDF = re.compile(
+    r"p\.([1-9][0-9]*)(?:@([0-9]*\.?[0-9]+),([0-9]*\.?[0-9]+),([0-9]*\.?[0-9]+),([0-9]*\.?[0-9]+))?$"
+)
 _NUMBER = re.compile(
     r"[+−-]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+|(?=\.[0-9]))(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?"
 )
@@ -209,6 +212,39 @@ def line_locator(address):
 
 def paragraph_locator(address):
     return _PARAGRAPH.fullmatch(address.strip())
+
+
+def pdf_locator(address):
+    """PDF page or region locator: p.N or p.N@left,top,right,bottom."""
+    return _PDF.fullmatch(address.strip())
+
+
+def check_pdf_locator(project: Project, metadata: dict, source_id: str, address: str):
+    """Confirm a bound PDF original contains the cited page and optional region."""
+    match = pdf_locator(address)
+    if not match:
+        raise ValueError("PDF 定位须为 p.页码 或 p.页码@左,上,右,下。")
+    page = int(match[1])
+    region = match.groups()[1:]
+    if region[0] is not None:
+        left, top, right, bottom = (float(v) for v in region)
+        if not (0 <= left < right <= 1 and 0 <= top < bottom <= 1):
+            raise ValueError("PDF 区域坐标须满足 0≤左<右≤1 且 0≤上<下≤1。")
+    from pypdf import PdfReader
+
+    try:
+        with sources.staged_file(project, metadata, source_id) as stream:
+            if b"%PDF-" not in stream.read(1024):
+                raise ValueError("该定位须引用已绑定的 PDF 原件。")
+            stream.seek(0)
+            pages = len(PdfReader(stream).pages)
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("无法核对 PDF 原件页码。") from None
+    if page > pages:
+        raise ValueError("PDF 页码超出原件范围。")
+    return match
 
 
 def check_lines(

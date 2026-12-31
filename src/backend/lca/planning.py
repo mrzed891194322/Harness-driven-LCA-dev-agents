@@ -170,6 +170,10 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
             if "pause" in actions:
                 prompt.append("确实需要研究者介入时用 pause(reason)。")
         else:
+            if "help" in actions:
+                prompt.append(
+                    "不熟悉操作或反复出错时可用 workflow.help(tool=组名) 查目录，加 topic 读示例。"
+                )
             if role["contacts"]:
                 prompt.append("可联系 " + "、".join(role["contacts"]))
             if "deliver" in actions:
@@ -201,7 +205,14 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
             or load_default_model(root),
         )
     if not any(
-        {"edit", "map_record", "map_item"}.intersection(role["actions"])
+        {
+            "edit",
+            "map_record",
+            "map_item",
+            "set_summary",
+            "add_flows",
+            "declare_no_data",
+        }.intersection(role["actions"])
         for role in result["agents"].values()
     ):
         raise ValueError("没有可写主稿的工具，请核对 edit 或 map_record 及其读取范围。")

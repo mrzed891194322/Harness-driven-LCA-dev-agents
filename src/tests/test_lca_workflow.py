@@ -85,8 +85,148 @@ def doc(ref):
     )
 
 
+def _exchange_token(row):
+    return f"{row['exchange']}_{row['direction']}"
+
+
+def _source_args(row):
+    trace = next(t for t in row["trace"] if t.get("origin") == "source")
+    raw = trace.get("raw") or {}
+    return dict(
+        id=row["id"],
+        flow=row["flow"],
+        process=row["process"],
+        kind=row["kind"],
+        ref=trace["ref"],
+        value=raw.get("value", row["quantity"]),
+        unit=raw.get("unit", row["unit"]),
+    )
+
+
+def _revise_foreground(call, data):
+    items = list((data.get("data") or {}).get("items") or [])
+    if data.get("coverage") == "no_data":
+        reply = call(
+            "declare_no_data",
+            evidence=list(data.get("evidence") or []),
+            gaps=list(data.get("gaps") or []),
+        )
+        assert reply["ok"], reply
+        return
+    summary = call(
+        "set_summary",
+        reference_flow=data["reference_flow"],
+        coverage=data["coverage"],
+        gaps=list(data.get("gaps") or []),
+    )
+    assert summary["ok"], summary
+    have = {row["id"] for row in call("read")["data"]["data"]["items"]}
+    pending = [row for row in items if row["id"] not in have]
+    pending.sort(key=lambda row: 0 if row.get("role") in ("parameter", "observation") else 1)
+    flows, observations, parameters, missing = [], [], [], []
+    for row in pending:
+        calc = next(
+            (
+                t.get("calculation_id")
+                for t in row.get("trace", [])
+                if t.get("calculation_id")
+            ),
+            None,
+        )
+        if calc:
+            payload = dict(
+                id=row["id"],
+                flow=row["flow"],
+                process=row["process"],
+                kind=row["kind"],
+                calculation_id=calc,
+            )
+            if row["role"] == "parameter":
+                reply = call(
+                    "adopt_calculated_parameter", basis=row["basis"], **payload
+                )
+            elif row["role"] == "observation":
+                reply = call(
+                    "adopt_calculated_observation",
+                    basis=row["basis"],
+                    exchange=_exchange_token(row),
+                    **payload,
+                )
+            else:
+                reply = call(
+                    "adopt_calculated_flow",
+                    exchange=_exchange_token(row),
+                    **payload,
+                )
+            assert reply["ok"], reply
+            continue
+        args = _source_args(row)
+        if row.get("state") == "unknown":
+            source = next(t for t in row["trace"] if t.get("origin") == "source")
+            missing_row = dict(
+                id=row["id"],
+                flow=row["flow"],
+                process=row["process"],
+                kind=row["kind"],
+                ref=source["ref"],
+                missing=row.get("reason") or source.get("raw", {}).get("value"),
+            )
+            if row["role"] == "parameter":
+                missing.append(("add_missing_parameters", dict(missing_row, basis=row["basis"])))
+            elif row["role"] == "observation":
+                missing.append(
+                    (
+                        "add_missing_observations",
+                        dict(
+                            missing_row,
+                            basis=row["basis"],
+                            exchange=_exchange_token(row),
+                        ),
+                    )
+                )
+            else:
+                missing.append(
+                    ("add_missing", dict(missing_row, exchange=_exchange_token(row)))
+                )
+            continue
+        if row["role"] == "parameter":
+            parameters.append(dict(args, basis=row["basis"]))
+        elif row["role"] == "observation":
+            observations.append(
+                dict(args, basis=row["basis"], exchange=_exchange_token(row))
+            )
+        elif row["role"] in ("total", "component"):
+            raise AssertionError("grouped rows need add_grouped_flows in the test driver")
+        else:
+            flows.append(dict(args, exchange=_exchange_token(row)))
+    if flows:
+        assert call("add_flows", rows=flows)["ok"]
+    if observations:
+        assert call("add_observations", rows=observations)["ok"]
+    if parameters:
+        assert call("add_parameters", rows=parameters)["ok"]
+    for action, row in missing:
+        assert call(action, rows=[row])["ok"]
+
+
 def revise(call, data):
-    assert call("edit", changes=[{"op": "replace", "path": "", "value": data}])["ok"]
+    reply = call("edit", changes=[{"op": "replace", "path": "", "value": data}])
+    if reply.get("ok"):
+        return
+    if (
+        reply.get("code") == "permission_denied"
+        and isinstance(data, dict)
+        and data.get("type") == "foreground@5"
+    ):
+        _revise_foreground(call, data)
+        return
+    assert reply["ok"], reply
+
+
+def cited_doc(ref, locator="L1"):
+    data = doc(ref)
+    data["data"]["items"][0]["trace"][0]["ref"] = f"{ref}#{locator}"
+    return data
 
 
 def plan(*ids, kind=None, **overrides):
@@ -127,18 +267,29 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
                 assert "C17" in call("read", source=ids[0])["text"]
                 assert "20 kg" in call("read", source=ids[1])["text"]
                 assert "二" in call("read", source=ids[2])["text"]
-                draft = doc(ids[0])
-                draft["data"]["items"][0]["quantity"] = "20 kg"
-                revise(call, draft)
                 refused = call("deliver")
-                assert refused["errors"][0]["path"] == "/data/items/0/quantity"
+                assert refused["errors"]
                 assert not Project(root, "case").history("foreground")
-                assert call("edit", item_id="I17", fields={"quantity": 20})["ok"]
+                bad = call(
+                    "add_flows",
+                    rows=[
+                        dict(
+                            id="I17",
+                            flow="污泥",
+                            process="P1",
+                            kind="waste",
+                            exchange="waste_output",
+                            ref="S1#Sheet!C17",
+                            value="20 kg",
+                            unit="kg",
+                        )
+                    ],
+                )
+                assert not bad["ok"]
+                revise(call, cited_doc(ids[0], "Sheet!C17"))
             else:
                 assert draft["data"]["items"] == []
-                draft = doc(ids[0])
-                draft["context"]["note"] = "new"
-                revise(call, draft)
+                revise(call, cited_doc(ids[0], "Sheet!C17"))
         else:
             assert draft["type"] == "mapping@4"
             assert not call("read", input="inventory")["ok"]
@@ -164,7 +315,7 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
     api = client(root, driver)
     data = BytesIO()
     book = Workbook()
-    book.active["C17"] = "20 kg"
+    book.active["C17"] = 20
     book.create_sheet("more")["B1"] = "备注"
     book.save(data)
     ids = [
@@ -183,7 +334,11 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
     )
     assert execute(api, req)["status"] == "committed"
     assert visits == ["editor"]
-    assert api.get(URL + "/history/foreground/v1").json() == doc(ids[0])
+    saved_v1 = api.get(URL + "/history/foreground/v1").json()
+    assert saved_v1["coverage"] == "complete"
+    assert saved_v1["data"]["items"][0]["id"] == "I17"
+    assert saved_v1["data"]["items"][0]["quantity"] == 20
+    assert saved_v1["data"]["items"][0]["trace"][0]["ref"] == ids[0] + "#Sheet!C17"
     old = plan(*ids, kind="standard", mode="revise", base="v1")
     assert not api.post(URL + "/preview", json=old).is_success
     new = execute(api, plan(*ids))
@@ -216,7 +371,9 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
     zipdata = api.get(URL + "/history/foreground/v1/archive")
     with ZipFile(BytesIO(zipdata.content)) as z:
         assert set(z.namelist()) == {"foreground.json", "manifest.json"}
-        assert json.loads(z.read("foreground.json")) == doc(ids[0])
+        archived = json.loads(z.read("foreground.json"))
+        assert archived["data"]["items"][0]["quantity"] == 20
+        assert archived["data"]["items"][0]["trace"][0]["ref"] == ids[0] + "#Sheet!C17"
 
 
 def test_continue_clears_work_and_reloads_archived_draft(root):
@@ -226,7 +383,7 @@ def test_continue_clears_work_and_reloads_archived_draft(root):
         actors.append(name)
         draft = call("read")["data"]
         if len(actors) == 1:
-            revise(call, doc(sid))
+            revise(call, cited_doc(sid))
             assert call("pause", reason="缺少基准")["ok"]
             return
         else:
@@ -349,7 +506,7 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
         assert not call("read", source=hidden)["ok"]
         raw = work / "sources" / selected / "raw"
         assert not raw.samefile(long_term / "sources" / selected / "raw")
-        assert call("read", source=selected)["text"] == "sample"
+        assert call("read", source=selected)["text"] == "sample 20 kg"
         assert (work / "schemas/foreground.json").is_file()
         assert (work / "current/foreground.json").is_file()
         assert call("read")["ok"]
@@ -360,14 +517,14 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
             assert call("send", to="editor", message="已复核")["ok"]
         else:
             assert not call("deliver")["ok"]
-            revise(call, doc(selected))
+            revise(call, cited_doc(selected))
             assert call("deliver")["ok"]
             assert not (long_term / "history/foreground/v1").exists()
             (work / "unrelated.txt").write_text("do not archive")
         runs.append(name)
 
     api = client(root, driver)
-    selected = upload(api, b"sample")
+    selected = upload(api, b"sample 20 kg")
     hidden = upload(api, b"secret")
     req = plan(
         selected, kind="sources", notes="Authorization: Bearer secret_example_123"
@@ -395,7 +552,9 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
     assert [r["call_id"] for r in records if r["type"] == "tool_call"] == [
         r["call_id"] for r in records if r["type"] == "tool_result"
     ]
-    assert records[-2]["data"] == doc(selected)
+    delivered = records[-2]["data"]
+    assert delivered["data"]["items"][0]["quantity"] == 20
+    assert delivered["data"]["items"][0]["trace"][0]["ref"] == selected + "#L1"
     assert all(not e["type"].startswith("tool_") for e in state["events"])
 
     raw = api.get(URL + "/history/foreground/v1").content
@@ -407,7 +566,9 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
         assert not (work / "inputs").exists()
         assert not call("read", input="inventory")["ok"]
         assert not call("read", source=selected)["ok"]
-        assert json.loads(call("read", source=chosen)["text"]) == doc(selected)
+        archived = json.loads(call("read", source=chosen)["text"])
+        assert archived["data"]["items"][0]["quantity"] == 20
+        assert archived["data"]["items"][0]["trace"][0]["ref"] == selected + "#L1"
         assert call("pause", reason="缺少目标数据")["ok"]
 
     later = execute(
@@ -468,17 +629,19 @@ def test_workspace_symlink_and_worker_lock_prevent_cleanup(root):
 def test_older_parent_is_not_the_version_allocator(root):
     def driver(name, prompt, call):
         call("read")
-        revise(call, doc(sid))
+        revise(call, cited_doc(sid))
         call("deliver")
 
     api = client(root, driver)
-    sid = upload(api, b"sample")
+    sid = upload(api, b"20 kg")
     assert execute(api, plan(sid, kind="sources"))["version"] == "v1"
     for num in (2, 3):
         assert not api.post(URL + "/preview", json=plan(sid, base="v1")).is_success
         state = execute(api, plan(sid))
         assert state["version"] == f"v{num}", state
-    assert api.get(URL + "/history/foreground/v2").json() == doc(sid)
+    saved_v2 = api.get(URL + "/history/foreground/v2").json()
+    assert saved_v2["data"]["items"][0]["quantity"] == 20
+    assert saved_v2["data"]["items"][0]["trace"][0]["ref"] == sid + "#L1"
     assert api.get(URL).json()["history"]["foreground"][0]["parent"] is None
     assert not (root / "workspace/projects/case/history/foreground/v2").exists()
 
@@ -491,7 +654,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
         draft = call("read")["data"]
         if len(visits) == 1:
             assert draft["type"] == "foreground@5"
-            revise(call, doc(sid))
+            revise(call, cited_doc(sid))
             assert not call("review", verdict="checked", note="编辑自签")["ok"]
             assert call("send", to="reviewer", message="核对计量依据")["ok"]
         elif name == "reviewer":
@@ -500,8 +663,12 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
             )["ok"]
             assert call("send", to="editor", message="请补充工序说明")["ok"]
         else:
-            draft["context"]["notes"] = "补充工序"
-            revise(call, draft)
+            assert call(
+                "set_summary",
+                reference_flow=draft["reference_flow"],
+                coverage="partial",
+                gaps=["补充工序说明"],
+            )["ok"]
             preview = call("validate")
             assert preview["valid"] and "unreviewed_reason" in preview["review_warning"]
             refused = call("deliver")
@@ -515,7 +682,7 @@ def test_review_receipt_survives_archive_without_signing_a_later_edit(root):
             )["accepted"]
 
     api = client(root, driver)
-    sid = upload(api, b"synthetic")
+    sid = upload(api, b"20 kg")
     state = execute(api, plan(sid, kind="sources"))
     assert state["status"] == "committed"
     archive = Project(root, "case")
@@ -571,7 +738,7 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
                 unit="kg",
                 inputs=[dict(name="rate", calculation_id=receipts[2], item_id="rate")],
             )
-            draft = doc(sid)
+            draft = cited_doc(sid)
             row = draft["data"]["items"][0]
             row.update(quantity=total["quantity"], trace=[trace(total)])
             param = dict(
@@ -588,30 +755,50 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
             draft["data"]["items"].append(param)
             assert rate["rounded_quantity"] == 0.67
             assert param["quantity"] == 2 / 3 and row["quantity"] == 2
+            assert call("edit", changes=[{"op": "replace", "path": "", "value": draft}])[
+                "code"
+            ] == "permission_denied"
             revise(call, draft)
+            saved = call("read")["data"]["data"]["items"]
+            assert {item["id"]: item["quantity"] for item in saved} == {
+                "I17": 2,
+                "rate": 2 / 3,
+            }
+            original = json.loads(json.dumps(saved))
+            target = next(item for item in original if item["id"] == "I17")
+            adopted = json.loads(json.dumps(target["trace"][0]))
 
-            def replace_row():
-                assert call(
-                    "edit",
-                    item_id=row["id"],
-                    changes=[dict(op="replace", path="", value=row)],
-                )["ok"]
+            def write_saved(row):
+                workspace = Project(root, "case", workspace=True)
+                current = workspace.read("foreground")
+                items = current["data"]["data"]["items"]
+                index = next(i for i, item in enumerate(items) if item["id"] == row["id"])
+                workspace.edit(
+                    "foreground",
+                    workspace.owner("foreground"),
+                    current["revision"],
+                    [dict(op="replace", path=f"/data/items/{index}", value=row)],
+                    "editor",
+                )
+                assert call("read")["ok"]
+                return index
 
             for field, bad in [
                 ("formula", "rate*4"),
                 ("calculation_id", "calc_" + "0" * 24),
-                ("inputs", [dict(total["inputs"][0], quantity=0.67)]),
+                ("inputs", [dict(adopted["inputs"][0], quantity=0.67)]),
             ]:
-                row["trace"][0][field] = bad
-                replace_row()
+                tampered = json.loads(json.dumps(target))
+                tampered["trace"][0][field] = bad
+                write_saved(tampered)
                 assert call("validate")["errors"][0]["code"] == "calculation"
                 assert not call("deliver")["ok"]
-                row["trace"][0] = trace(total)
-            row["quantity"] = 2.01
-            replace_row()
-            assert call("deliver")["errors"][0]["path"] == "/data/items/0/quantity"
-            row["quantity"] = 2
-            replace_row()
+                write_saved(target)
+            tampered = json.loads(json.dumps(target))
+            tampered["quantity"] = 2.01
+            index = write_saved(tampered)
+            assert call("deliver")["errors"][0]["path"] == f"/data/items/{index}/quantity"
+            write_saved(target)
         if not paused:
             paused.append(True)
             assert call("pause", reason="确认基准")["ok"]
@@ -637,7 +824,10 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
     def fresh(name, prompt, call):
         assert call("read")["data"]["data"]["items"] == []
         assert not list((work / "runs").glob("*/calculations/*.json"))
-        revise(call, doc(sid))
+        reading = cited_doc(sid)
+        reading["data"]["items"][0].update(quantity=2, unit="kg")
+        reading["data"]["items"][0]["trace"][0]["raw"] = dict(value=2, unit="kg")
+        revise(call, reading)
         assert call("deliver")["accepted"]
 
     assert execute(client(root, fresh), plan(sid))["version"] == "v2"
@@ -875,6 +1065,15 @@ def test_direct_no_data_is_a_delivery_with_an_evidence_gap(root, workflow):
     def driver(name, prompt, call):
         assert call("read", source=sid)["text"] == "invoice cover"
         draft = call("read")["data"]
+        if draft["type"] == "foreground@5":
+            assert not call("deliver")["accepted"]
+            assert call(
+                "declare_no_data",
+                evidence=[sid + "#L1 仅封面"],
+                gaps=["资料只有封面，无法识别任何用量"],
+            )["ok"]
+            assert call("deliver")["accepted"]
+            return
         draft.update(coverage="no_data", gaps=["资料只有封面，无法识别任何用量"])
         revise(call, draft)
         assert not call("deliver")["accepted"]

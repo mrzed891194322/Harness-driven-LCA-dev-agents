@@ -14,10 +14,14 @@
 type JsonSchema = {
   type?: string | string[];
   properties?: Record<string, JsonSchema>;
+  required?: string[];
   anyOf?: JsonSchema[];
   oneOf?: JsonSchema[];
   allOf?: JsonSchema[];
   items?: JsonSchema | JsonSchema[];
+  enum?: unknown[];
+  minLength?: number;
+  pattern?: string;
 };
 
 export function schemaAllowsArray(schema: unknown): boolean {
@@ -63,6 +67,84 @@ export function coerceStringifiedArrayArgs(args: unknown, parameters: unknown): 
   return out;
 }
 
+function schemaTypes(schema: JsonSchema | undefined): string[] {
+  if (!schema?.type) return [];
+  return Array.isArray(schema.type) ? schema.type : [schema.type];
+}
+
+function resolveSchema(schema: JsonSchema | undefined, value: unknown): JsonSchema | undefined {
+  if (!schema) return undefined;
+  const alts = [...(schema.anyOf ?? []), ...(schema.oneOf ?? [])];
+  if (!alts.length) return schema;
+  if (Array.isArray(value)) {
+    return alts.find((entry) => schemaTypes(entry).includes("array") || entry.items) ?? schema;
+  }
+  if (value && typeof value === "object") {
+    return (
+      alts.find((entry) => entry.properties || schemaTypes(entry).includes("object")) ?? schema
+    );
+  }
+  if (typeof value === "string") {
+    return alts.find((entry) => schemaTypes(entry).includes("string")) ?? schema;
+  }
+  return schema;
+}
+
+function isStringSchema(schema: JsonSchema | undefined): boolean {
+  return schemaTypes(schema).includes("string");
+}
+
+/** Empty string is only omitted when the schema itself rejects "". */
+function emptyStringForbidden(schema: JsonSchema | undefined): boolean {
+  if (!schema) return false;
+  if (typeof schema.minLength === "number" && schema.minLength >= 1) return true;
+  return typeof schema.pattern === "string" && schema.pattern.includes("\\S");
+}
+
+function dropEmptyOptionalStrings(value: unknown, schema: JsonSchema | undefined): void {
+  const resolved = resolveSchema(schema, value);
+  if (!resolved) return;
+  if (Array.isArray(value)) {
+    const itemSchema = Array.isArray(resolved.items) ? undefined : resolved.items;
+    if (!itemSchema) return;
+    for (const entry of value) dropEmptyOptionalStrings(entry, itemSchema);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  const props = resolved.properties;
+  if (!props) return;
+  const required = new Set(resolved.required ?? []);
+  const obj = value as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    const prop = props[key];
+    if (!prop) continue;
+    const current = obj[key];
+    const propResolved = resolveSchema(prop, current);
+    if (
+      !required.has(key) &&
+      current === "" &&
+      isStringSchema(propResolved) &&
+      emptyStringForbidden(propResolved)
+    ) {
+      delete obj[key];
+      continue;
+    }
+    dropEmptyOptionalStrings(current, prop);
+  }
+}
+
+/**
+ * Drop empty strings on optional string properties whose schema already forbids
+ * "" (minLength >= 1 or a pattern containing \\S). Optional strings that allow
+ * empty values, such as schema.inspect path="", stay unchanged. Required empty
+ * strings stay so schema validation still intercepts them. Mutates object args
+ * in place.
+ */
+export function dropOptionalEmptyStrings(args: unknown, parameters: unknown): unknown {
+  dropEmptyOptionalStrings(args, parameters as JsonSchema | undefined);
+  return args;
+}
+
 type ToolLike = {
   name: string;
   parameters: unknown;
@@ -81,7 +163,8 @@ function wrapPrepare(tool: ToolLike): boolean {
   const prior = tool.prepareArguments;
   tool.prepareArguments = (args: unknown) => {
     const base = typeof prior === "function" ? prior(args) : args;
-    return coerceStringifiedArrayArgs(base, tool.parameters);
+    const coerced = coerceStringifiedArrayArgs(base, tool.parameters);
+    return dropOptionalEmptyStrings(coerced, tool.parameters);
   };
   (tool as Record<string, unknown>)[FLAG] = true;
   return true;

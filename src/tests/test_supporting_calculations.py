@@ -8,7 +8,16 @@ import pytest
 
 from backend.lca import calculations, receipt_references
 from backend.lca.storage import atomic_json, load_json
-from tests.test_lca_workflow import URL, client, doc, execute, plan, revise, upload
+from tests.test_lca_workflow import (
+    URL,
+    cited_doc,
+    client,
+    doc,
+    execute,
+    plan,
+    revise,
+    upload,
+)
 from tests.test_mapping_actions import compute, direct, ok
 from tests.test_output_contracts import make_control
 
@@ -41,13 +50,15 @@ def test_archive_covers_supporting_draft_and_reviewer_work_across_rebuild(
             used["third"] = _scale(used["second"], 7)
             used["extra"] = compute(expression="12", unit="L")
             discard = compute(expression="333", unit="kWh")
-            draft = doc(sid)
-            draft["context"]["supporting_calculations"] = {
-                "sample": {"calculation_id": used["third"], "value": 7}
-            }
-            draft["context"]["quote"] = discard
-            draft["evidence"] = [f"查验（{used['extra']}）。另见{used['third']}。"]
+            draft = cited_doc(sid)
             revise(call, draft)
+            assert call(
+                "set_summary",
+                reference_flow=draft["reference_flow"],
+                coverage="partial",
+                gaps=[f"查验（{used['extra']}）。另见{used['third']}。"],
+            )["ok"]
+            assert discard not in call("read")["data"].get("gaps", [])
             assert call("send", to="reviewer", message="核对样本依据")["ok"]
         elif actor == "reviewer":
             used["review"] = compute(expression="7*12", unit="L")
@@ -66,9 +77,14 @@ def test_archive_covers_supporting_draft_and_reviewer_work_across_rebuild(
 
     def repeat(actor, prompt, call):
         call("read")
-        draft = doc(sid)
-        draft["evidence"] = ["历史材料举例 " + used["third"]]
+        draft = cited_doc(sid)
         revise(call, draft)
+        assert call(
+            "set_summary",
+            reference_flow=draft["reference_flow"],
+            coverage="partial",
+            gaps=["历史材料举例 " + used["third"]],
+        )["ok"]
         assert call("deliver")["accepted"]
 
     assert execute(client(root, repeat), plan(sid))["version"] == "v2"

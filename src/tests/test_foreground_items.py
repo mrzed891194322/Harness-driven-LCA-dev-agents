@@ -446,3 +446,389 @@ def test_compact_calculation_adopts_current_receipt_only(tmp_path, monkeypatch):
         ]
     )
     assert not restricted.call("edit", items=[output])["ok"]
+
+
+def test_fake_calculation_id_with_direct_reading_guides_removal(tmp_path, monkeypatch):
+    from backend.lca import calculations
+    from tests.test_mapping_actions import compute
+
+    c = editor(tmp_path)
+    folder = calculations.directory(c.project, "trial")
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("LCA_CALC_DIR", str(folder))
+    ok(c, "read")
+    ok(c, "edit", items=[item()])
+    before = ok(c, "read")
+    fake = item(
+        id="b",
+        flow="B",
+        ref="S1#L3",
+        value=2,
+        calculation_id="calc_000000000000000000000001",
+    )
+    reply = c.call("edit", items=[fake])
+    assert not reply["ok"]
+    assert "本轮不存在计算回执" in reply["error"]
+    assert "calculation_id" in reply["error"]
+    assert "删去原件读数" not in reply["error"]
+    rid = compute(
+        expression="x/2",
+        inputs=[dict(name="x", quantity=3, unit="kg", item_id="a")],
+        unit="kg",
+    )
+    mixed = c.call(
+        "edit",
+        items=[
+            compact(
+                "half",
+                exchange="internal_output",
+                basis="one line",
+                calculation_id=rid,
+                ref="S1#L3",
+                value=2,
+                unit="kg",
+            )
+        ],
+    )
+    assert not mixed["ok"]
+    assert "calculation_id" in mixed["error"]
+    assert "原件直接读数" in mixed["error"] or "只保留 calculation_id" in mixed["error"]
+    assert ok(c, "read") == before
+
+
+def test_observation_role_exchange_prompt_and_unchanged_plan_context_echo(tmp_path):
+    c = editor(tmp_path)
+    c.spec["metadata"]["plan_fields"] = {"basis": "lot", "product": "panel"}
+    ok(c, "read")
+    row = compact("obs", role="observation", unit="kg", ref="S1#L2", value=3)
+    del row["exchange"]
+    reply = c.call("edit", items=[row])
+    assert not reply["ok"]
+    assert "role=observation" in reply["error"]
+    for name in (
+        "external_input",
+        "external_output",
+        "internal_input",
+        "internal_output",
+        "emission_output",
+        "waste_output",
+    ):
+        assert name in reply["error"]
+    ok(c, "edit", items=[item()])
+    current = ok(c, "read")["data"]
+    echoed = c.call(
+        "edit",
+        path="",
+        fields={
+            "context": deepcopy(current["context"]),
+            "reference_flow": dict(name="batch", quantity=5, unit="kg"),
+            "coverage": "complete",
+        },
+    )
+    assert echoed["ok"], echoed
+    saved = ok(c, "read")["data"]
+    assert saved["coverage"] == "complete"
+    tampered = c.call(
+        "edit",
+        path="",
+        fields={"context": {"product": "other", "basis": "lot"}},
+    )
+    assert not tampered["ok"]
+    assert "no_data" in tampered["error"]
+    assert "evidence" in tampered["error"]
+    assert "gaps" in tampered["error"]
+
+
+def test_items_schema_orders_value_before_unit_and_omits_calc_regex_template(tmp_path):
+    c = editor(tmp_path)
+    props = c.tools["edit"]["inputSchema"]["properties"]["items"]["items"]["properties"]
+    keys = list(props)
+    assert keys.index("ref") < keys.index("value") < keys.index("unit")
+    assert keys.index("unit") < keys.index("calculation_id")
+    calc = props["calculation_id"]
+    dumped = str(calc)
+    assert "^calc_[0-9a-f]{24}$" not in dumped
+    assert calc.get("pattern") != "^calc_[0-9a-f]{24}$"
+    assert "maxLength" not in calc
+    assert props["unit"].get("description")
+    assert props["correction"].get("description")
+    assert props["missing"].get("description")
+
+
+def test_all_zero_calc_placeholder_and_self_echo_correction_respect_audit_rules(
+    tmp_path,
+):
+    c = editor(tmp_path)
+    ok(c, "read")
+    before = ok(c, "read")
+    zeros = "calc_" + "0" * 24
+    saved = ok(
+        c,
+        "edit",
+        items=[
+            item(
+                calculation_id=zeros,
+                correction=dict(
+                    ref="S1#L2",
+                    value=3,
+                    reason="echo",
+                    decision="adopted",
+                ),
+            )
+        ],
+    )
+    assert saved["ok"]
+    [row] = ok(c, "read")["data"]["data"]["items"]
+    assert row["quantity"] == 3 and row["unit"] == "kg" and row["state"] == "known"
+    assert len(row["trace"]) == 1
+    assert row["trace"][0]["origin"] == "source"
+    assert "correction" not in row["trace"][0]
+    assert "calculation_id" not in row["trace"][0]
+    missing_unit = item(id="b", flow="B", ref="S1#L3", value=2, calculation_id=zeros)
+    del missing_unit["unit"]
+    reply = c.call("edit", items=[missing_unit])
+    assert not reply["ok"]
+    assert "unit" in reply["error"]
+    assert "本轮不存在计算回执" not in reply["error"]
+    alone = compact(
+        "half",
+        exchange="internal_output",
+        basis="one line",
+        calculation_id=zeros,
+    )
+    rejected = c.call("edit", items=[alone])
+    assert not rejected["ok"]
+    fake = item(
+        id="c",
+        flow="B",
+        ref="S1#L3",
+        value=2,
+        calculation_id="calc_000000000000000000000001",
+    )
+    forged = c.call("edit", items=[fake])
+    assert not forged["ok"]
+    assert "本轮不存在计算回执" in forged["error"]
+    after = ok(c, "read")
+    assert after["data"]["data"]["items"] == [row]
+    assert after["revision"] == saved["revision"]
+    assert before["revision"] + 1 == saved["revision"]
+
+
+def test_item_schema_puts_role_and_basis_before_exchange(tmp_path):
+    c = editor(tmp_path)
+    props = c.tools["edit"]["inputSchema"]["properties"]["items"]["items"]["properties"]
+    keys = list(props)
+    for earlier in ("role", "map_as", "parent_id", "scenario", "basis"):
+        assert keys.index(earlier) < keys.index("exchange")
+    assert (
+        keys.index("exchange")
+        < keys.index("ref")
+        < keys.index("value")
+        < keys.index("unit")
+        < keys.index("calculation_id")
+    )
+    for key in ("flow", "process", "kind", "role", "exchange"):
+        assert props[key].get("description")
+
+
+def test_misplaced_exchange_and_parameter_kind_are_diagnosed_without_guessing(
+    tmp_path,
+):
+    c = editor(tmp_path)
+    before = ok(c, "read")
+    flow_row = compact("q", ref="S1#L2", value=3, unit="kg")
+    del flow_row["exchange"]
+    flow_row["flow"] = "external_input"
+    misplaced = c.call("edit", items=[flow_row])
+    assert not misplaced["ok"]
+    assert "exchange" in misplaced["error"]
+    assert "flow" in misplaced["error"]
+    assert "原件物料名" in misplaced["error"]
+    kind_row = compact("p", kind="parameter", ref="S1#L5", value=6, unit="1")
+    del kind_row["exchange"]
+    parameter = c.call("edit", items=[kind_row])
+    assert not parameter["ok"]
+    assert "role" in parameter["error"] and "parameter" in parameter["error"]
+    unnamed = compact("r", flow="石英砂", ref="S1#L2", value=3, unit="kg")
+    del unnamed["exchange"]
+    missing = c.call("edit", items=[unnamed])
+    assert not missing["ok"]
+    assert "exchange" in missing["error"]
+    assert "external_input" in missing["error"]
+    assert ok(c, "read") == before
+
+
+def test_rewritten_plan_fields_and_no_data_validate_keep_evidence_guidance(tmp_path):
+    c = editor(tmp_path)
+    spec = deepcopy(c.spec)
+    spec["agents"]["editor"]["controls"].append("validate")
+    c = make(c.project, spec, tmp_path, "editor")
+    ok(c, "read")
+    rewritten = c.call("edit", fields={"id": "other"})
+    assert not rewritten["ok"]
+    for token in ("no_data", "evidence", "gaps", "items"):
+        assert token in rewritten["error"]
+    context = c.call("edit", fields={"context": {"product": "other"}})
+    assert not context["ok"]
+    assert "evidence" in context["error"] and "gaps" in context["error"]
+    ok(c, "edit", fields={"coverage": "no_data", "gaps": ["范围内无有效资料"]})
+    checked = ok(c, "validate")
+    assert not checked["valid"]
+    assert "tips" in checked
+    assert "evidence" in checked["tips"] and "gaps" in checked["tips"]
+    assert "items" in checked["tips"]
+
+
+def test_top_level_fields_and_items_commit_or_roll_back_together(tmp_path):
+    c = editor(tmp_path)
+    before = ok(c, "read")
+    broken = compact("a", ref="S1#L2", value=3, unit="kg")
+    del broken["exchange"]
+    failed = c.call(
+        "edit",
+        fields={
+            "reference_flow": dict(name="batch", quantity=5, unit="kg"),
+            "coverage": "complete",
+        },
+        items=[broken],
+    )
+    assert not failed["ok"]
+    assert ok(c, "read") == before
+    renamed = c.call(
+        "edit",
+        fields={"id": "other"},
+        items=[item()],
+    )
+    assert not renamed["ok"]
+    assert "id" in renamed["error"]
+    assert ok(c, "read") == before
+    saved = ok(
+        c,
+        "edit",
+        fields={
+            "reference_flow": dict(name="batch", quantity=5, unit="kg"),
+            "coverage": "complete",
+        },
+        items=[item()],
+    )
+    doc = ok(c, "read")["data"]
+    assert saved["revision"] == before["revision"] + 1
+    assert doc["coverage"] == "complete"
+    assert doc["reference_flow"]["name"] == "batch"
+    assert doc["data"]["items"][0]["quantity"] == 3
+
+
+def test_self_echo_correction_allows_empty_reason_but_real_change_does_not(
+    tmp_path,
+):
+    c = editor(tmp_path, b"solvent 107 kg\n", supplement=b"verified 101 kg\n")
+    ok(c, "read")
+    echoed = compact(
+        "solvent",
+        flow="solvent",
+        basis="shift",
+        ref="S1#L1",
+        value=107,
+        unit="kg",
+        correction=dict(ref="S1#L1", value=107, reason="", decision="proposed"),
+    )
+    ok(c, "edit", items=[echoed])
+    [row] = ok(c, "read")["data"]["data"]["items"]
+    assert row["quantity"] == 107
+    assert "correction" not in row["trace"][0]
+    before = ok(c, "read")
+    changed = compact(
+        "dye",
+        flow="dye",
+        basis="shift",
+        ref="S1#L1",
+        value=107,
+        unit="kg",
+        correction=dict(ref="S2#L1", value=101, reason="", decision="adopted"),
+    )
+    rejected = c.call("edit", items=[changed])
+    assert not rejected["ok"]
+    assert "reason" in rejected["error"]
+    assert ok(c, "read") == before
+
+
+def test_named_calc_placeholders_need_source_evidence_and_unknown_ids_stay_rejected(
+    tmp_path, monkeypatch
+):
+    from backend.lca import calculations
+    from tests.test_mapping_actions import compute
+
+    c = editor(tmp_path)
+    folder = calculations.directory(c.project, "trial")
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("LCA_CALC_DIR", str(folder))
+    ok(c, "read")
+    ok(
+        c,
+        "edit",
+        items=[
+            item(calculation_id="calc_unused"),
+            item(
+                id="b",
+                flow="B",
+                ref="S1#L3",
+                value=2,
+                calculation_id="calc_placeholder",
+            ),
+        ],
+    )
+    rows = ok(c, "read")["data"]["data"]["items"]
+    assert [row["quantity"] for row in rows] == [3, 2]
+    assert all("calculation_id" not in row["trace"][0] for row in rows)
+    before = ok(c, "read")
+    alone = compact(
+        "half",
+        exchange="internal_output",
+        basis="one line",
+        calculation_id="calc_unused",
+    )
+    missing_evidence = c.call("edit", items=[alone])
+    assert not missing_evidence["ok"]
+    unknown = item(
+        id="c",
+        flow="C",
+        ref="S1#L2",
+        value=3,
+        calculation_id="calc_unknown",
+    )
+    forged_unknown = c.call("edit", items=[unknown])
+    assert not forged_unknown["ok"]
+    assert "本轮不存在计算回执" in forged_unknown["error"]
+    fake = item(
+        id="d",
+        flow="D",
+        ref="S1#L3",
+        value=2,
+        calculation_id="calc_000000000000000000000001",
+    )
+    forged = c.call("edit", items=[fake])
+    assert not forged["ok"]
+    assert "本轮不存在计算回执" in forged["error"]
+    rid = compute(
+        expression="x/2",
+        inputs=[dict(name="x", quantity=3, unit="kg", item_id="a")],
+        unit="kg",
+    )
+    mixed = c.call(
+        "edit",
+        items=[
+            compact(
+                "half",
+                exchange="internal_output",
+                basis="one line",
+                calculation_id=rid,
+                ref="S1#L3",
+                value=2,
+                unit="kg",
+            )
+        ],
+    )
+    assert not mixed["ok"]
+    empty = item(id="e", flow="E", ref="S1#L2", value=3, calculation_id="")
+    assert ok(c, "edit", items=[empty])["ok"]
+    assert ok(c, "read")["revision"] == before["revision"] + 1

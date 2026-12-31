@@ -143,7 +143,13 @@ def load_schema(file: Path) -> dict:
 _CONTROLS = frozenset(
     """
     read read_source read_receipt inspect_schema validate edit review
-    shared_read shared_write send deliver pause
+    set_summary declare_no_data add_flows add_observations add_parameters
+    add_missing add_missing_observations add_missing_parameters
+    add_grouped_flows add_grouped_subtotal group_items
+    adopt_calculated_flow adopt_calculated_observation adopt_calculated_parameter
+    add_derived_flow add_derived_observation add_derived_parameter
+    correct_item remove_item
+    help shared_read shared_write send deliver pause
     map_record map_candidates map_select map_defer map_summary build_model
 """.split()
 )
@@ -209,11 +215,38 @@ def _agent_file(folder: Path, name: str) -> Role:
     unknown = set(controls) - _CONTROLS
     if unknown or len(set(agent.tools)) != len(agent.tools):
         raise ValueError(f"{name}: 未知或重复工具 {sorted(unknown)}")
+    if "help" in controls and not grouped:
+        raise ValueError(f"{name}: 请在分组配置 tools.workflow 中挂载 help")
     if agent.contacts and "send" not in controls:
         raise ValueError(f"{name}: 配置联系人需要挂载 send")
     if "read" not in controls and any(
         t.startswith("map_")
-        or t in {"inspect_schema", "edit", "validate", "review", "deliver"}
+        or t in {
+            "inspect_schema",
+            "edit",
+            "validate",
+            "review",
+            "deliver",
+            "set_summary",
+            "declare_no_data",
+            "add_flows",
+            "add_observations",
+            "add_parameters",
+            "add_missing",
+            "add_missing_observations",
+            "add_missing_parameters",
+            "add_grouped_flows",
+            "add_grouped_subtotal",
+            "group_items",
+            "adopt_calculated_flow",
+            "adopt_calculated_observation",
+            "adopt_calculated_parameter",
+            "add_derived_flow",
+            "add_derived_observation",
+            "add_derived_parameter",
+            "correct_item",
+            "remove_item",
+        }
         for t in controls
     ):
         raise ValueError(f"{name}: 主稿操作需要挂载 read")

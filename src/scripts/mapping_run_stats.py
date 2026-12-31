@@ -20,6 +20,7 @@ CONTROL = {
     "validate": "预检",
     "inspect_schema": "inspect_schema",
     "send": "主动交接",
+    "help": "查阅手册",
     "shared_read": "共享读取",
     "shared_write": "共享新建",
     "map_record": "map_record",

@@ -117,29 +117,54 @@ function safeJson(value: unknown): string {
   }
 }
 
+function formatFieldPath(field: string): string {
+  return field.replace(/\.(\d+)(?=\.|$)/g, "[$1]");
+}
+
 /** Pi's argument validator repeats the entire patch on errors. Keep the diagnostic only. */
 function validationDiagnostic(text: string): string {
   if (!text.startsWith("Validation failed for tool ")) return text;
   // Keep one field path only, never echo a submitted value or the argument block.
   const first = text.split("\n\n", 1)[0].split("\n").find(line => /^\s*- /.test(line)) ?? "";
-  const field = /^\s*- ([a-zA-Z_][\w.\[\]]{0,79}):/.exec(first)?.[1];
-  const missing = /required property ['"]([a-zA-Z_]\w{0,60})['"]/.exec(first)?.[1];
-  if (missing) {
-    const parent = field?.replace(/\.(\d+)(?=\.|$)/g, "[$1]");
-    return `请补填 ${parent ? parent + "." : ""}${missing}。`;
+  const rawField = /^\s*- ([a-zA-Z_][\w.\[\]]{0,79}):/.exec(first)?.[1];
+  const field = rawField ? formatFieldPath(rawField) : undefined;
+  const missingAjv = /required property ['"]([a-zA-Z_]\w{0,60})['"]/.exec(first)?.[1];
+  if (missingAjv) {
+    return `请补填 ${field ? field + "." : ""}${missingAjv}。`;
   }
+  if (field && /: missing\s*$/.test(first)) return `请补填 ${field}。`;
+  if (field && /: unknown field\s*$/.test(first)) return `请删去未定义参数 ${field}。`;
+  if (field && /: (?:expected at least \d+ characters|expected to match \\S)\s*$/.test(first)) {
+    return `${field} 不能为空字符串。`;
+  }
+  const enumerated = /: expected one of (\[.{1,120}\])\s*$/.exec(first)?.[1];
+  if (field && enumerated) return `${field} 请从 ${enumerated} 中选择。`;
+  const typed = /: expected ([\w or]+), got (\w+)\s*$/.exec(first);
+  if (field && typed) return `${field} 请传 ${typed[1]}。`;
+  const pattern = /: expected to match (\S+)\s*$/.exec(first)?.[1];
+  if (field && pattern) return `${field} 格式不符（须匹配 ${pattern}）。`;
   const expected = /must be (integer|object|array|boolean|string|number)\b/.exec(first)?.[1];
   if (field && expected) return `${field} 请传 ${expected}。`;
   return field ? `${field} 参数不符合工具定义。` : "参数不符合工具定义。";
 }
 
 /** Show the error sentence to the model, keeping the original code in the audit. */
-export function modelDiagnostic(text: string): string {
+export function modelDiagnostic(text: string, helpFor?: string): string {
   const result = parseAuditText(text);
   if (result && typeof result === "object" && "error" in result && typeof result.error === "string") {
     if ("code" in result && result.code === "permission_denied") return "当前角色无权限。";
     const tip = "tips" in result && typeof result.tips === "string" ? result.tips.slice(0, 160) : "";
-    return tip && !result.error.includes(tip) ? result.error + " " + tip : result.error;
+    const message = tip && !result.error.includes(tip) ? result.error + " " + tip : result.error;
+    const ref = "help" in result && result.help;
+    if (helpFor && ref && typeof ref === "object" && "tool" in ref && "topic" in ref) {
+      const { tool, topic } = ref;
+      if (typeof tool === "string" && typeof topic === "string" &&
+          /^[a-z][a-z0-9_]{0,39}$/.test(tool) && /^[a-z][a-z0-9_]{0,39}$/.test(topic) &&
+          helpFor.startsWith(`mcp__${tool}__`)) {
+        return message + ` 可查 workflow.help(tool="${tool}", topic="${topic}")。`;
+      }
+    }
+    return message;
   }
   return validationDiagnostic(text);
 }

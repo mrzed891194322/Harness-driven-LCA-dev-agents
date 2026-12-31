@@ -615,3 +615,45 @@ def test_minimal_receipt_requires_full_projection(tmp_path, monkeypatch):
     ):
         path.write_text(json.dumps({**minimal, **bad}))
         invoke(fails=True, **args)
+
+
+def test_non_foreground_evaluate_rejects_item_id_and_incomplete_input_with_direct_value_example():
+    incomplete = invoke(
+        fails=True,
+        expression="activity",
+        unit="kWh",
+        inputs=[
+            dict(name="activity", ref="S1#L2", observation="EL 外购电 30 kWh"),
+        ],
+    )
+    assert "calculation_id 参数不符合" not in incomplete["error"]
+    assert "quantity" in incomplete["error"] and "unit" in incomplete["error"]
+    assert '"name": "activity"' in incomplete["error"] or "{name, quantity, unit" in incomplete["error"]
+    row = invoke(
+        fails=True,
+        expression="activity",
+        unit="kWh",
+        inputs=[dict(name="activity", item_id="EL外购电")],
+    )
+    assert "item_id" in row["error"]
+    assert "quantity" in row["error"] and "unit" in row["error"]
+
+
+def test_targeted_manual_references_leave_simple_diagnostics_short():
+    for args in (
+        dict(expression="a"),
+        dict(
+            expression="a",
+            values={"a": 1},
+            inputs=[dict(name="a", quantity=1, unit="kg")],
+        ),
+        dict(expression="a", values={"a": 1, "b": 2}),
+    ):
+        assert invoke(fails=True, unit="kg", **args)["help"] == {
+            "tool": "calculation",
+            "topic": "variables",
+        }
+    mismatch = invoke("convert", fails=True, quantity=1, from_unit="kg", to_unit="L")
+    assert mismatch["help"] == {"tool": "calculation", "topic": "convert"}
+    assert "help" not in invoke(fails=True, expression="1/0", unit="1")
+    assert "help" not in invoke(expression="2/4", unit="1")

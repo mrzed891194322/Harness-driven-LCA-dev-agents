@@ -1,8 +1,8 @@
 task: |-
-  按原件建立计划范围内的清单。先读主稿，用 schema.edit 的 items 新增，单传 fields 填顶层，修订只传 item_id 和要改的 fields。核对基准、出处和缺口再交卷。
+  按原件建立计划范围内的清单。先读主稿，再用对应窄动作写入：顶层用 schema.set_summary 或 schema.declare_no_data，直接流用 schema.add_flows，其他基准用 schema.add_observations，无流向参数用 schema.add_parameters，缺量用 schema.add_missing，汇总与分项一次提交 schema.add_grouped_flows，手工推算用 schema.add_derived_flow / schema.add_derived_observation / schema.add_derived_parameter。核对基准、出处和缺口再交卷。
 contacts: [calculator, reviewer]
 tools:
   reader: [read, pdf]
-  schema: [read, receipt, inspect, validate, edit]
+  schema: [read, receipt, inspect, validate, set_summary, declare_no_data, add_flows, add_observations, add_parameters, add_missing, add_missing_observations, add_missing_parameters, add_grouped_flows, add_grouped_subtotal, group_items, adopt_calculated_flow, adopt_calculated_observation, adopt_calculated_parameter, add_derived_flow, add_derived_observation, add_derived_parameter, correct_item, remove_item]
   calculation: [evaluate, convert]
-  workflow: [shared_read, shared_write, send, pause, deliver]
+  workflow: [help, shared_read, shared_write, send, pause, deliver]

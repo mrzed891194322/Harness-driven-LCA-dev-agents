@@ -24,6 +24,8 @@ _TEXT = {"type": "string", "pattern": r"\S"}
 _LINE = {"type": "integer", "minimum": 1}
 _CALC = {"type": "string", "pattern": "^calc_[0-9a-f]{24}$"}
 _PROVIDER = {"type": "string", "pattern": "^provider_[0-9a-f]{24}$"}
+PROCESS_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+_PROCESS_HINT = "本地前景工序代号（如 GR、ML、HT），不要填 openLCA 数据库过程 UUID。"
 
 
 OPERATIONS = frozenset(
@@ -53,8 +55,11 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
             },
             line=_LINE,
             end_line=_LINE,
-            value={"type": "number", "description": "文本中实际读数。"},
-            unit=_TEXT,
+            value={"type": "number", "description": "文本中实际读数，后接 unit。"},
+            unit={
+                **_TEXT,
+                "description": "原件读数单位（如 kWh、kg、t）；填 value 时必填。",
+            },
             field={
                 **_TEXT,
                 "description": "首个直接读数省略 field。单位只填 unit。辅助观察才填 field。",
@@ -123,7 +128,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
             "description": "仅同一需求的分项或小计填写，指向本映射的直属合计行 ID。",
         }
     if "process" in definitions["row"]["properties"]:
-        props["process"] = {**_TEXT, "description": "前景工序的本地 ID。"}
+        props["process"] = {**_TEXT, "description": _PROCESS_HINT}
         props["exchange"] = _choices("external", "waste")
     if mode == "legacy":
         return legacy
@@ -171,7 +176,12 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
             "reason",
             *source_fields,
             "replace",
-            state=_choices("pending", "excluded"),
+            state={
+                **_choices("pending", "excluded"),
+                "description": (
+                    "仅排除传 'excluded' 或单独暂缓传 'pending'；附 choice 时必须省略。"
+                ),
+            },
             required=["inventory_id", "reason"]
             if bound
             else ["id", "reason", "flow", "observations"],
@@ -233,15 +243,31 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
             },
             unknown={
                 "type": "boolean",
-                "description": "缺本批量时传 true，省略 value 和 unit。",
+                "description": (
+                    "仅原件无数值缺量时传 true（省略 value 和 unit）；有数值时省略。"
+                ),
             },
             flow={**_TEXT, "description": "材料或能源名称，不填数据库 ID。"},
         )
         parts = record["properties"]
+        if "observations" in parts:
+            parts["observations"] = {
+                **parts["observations"],
+                "description": (
+                    "仅多笔读数或工作表 cell 时使用；"
+                    "单笔文本读数已在顶层填 source、line、value、unit 时请省略 observations。"
+                ),
+            }
+        if "process" in parts:
+            parts["process"] = {**parts["process"], "description": _PROCESS_HINT}
         parts["rows"] = dict(
             type="array",
             minItems=1,
             maxItems=20,
+            description=(
+                "批量登记多行。有数值读数每行依次填 id、process、flow、source、"
+                "line、value、unit、reason（附 choice 时省略 state 和 unknown）。"
+            ),
             items=dict(
                 _object(
                     **{
@@ -252,8 +278,8 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
                             "flow",
                             "source",
                             "line",
-                            "unit",
                             "value",
+                            "unit",
                             "unknown",
                             "reason",
                             "exchange",
@@ -835,16 +861,45 @@ def _receipt_quotes(choice, provider):
         )
 
 
+def _same_direct_observation(args, observations):
+    if not isinstance(observations, list) or len(observations) != 1:
+        return False
+    obs = observations[0]
+    if not isinstance(obs, dict):
+        return False
+    if set(obs) - {"source", "line", "value", "unit", "field"}:
+        return False
+    if obs.get("field") not in (None, "quantity", "value"):
+        return False
+    if not {"source", "line", "value", "unit"} <= args.keys():
+        return False
+    return all(
+        obs.get(key, args[key]) == args[key]
+        for key in ("source", "line", "value", "unit")
+    )
+
+
 def _record_args(args):
-    if re.fullmatch(
-        r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-        args.get("flow", "").strip(),
-    ):
+    flow = args.get("flow", "")
+    if isinstance(flow, str) and PROCESS_UUID.fullmatch(flow.strip()):
         raise InvalidArguments("flow 用原件中的材料或能源名称，选供方只传 receipt。")
+    process = args.get("process", "")
+    if isinstance(process, str) and PROCESS_UUID.fullmatch(process.strip()):
+        raise InvalidArguments(
+            "前景工序 id 请填原件中的工序代号（如 GR、ML、HT），"
+            "不能填 openLCA 数据库过程的 UUID。"
+        )
     keys = {"source", "line", "value", "unit", "unknown"}
     if keys.intersection(args):
-        if "observations" in args or "calculation_id" in args:
+        if "calculation_id" in args:
             raise InvalidArguments("直接读数与 observations 或 calculation_id 请分开。")
+        if "observations" in args:
+            if not _same_direct_observation(args, args["observations"]):
+                raise InvalidArguments(
+                    "直接读数与 observations 或 calculation_id 请分开："
+                    "单笔文本读数请删去 observations，只保留顶层 source、line、value、unit。"
+                )
+            args = {k: v for k, v in args.items() if k != "observations"}
         required = {"source", "line", "process"}
         unknown = args.get("unknown", False)
         if unknown and {"value", "unit"}.intersection(args):
@@ -852,6 +907,12 @@ def _record_args(args):
         if not unknown:
             required.update(("value", "unit"))
         if missing := sorted(required - args.keys()):
+            if "value" in args and "unit" in missing:
+                raise InvalidArguments(
+                    f"直接读数已填 value={args['value']}，请紧接 value 补 "
+                    '"unit": "kWh"（或 kg 等原件单位）；'
+                    "仅原件无数值缺量时才省略 value 并传 unknown=true。"
+                )
             raise InvalidArguments(
                 "直接读数缺少 " + "、".join(missing) + "。缺量时用 unknown=true。"
             )
@@ -921,7 +982,12 @@ def _record_model(control, doc, args):
         try:
             part = _record_args(entry)
             if choice:
-                if "state" in part or entry.get("unknown"):
+                if "state" in part:
+                    raise InvalidArguments(
+                        "附带 choice 选供方时请删去行内 state"
+                        "（待核、排除或缺量行请单独登记，不传 choice）。"
+                    )
+                if entry.get("unknown"):
                     raise InvalidArguments("待核、排除或缺量行单独登记，不传 choice。")
                 if unit != entry.get("unit"):
                     raise InvalidArguments(
@@ -939,7 +1005,12 @@ def _record_model(control, doc, args):
             error = (
                 InvalidArguments if isinstance(exc, InvalidArguments) else ValueError
             )
-            raise error(f"id={entry['id'][:42]} {exc}") from exc
+            prefix = (
+                f"rows[{index}] (id={entry['id'][:42]})"
+                if batch
+                else f"id={entry['id'][:42]}"
+            )
+            raise error(f"{prefix} {exc}") from exc
         results.append(result)
     return {"rows": results} if batch else results[0]
 

@@ -67,6 +67,10 @@ _OPERATORS = {
 class CalculationError(ValueError):
     """Only expose our own validation messages to clients."""
 
+    def __init__(self, message: str, *, topic: str | None = None):
+        super().__init__(message)
+        self.topic = topic
+
 
 def _number(value: object) -> Fraction:
     text = str(value)
@@ -83,7 +87,9 @@ def _number(value: object) -> Fraction:
 def _evaluate(expression: str, variables: dict[str, Fraction]) -> tuple[Fraction, bool]:
     """Walk only the numeric subset of the syntax tree. Never execute user code."""
     if not re.fullmatch(r"[A-Za-z0-9_ .()+*/-]+", expression):
-        raise CalculationError("表达式仅支持变量、十进制数、括号和 + - * /。")
+        raise CalculationError(
+            "表达式仅支持变量、十进制数、括号和 + - * /。", topic="evaluate"
+        )
     try:
         node = ast.parse(expression, mode="eval").body
     except (ValueError, SyntaxError, RecursionError):
@@ -98,7 +104,9 @@ def _evaluate(expression: str, variables: dict[str, Fraction]) -> tuple[Fraction
             return _number(ast.get_source_segment(expression, n))
         if isinstance(n, ast.Name):
             if n.id not in variables:
-                raise CalculationError(f"缺少变量 {n.id}，请用 values 或 inputs 提供。")
+                raise CalculationError(
+                    f"缺少变量 {n.id}，请用 values 或 inputs 提供。", topic="variables"
+                )
             used.add(n.id)
             return variables[n.id]
         if isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.UAdd, ast.USub)):
@@ -116,7 +124,8 @@ def _evaluate(expression: str, variables: dict[str, Fraction]) -> tuple[Fraction
         raise CalculationError(
             "公式未使用变量 "
             + ", ".join(sorted(extra))
-            + "。请删去多余变量或改用变量名列式。"
+            + "。请删去多余变量或改用变量名列式。",
+            topic="variables",
         )
     return result, bool(used)
 
@@ -240,7 +249,7 @@ def _arguments(
     args: dict, root: Path | None
 ) -> tuple[list[dict], dict[str, Fraction], int | None]:
     if "values" in args and "inputs" in args:
-        raise CalculationError("values 和 inputs 只选一种。")
+        raise CalculationError("values 和 inputs 只选一种。", topic="variables")
     items = args.get("inputs", []) or [
         {"name": k, "quantity": v, "unit": "1"}
         for k, v in args.get("values", {}).items()
@@ -258,10 +267,27 @@ def _arguments(
             raise CalculationError("本轮引用行或计算回执不可用。") from None
     variables = {}
     inputs = []
-    for item in items:
+    for idx, item in enumerate(items):
         name = item["name"]
         if name in variables:
-            raise CalculationError(f"变量名 {name} 重复，请逐个命名。")
+            raise CalculationError(
+                f"变量名 {name} 重复，请逐个命名。", topic="variables"
+            )
+        if (
+            not binding
+            and "calculation_id" not in item
+            and ("quantity" not in item or "unit" not in item)
+        ):
+            hint = (
+                "不支持按 item_id 取值；"
+                if "item_id" in item
+                else "缺少 quantity 与 unit；"
+            )
+            raise CalculationError(
+                f"inputs[{idx}] ({name}) 当前节点无前景主稿，{hint}"
+                f'请直接传 {{"name": "{name}", "quantity": 数值, "unit": "单位", "ref": "S1#L2"}} '
+                "或引用本轮 calculation_id。"
+            )
         if "calculation_id" in item:
             value, unit = _read(root, item["calculation_id"])
             # Also allow reusing the expanded inputs from a previous result.
@@ -312,7 +338,9 @@ def _calculate(name: str, args: dict, root: Path | None) -> dict:
         group, factor = _UNITS[source]
         target_group, divisor = _UNITS[unit]
         if group != target_group:
-            raise CalculationError("不能跨量纲换算，请核实单位与换算依据。")
+            raise CalculationError(
+                "不能跨量纲换算，请核实单位与换算依据。", topic="convert"
+            )
         formula = f"value * {factor} / {divisor}"
         value = variables["value"] * Fraction(factor) / Fraction(divisor)
 
@@ -349,11 +377,6 @@ _INPUT = {
         "observation": _REF,
     },
     "required": ["name"],
-    "anyOf": [
-        {"required": ["quantity", "unit"]},
-        {"required": ["calculation_id"]},
-        {"required": ["item_id"]},
-    ],
     "additionalProperties": False,
 }
 
@@ -464,6 +487,8 @@ def call(name: str, args: dict) -> types.CallToolResult:
         result = {"ok": False, "error": "分母为零，请检查输入值。"}
     except CalculationError as exc:
         result = {"ok": False, "error": str(exc)}
+        if exc.topic:
+            result["help"] = {"tool": "calculation", "topic": exc.topic}
     return types.CallToolResult(
         is_error=not result["ok"],
         content=[

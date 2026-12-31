@@ -254,3 +254,68 @@ def test_validation_hints_follow_unique_identifiers(writer):
     assert tip["item_id"] == "a/b~" and "count" in tip["tips"]
     doc["set/a"][0]["sku"] = "a/b~"
     assert not repair_hint(schema, doc, issue)
+
+
+def _with_inspect(ctrl, tmp_path, actor):
+    spec = deepcopy(ctrl.spec)
+    role = spec["agents"][actor]
+    grants = list(role.get("controls") or [])
+    if "inspect_schema" not in grants:
+        grants.append("inspect_schema")
+        role["controls"] = grants
+    return Control(ctrl.project, spec, actor, tmp_path / f"{actor}-inspect")
+
+
+def test_inspect_edit_shortcuts_defs_and_trailing_slash(tmp_path, task):
+    from tests.test_factor_edit import editor as factor_editor
+
+    impact = _with_inspect(factor_editor(tmp_path / "impact"), tmp_path / "impact", "writer")
+    for args in (
+        dict(path="factor_analysis"),
+        dict(field="factor_analysis"),
+    ):
+        info = ok(impact, "inspect_schema", **args)["schema"]
+        blob = str(info)
+        assert "factor_analysis" in blob
+        assert "schema.edit" in blob or "edit(" in blob
+    model = task[0]
+    transfer = ok(model, "inspect_schema", path="transfer")["schema"]
+    assert "transfer" in str(transfer)
+    assert "schema.edit" in str(transfer) or "edit(" in str(transfer)
+    fg = editor(tmp_path / "fg")
+    inspected = _with_inspect(fg, tmp_path / "fg", "editor")
+    assert ok(inspected, "inspect_schema", path="context/")["ok"]
+    row = ok(inspected, "inspect_schema", path="/$defs/row")["schema"]
+    assert "此处未找到该字段" not in str(row)
+    adoption = ok(model, "inspect_schema", path="#/$defs/adoption")["schema"]
+    assert "此处未找到该字段" not in str(adoption)
+
+
+def test_item_id_can_update_nested_calculation_object_while_top_array_stays_protected(
+    tmp_path,
+):
+    from tests.test_factor_edit import editor as factor_editor
+    from tests.test_factor_edit import example, write
+
+    ctrl = factor_editor(tmp_path / "impact")
+    doc = write(ctrl, example())
+    row = doc["contributions"][0]
+    calc = deepcopy(row["share_calculation"])
+    calc["inputs"] = list(calc["inputs"])
+    ok(
+        ctrl,
+        "edit",
+        item_id=row["id"],
+        fields={"share_calculation": calc},
+    )
+    before = ok(ctrl, "read")
+    blocked = ctrl.call("edit", fields={"contributions": doc["contributions"]})
+    assert not blocked["ok"]
+    assert ok(ctrl, "read") == before
+    fg = editor(tmp_path / "fg")
+    ok(fg, "read")
+    ok(fg, "edit", items=[item()])
+    saved = ok(fg, "read")
+    tamper = fg.call( "edit", item_id="a", path="trace[0].raw", fields={"value": 9})
+    assert not tamper["ok"]
+    assert ok(fg, "read") == saved

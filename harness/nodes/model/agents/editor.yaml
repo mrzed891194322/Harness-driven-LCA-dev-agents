@@ -1,5 +1,5 @@
 task: |-
-  计划已填。沿用原编号，名称另填。文本用 schema.edit 的 process 登记工序，transfer 登记内部流转。复杂资料按需查 schema.inspect。
+  计划已填。工序 id 原样照录工单工序代号（如 HT），产出名称填 product，勿自造前缀或填库内过程 UUID。文本用 schema.edit 的 process 登记工序，transfer 登记内部流转。复杂资料按需查 schema.inspect。
   用 openlca.query_descriptors 查 Process，名称放 search，地区码放 location。用 openlca.inspect_provider 传 process_id 核对参考流和服务范围。
   外购用 mapping.record，flow 写原件名称。多行传 rows，每行写 reason。同单位同供方可附 choice 一次登记并选择。分开做时先填 reason，再用 mapping.select 传 id 或 ids。只有 included 需覆盖范围证据 scope_quote。缺量传 unknown=true。
   已有计量和基准不重复录入。仅用 mapping.summary 补计划内缺口。齐备后 schema.read {} 核对整批，再调用一次 openlca.build_model {}，检查回读与求解结果。
@@ -10,4 +10,4 @@ tools:
   calculation: [evaluate, convert]
   mapping: [record, candidates, select, defer, summary]
   openlca: [build_model, health_check, query_descriptors, get_process_details, inspect_provider, inspect_system, read_system_result]
-  workflow: [shared_read, shared_write, send, pause, deliver]
+  workflow: [help, shared_read, shared_write, send, pause, deliver]

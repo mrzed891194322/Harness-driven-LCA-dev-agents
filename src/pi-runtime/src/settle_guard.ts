@@ -52,6 +52,37 @@ export function isNaturalAssistantStop(stopReason: string | undefined): boolean 
   return NATURAL_ASSISTANT_STOP_REASONS.has(stopReason ?? "");
 }
 
+type SoftHintPart = { type?: string; text?: string };
+
+/** Append the 4th-repeat soft warning to the latest error tool result the model will see. */
+export function appendSoftLimitHint<T extends object>(messages: T[], hint: string): T[] {
+  if (!hint) return messages;
+  let last = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i] as { role?: string; isError?: boolean };
+    if (message?.role === "toolResult" && message?.isError) {
+      last = i;
+      break;
+    }
+  }
+  if (last < 0) return messages;
+  return messages.map((message, index) => {
+    if (index !== last) return message;
+    const current = message as { content?: unknown };
+    const content: SoftHintPart[] = Array.isArray(current.content)
+      ? [...(current.content as SoftHintPart[])]
+      : [];
+    const textAt = content.findIndex((part) => part?.type === "text");
+    if (textAt >= 0) {
+      const part = content[textAt] ?? {};
+      content[textAt] = { ...part, text: `${String(part.text ?? "")}\n${hint}` };
+    } else {
+      content.push({ type: "text", text: hint });
+    }
+    return { ...message, content } as T;
+  });
+}
+
 export function settlePolicyOf(turnContext: Record<string, unknown> | undefined): SettlePolicy | null {
   const raw = turnContext?.settle as Partial<SettlePolicy> | undefined;
   if (!raw || typeof raw.submit_file !== "string" || !raw.submit_file) return null;
@@ -89,6 +120,8 @@ export class SettleGuard {
   /** Live listener for each log entry (I-31): pi-runtime streams it to the host as it happens. */
   notify: ((entry: { ts: string; kind: string; detail?: string; phase?: "soft" | "hard" }) => void) | null = null;
   private lastError = "";
+  private lastToolErrorFp = "";
+  private lastToolError = "";
   private handoffRequested = false;
 
   /** Called after a tool has settled. The durable commit, not model text, is authoritative.
@@ -133,6 +166,8 @@ export class SettleGuard {
     this.log = [];
     this.modelErrors = 0;
     this.lastError = "";
+    this.lastToolErrorFp = "";
+    this.lastToolError = "";
     this.handoffRequested = false;
     this.lastToolFp = "";
     this.sameToolStreak = 0;
@@ -180,12 +215,7 @@ export class SettleGuard {
     }
     const limit = this.policy.same_tool_limit ?? 0;
     if (!limit || limit < 1) return undefined;
-    let fp = toolName;
-    try {
-      fp = `${toolName}:${stableToolInputFingerprint(input)}`;
-    } catch {
-      fp = `${toolName}:[unstringifiable]`;
-    }
+    const fp = this.toolFingerprint(toolName, input);
     if (fp === this.lastToolFp) this.sameToolStreak += 1;
     else {
       this.lastToolFp = fp;
@@ -198,11 +228,45 @@ export class SettleGuard {
       return { block: true, reason, phase: "hard" };
     }
     if (this.sameToolStreak === limit) {
-      const reason = `same_tool_limit_soft: 连续 ${this.sameToolStreak} 次相同工具调用（${toolName}）`;
+      const prior =
+        this.lastToolErrorFp === fp && this.lastToolError
+          ? ` 上一条报错：${this.lastToolError}`
+          : "";
+      const reason =
+        `same_tool_limit_soft: 连续 ${this.sameToolStreak} 次提交完全相同的参数调用 ${toolName}，本次未执行。` +
+        "再发相同参数将中止本回合：请对照上一条报错修改参数、改用 schema.inspect / schema.read 核对结构，或调用获准的协作/暂停操作。" +
+        prior;
       this.note("same_tool_limit", reason, { phase: "soft" });
       return { block: true, reason, phase: "soft" };
     }
     return undefined;
+  }
+
+  private toolFingerprint(toolName: string, input: Record<string, unknown>): string {
+    try {
+      return `${toolName}:${stableToolInputFingerprint(input)}`;
+    } catch {
+      return `${toolName}:[unstringifiable]`;
+    }
+  }
+
+  /** Remember the latest concrete tool error so the soft limit can quote it. */
+  noteToolError(toolName: string, input: Record<string, unknown>, errorText: string): void {
+    const text = errorText.replace(/\s+/g, " ").trim();
+    if (!text) return;
+    this.lastToolErrorFp = this.toolFingerprint(toolName, input);
+    this.lastToolError = text.length > 180 ? `${text.slice(0, 177)}...` : text;
+  }
+
+  /** Client-side schema validation never reaches tool_call; count those repeats too. */
+  noteClientValidation(
+    toolName: string,
+    input: Record<string, unknown>,
+    abort?: () => void,
+    errorText?: string,
+  ): { block: true; reason: string; phase?: "soft" | "hard" } | undefined {
+    if (errorText) this.noteToolError(toolName, input, errorText);
+    return this.onToolCall(toolName, input, abort);
   }
 
   private abort(reason: "max_turns" | "timeout" | "too_many_rejections" | "same_tool_limit", abort: () => void, detail?: string): void {

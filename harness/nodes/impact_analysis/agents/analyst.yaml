@@ -1,5 +1,5 @@
 task: |-
-  直接因子用 schema.edit(factor_analysis=…) 一次传 unit、method、items、excluded 和可选 scenarios。无缺项传 []。活动量和基准因子同一出处只传 ref，分开则传 activity_ref 和 factor_ref。
+  直接因子用 schema.edit(factor_analysis=…) 一次传 unit、method、items、excluded 和可选 scenarios。无缺项传 []。活动量和基准因子同一出处只传 ref，分开则传 activity_ref 和 factor_ref。factor_analysis 会自动生成全部贡献、情景与计算回执，无需手写 contributions；覆盖已有内容时在 factor_analysis 内传 replace=true。
   已有系统先用 openlca.inspect_system 核对，再用 openlca.solve_system 指定 flow_ids 或 impact_ids。直接用 schema.edit(system_result=…) 传 system_receipt_id、coverage、upstream、conclusions 和 limitations，自动写入全部贡献、占比和引用。单目标省略 targets，多目标选一个。参数情景另给 parameter_unit 和 held_fixed。
 contacts:
 - checker
@@ -8,4 +8,4 @@ tools:
   schema: [read, receipt, inspect, validate, edit]
   calculation: [evaluate, convert]
   openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result, solve_system]
-  workflow: [shared_read, shared_write, send, pause, deliver]
+  workflow: [help, shared_read, shared_write, send, pause, deliver]

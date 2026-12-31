@@ -6,4 +6,4 @@ tools:
   schema: [read, receipt, inspect, validate]
   calculation: [evaluate, convert]
   openlca: [health_check, query_descriptors, get_model_graph, inspect_system, read_system_result]
-  workflow: [shared_read, shared_write, send, pause, review]
+  workflow: [help, shared_read, shared_write, send, pause, review]

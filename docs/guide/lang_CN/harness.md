@@ -18,19 +18,15 @@
 ```yaml
 task: 从台账建立前景清单，注明依据、换算和未解决的缺口。
 tools:
-  harness_control:
-    - read: [draft, source]
-    - inspect_schema
-    - edit
-    - validate
-    - pause
-    - deliver
+  reader: [read]
+  schema: [read, inspect, edit, validate]
+  workflow: [help, pause, deliver]
   calculation: [evaluate]
 ```
 
-这里挂了两个服务。`harness_control` 提供读稿、查结构、写稿等操作，`calculation` 仅开放 `evaluate`。`read` 只在模型工具列表出现一次，`draft` 对应 `read()`，`source` 对应 `read(source="S1")`。`inspect_schema` 另行调用。需要 PDF 时在 `tools` 下追加 `file_reader: [pdf_read, pdf_search, pdf_render]`。
+用 `reader.read(source="S1")` 读原件，用 `schema.read()` 读主稿。需要 PDF 时改为 `reader: [read, pdf]`。计算只开放 `evaluate`。这个岗位可用 `workflow.help(tool="calculation")` 看目录，加 `topic="variables"` 读变量示例。去掉 `help` 后仍可计算。详见[按需查手册](../../architecture/MCP_TOOLS.md#按需查手册)。
 
-多人时在成员列表中追加名字，各写一份配置。给需要交接的成员挂 `send`，在 `contacts` 中列出可联系的人。成员顺序不规定实际动作。入口能到达各成员，每个人有路径回到唯一挂载 `deliver` 的成员即可。如果某人只应复核主稿，挂 `read: [draft]`、`review` 和需要的协作操作，不挂 `edit`。
+多人时在成员列表中追加名字，各写一份配置。给需要交接的成员挂 `send`，在 `contacts` 中列出可联系的人。成员顺序不规定实际动作。入口能到达各成员，每个人有路径回到唯一挂载 `deliver` 的成员即可。如果某人只应复核主稿，可挂 `schema: [read, inspect, validate]` 和 `workflow: [help, review, send, pause]`，不挂 `edit`。
 
 个人常用提示保存在 `.local/prompts/`。资料与成果归档在 `.local/projects/<pid>/`，每次启动时宿主重建 `workspace/projects/<pid>/` 并装入本次所选内容。旧计划和历史记录仍可读取。
 

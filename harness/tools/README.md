@@ -9,4 +9,6 @@
 | `openlca` | [control_openlca](control_openlca/) 查询、核验和求解。建模入口由宿主核稿后执行 |
 | `calculation` | [calculation](calculation/) 算式和同量纲换算，保留[计算回执](../../docs/architecture/ARTIFACTS.md#计算回执) |
 
-[_adapter](_adapter/) 读取各包的 `.mcp.json` 与 `harness.yaml`。每个目录声明一个同名 stdio 服务。`shared/` 放共用实现。个人工具放 `.local/harness/tools/`，参看[开发示例](../../.agents/skills/harness-edit/references/tools.md)。`npm run doctor` 检查声明，实际服务另行联调。
+[Schema Editor 手册](schema/docs/)和[Calculation 手册](calculation/docs/)经统一的 [workflow.help](../../docs/architecture/MCP_TOOLS.md#按需查手册) 按主题读取。`schema/` 只存手册，操作沿用宿主的控制服务。
+
+[_adapter](_adapter/) 读取各包的 `.mcp.json` 与 `harness.yaml`。每个 MCP 包声明一个同名 stdio 服务。`shared/` 放共用实现。个人工具放 `.local/harness/tools/`，参看[开发示例](../../.agents/skills/harness-edit/references/tools.md)。`npm run doctor` 检查声明，实际服务另行联调。

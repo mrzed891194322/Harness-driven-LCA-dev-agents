@@ -2,15 +2,28 @@
 
 from __future__ import annotations
 
+import re
+
 from . import mapping_actions
 from .cell_evidence import check_cells
 from .schema_fields import changes
+from .storage import safe_id
+
+_PROCESS_ID = {
+    "type": "string",
+    "pattern": r"\S",
+    "description": (
+        "原样照录工单中的前景工序代号（如 GR、ML、HT），"
+        "勿加前缀或填 openLCA 数据库过程 UUID；产出名称填 product。"
+    ),
+}
+_LINE_CODE = re.compile(r"^([A-Z][A-Z0-9_-]{0,7})\s+")
 
 
 def options(aliases):
     text = {"type": "string", "pattern": r"\S"}
     base = {
-        "id": text,
+        "id": _PROCESS_ID,
         "source": {"type": "string", "enum": aliases},
         "line": {"type": "integer", "minimum": 1},
         "value": {"type": "number", "exclusiveMinimum": 0},
@@ -34,10 +47,49 @@ def options(aliases):
         ),
         "transfer": form(
             "厂内交接。provider 为生产工序 ID，process 为接收工序 ID。外购另行登记。",
-            provider=text,
-            process=text,
+            provider=_PROCESS_ID,
+            process=_PROCESS_ID,
         ),
     }
+
+
+def _reject_uuid(value):
+    if isinstance(value, str) and mapping_actions.PROCESS_UUID.fullmatch(value.strip()):
+        raise ValueError(
+            "前景工序 id 请填原件中的工序代号（如 GR、ML、HT），"
+            "不能填 openLCA 数据库过程的 UUID。"
+        )
+
+
+def process_id_tip(control, entry):
+    """Non-blocking hint when the source line starts with a different process code."""
+    source, line = entry.get("source"), entry.get("line")
+    if not isinstance(source, str) or not isinstance(line, int):
+        return None
+    sid = next(
+        (
+            item["id"]
+            for i, item in enumerate(control.spec.get("sources", []), 1)
+            if source in (item["id"], f"S{i}")
+        ),
+        None,
+    )
+    if not sid:
+        return None
+    try:
+        raw = control.project._file(f"sources/{safe_id(sid)}/raw").read_text("utf8")
+    except (OSError, UnicodeError, ValueError):
+        return None
+    rows = raw.splitlines()
+    if line < 1 or line > len(rows):
+        return None
+    match = _LINE_CODE.match(rows[line - 1])
+    if not match:
+        return None
+    code = match.group(1)
+    if code in {entry.get("id"), entry.get("product")}:
+        return None
+    return f"原件该行首工序代号为 {code}，请核对工序 id 是否应原样使用 {code}。"
 
 
 def plan(control, args):
@@ -46,6 +98,10 @@ def plan(control, args):
     process = "process" in args
     entry = args["process" if process else "transfer"]
     key = "processes" if process else "links"
+    _reject_uuid(entry.get("id"))
+    if not process:
+        _reject_uuid(entry.get("process"))
+        _reject_uuid(entry.get("provider"))
     if any(x.get("id") == entry["id"] for x in doc[key]):
         raise ValueError(
             f"编号已存在。修改该行请用 edit(path='/{key}/行下标',fields=...)。"
@@ -173,7 +229,27 @@ def guard_model(before, after, patch):
                     break
         if [r.get("id") for r in current[: len(expected)]] != expected:
             raise ValueError(f"保留 {section} 已登记编号，请按行修订。")
+    prior_rows = {r["id"]: r for r in before["data"]["items"]}
     current_rows = {r["id"]: r for r in after["data"]["items"]}
+    for row in after["data"]["items"]:
+        old = prior_rows.get(row["id"])
+        if old is None:
+            raise ValueError(
+                "映射行请用 mapping.record 登记，再用 mapping.select 或 mapping.defer；"
+                "不要用 schema.edit 新增或手写 selected、adoption。"
+            )
+        if (
+            row.get("selected") != old.get("selected")
+            or row.get("adoption") != old.get("adoption")
+            or (
+                row.get("state") in ("matched", "proxy")
+                and row.get("state") != old.get("state")
+            )
+        ):
+            raise ValueError(
+                "选定供方与采用状态请用 mapping.select 或 mapping.defer，"
+                "不要手写 selected 或 adoption。"
+            )
     for row in before["data"]["items"]:
         adoption = row.get("adoption")
         if isinstance(adoption, dict) and adoption.get("status") == "ready":

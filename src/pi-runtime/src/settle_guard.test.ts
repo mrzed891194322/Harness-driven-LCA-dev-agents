@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isNaturalAssistantStop, SettleGuard, settlePolicyOf } from "./settle_guard.js";
+import { appendSoftLimitHint, isNaturalAssistantStop, SettleGuard, settlePolicyOf } from "./settle_guard.js";
 
 const policy = { submit_file: "/x/submit.json", max_nudges: 2, max_turns: 3, timeout_min: 45, max_rejections: 5, model_retry_delays_s: [1, 2] };
 
@@ -175,6 +175,71 @@ test("same_tool_limit blocks consecutive identical tool calls", () => {
   assert.equal(block?.phase, "hard");
   assert.match(block!.reason, /same_tool_limit/);
   assert.equal(g.summary().abort_reason, "same_tool_limit");
+});
+
+test("same_tool_limit_soft gives recovery guidance and counts repeated validation failures", () => {
+  const g = new SettleGuard({
+    submit_file: "/nope",
+    max_nudges: 2,
+    max_turns: 30,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [1],
+    require_submit: true,
+    same_tool_limit: 4,
+  });
+  g.begin(() => {});
+  const args = { items: [{ id: "a", factor_ref: "S1#L2" }] };
+  assert.equal(g.onToolCall("mcp__schema__edit", args), undefined);
+  assert.equal(g.onToolCall("mcp__schema__edit", args), undefined);
+  assert.equal(g.onToolCall("mcp__schema__edit", args), undefined);
+  const soft = g.onToolCall("mcp__schema__edit", args);
+  assert.equal(soft?.block, true);
+  assert.equal(soft?.phase, "soft");
+  assert.match(soft!.reason, /^same_tool_limit_soft:/);
+  assert.match(soft!.reason, /schema\.inspect/);
+  assert.match(soft!.reason, /修改参数/);
+  assert.equal(g.summary().abort_reason, "");
+  const changed = g.onToolCall("mcp__schema__edit", { items: [{ id: "a", ref: "S1#L2" }] });
+  assert.equal(changed, undefined);
+  assert.equal(g.onToolCall("mcp__schema__edit", args), undefined);
+
+  const v = new SettleGuard({
+    submit_file: "/nope",
+    max_nudges: 2,
+    max_turns: 30,
+    timeout_min: 1,
+    max_rejections: 5,
+    model_retry_delays_s: [1],
+    require_submit: true,
+    same_tool_limit: 4,
+  });
+  v.begin(() => {});
+  const bad = { factor_analysis: { items: [{ id: "A", factor_ref: "S1#L2" }] } };
+  const prior = "items[0].calculation_id 不能为空字符串，不使用该可选参数时请直接省略。";
+  for (let i = 0; i < 3; i++) {
+    assert.equal(v.noteClientValidation("mcp__schema__edit", bad, undefined, prior), undefined);
+  }
+  const blocked = v.noteClientValidation("mcp__schema__edit", bad, undefined, prior);
+  assert.equal(blocked?.phase, "soft");
+  assert.match(blocked!.reason, /^same_tool_limit_soft:/);
+  assert.match(blocked!.reason, /上一条报错/);
+  assert.match(blocked!.reason, /calculation_id 不能为空字符串/);
+  const visible = appendSoftLimitHint(
+    [{ role: "toolResult", isError: true, content: [{ type: "text", text: prior }] }],
+    blocked!.reason,
+  );
+  assert.match(String(visible[0]?.content?.[0]?.text), /same_tool_limit_soft/);
+  assert.match(String(visible[0]?.content?.[0]?.text), /calculation_id 不能为空字符串/);
+  let aborted = 0;
+  const hard = v.noteClientValidation("mcp__schema__edit", bad, () => {
+    aborted += 1;
+  });
+  assert.equal(hard?.phase, "hard");
+  assert.equal(aborted, 1);
+  assert.equal(v.summary().abort_reason, "same_tool_limit");
+  v.clear();
+  g.clear();
 });
 
 test("same_tool_limit resets streak when nested edit args differ", () => {

@@ -34,6 +34,7 @@ npm run doctor
 ## 读资料与交付
 
 - [文件阅读工具](harness/tools/file_reader/README.md)支持按页读 PDF、关键词定位、表格版面、原页图像和局部放大。只读文字的模型无法使用原页图像。本版不执行 OCR。岗位没有文件路径访问权限。
+- 角色可用 [workflow.help](docs/architecture/MCP_TOOLS.md#按需查手册) 按需查阅 Schema Editor 和 Calculation 的操作示例。目录随本次授权变化，手册正文按主题加载。
 - [计算工具](harness/tools/calculation/README.md)支持直接输入算式、传变量或换算同量纲单位。连续运算可凭回执使用上一步的精确值。核对正式交付时，查看版本清单 `manifest.json` 中的 [calculations](docs/architecture/ARTIFACTS.md#计算回执)，区分试算与实际采用的结果。
 - 新前景清单使用 [foreground@5](harness/schemas/foreground.json)。[原件读数与修正](docs/architecture/ARTIFACTS.md#原件读数和修正)分开保存。独立流、汇总和分项按交付基准计量，参数可保留速率。逐级选总量或分项。原始台账流和参数只供核算。跨行计算可直接传行 ID。历史版本可下载，上传后按普通资料处理。
 - 建模计划可选单元过程（U）、系统过程（S）或不限。若限定类型，只有供方回执类型相符才可计入。库名与版本仍需人工核实。
