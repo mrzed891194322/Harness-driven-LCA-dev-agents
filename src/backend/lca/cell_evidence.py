@@ -29,6 +29,8 @@ class _Claim(NamedTuple):
     value: str | int | float
     unit: str | None = None
     result_unit: str | None = None
+    percentage: bool = False
+    require_literal: bool = False
 
 
 def _literal_inputs(path, inputs, unit, foreground):
@@ -78,6 +80,11 @@ def _claims(data):
                     trace["ref"],
                     trace["raw"]["value"],
                     trace["raw"].get("unit") if current else None,
+                    require_literal=(
+                        foreground
+                        and item["state"] == "unknown"
+                        and trace["fields"] == ["quantity"]
+                    ),
                 )
             elif foreground and not trace.get("calculation_id"):
                 yield from _literal_inputs(
@@ -249,6 +256,19 @@ def _check_claims(project, metadata, claims, *, direct_model=False, strict_lines
     for claim in claims:
         sid, _, address = claim.ref.partition("#")
         parsed = _address(address)
+        if claim.require_literal and not (
+            sid in available
+            and (
+                parsed
+                or text_evidence.line_locator(address)
+                or text_evidence.paragraph_locator(address)
+            )
+        ):
+            reject(
+                claim,
+                "缺量请用 unsupported。保留原始数量须引用可核实的行、段落或单元格。",
+            )
+            continue
         if (
             (
                 parsed
@@ -271,6 +291,14 @@ def _check_claims(project, metadata, claims, *, direct_model=False, strict_lines
             with _open_book(project, metadata, sid) as book:
                 if book is not None:
                     _compare(book, by_sheet, reject)
+                else:
+                    for sheet_claims in by_sheet.values():
+                        for _, _, claim in sheet_claims:
+                            if claim.require_literal:
+                                reject(
+                                    claim,
+                                    "无法核实原始数量，请核对工作表或按缺量记录。",
+                                )
         except Exception as exc:
             # Workbook parsers can raise format-specific exceptions. Fail closed,
             # with no local paths, data values or server text in the error.
@@ -279,3 +307,31 @@ def _check_claims(project, metadata, claims, *, direct_model=False, strict_lines
                 f"无法复核工作区资料或超出预览预算（{type(exc).__name__}），请核对原件。",
             )
     return errors
+
+
+def check_factor_sources(project, metadata, items, scenarios):
+    """Check raw values, not amounts or other outputs of the factor calculation."""
+    claims = []
+    for i, item in enumerate(items):
+        for field, unit in (("activity", "unit"), ("factor", "factor_unit")):
+            claims.append(
+                _Claim(
+                    f"items[{i}].{field}_ref",
+                    item[field + "_ref"],
+                    item[field],
+                    item[unit],
+                )
+            )
+    # A displayed percentage can be stored as a fraction in Excel. Do not
+    # compare those cells to percentage points without display information.
+    by_id = {item["id"]: item for item in items}
+    for i, scenario in enumerate(scenarios):
+        ref = scenario["ref"]
+        path = f"scenarios[{i}].ref"
+        if "after" in scenario:
+            item = by_id[scenario["changed_id"]]
+            field = "unit" if scenario["changed_field"] == "activity" else "factor_unit"
+            claims.append(_Claim(path, ref, scenario["after"], item[field]))
+        elif not _address(ref.partition("#")[2]):
+            claims.append(_Claim(path, ref, scenario["change_pct"], percentage=True))
+    return _check_claims(project, metadata, claims)

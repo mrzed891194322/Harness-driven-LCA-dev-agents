@@ -57,7 +57,8 @@ test("schema failures give one fixed response without echoing the patch", () => 
 test("short corrections and permission refusals stay distinct", () => {
   assert.ok(isHandoffTool("mcp__workflow__deliver"));
   const missing = "Validation failed for tool edit:\n  - items.0: must have required property 'unit'\n\nReceived arguments:\nprivate";
-  assert.equal(modelDiagnostic(missing), "请补填 unit。");
+  assert.equal(modelDiagnostic(missing), "请补填 items[0].unit。");
+  assert.equal(modelDiagnostic(missing.replace("items.0", "rows.2").replace("unit", "reason")), "请补填 rows[2].reason。");
   assert.equal(modelDiagnostic(JSON.stringify({error:"数量未核实。",tips:"请核对 ref。"})), "数量未核实。 请核对 ref。");
   assert.equal(modelDiagnostic(JSON.stringify({error:"hidden",code:"permission_denied",tips:"hidden"})), "当前角色无权限。");
 });

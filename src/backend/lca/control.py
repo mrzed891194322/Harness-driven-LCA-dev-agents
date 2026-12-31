@@ -15,6 +15,7 @@ from . import (
     mapping_actions,
     mapping_receipts,
     output_evidence,
+    schema_fields,
     shared_notes,
     tool_groups,
 )
@@ -88,7 +89,9 @@ def _edit_options(spec: dict, role: dict, contract: str | None) -> dict:
     ):
         from . import foreground_edit
 
-        return foreground_edit.options(spec["schema"])
+        return foreground_edit.options(
+            spec["schema"], receipts="read_receipt" in grants
+        )
     if not {"edit", "read", "read_source", "read_receipt"} <= grants:
         return {}
     if contract == "model@1":
@@ -112,7 +115,9 @@ def _edit_options(spec: dict, role: dict, contract: str | None) -> dict:
     ):
         from . import solver_edit
 
-        options["system_result"] = solver_edit.schema()
+        options["system_result"] = solver_edit.schema(
+            analysis=contract == "impact_analysis@1"
+        )
     return options
 
 
@@ -176,7 +181,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             ),
         ),
         "inspect_schema": (
-            "按 path 查看结构或按 field 查字段，可用 values 预览约束。",
+            "传 field 查字段，传 path 看对象，values 可试填。",
             _object(
                 path={"type": "string"}, field=_TEXT, values={"type": "object"}, **_PAGE
             ),
@@ -239,19 +244,25 @@ def descriptors(spec: dict, actor: str) -> dict:
         options = _edit_options(
             spec, role, type_rule.get("const") if isinstance(type_rule, dict) else None
         )
-        hint = "按 path 和 fields 填写字段，或单独用 changes 提交 JSON Patch。"
+        indexed = spec.get("schema", {}).get("x-lca-index")
+        hint = "顶层只传 fields，子对象加 path。"
+        if indexed:
+            hint += "改行用 item_id 和 fields，删行只传 remove_id。"
         if "items" in options:
-            hint = "原件读数批量新增用 items。顶层字段用 path 空串和 fields。修正或推算用完整行。"
+            hint = "新增清单行只传 items。" + hint
         elif "process" in options:
-            hint = "文本工序用 process，厂内流转用 transfer。外购、废物用 map_record。其他资料或修订用 path 和 fields 或 changes。"
+            hint = "工序只传 process，厂内流转只传 transfer。外购用 map_record。" + hint
         elif options:
-            hint += "也可单独传 " + " 或 ".join(options) + "，自动填写结果和计算依据。"
+            hint = "结果只传 " + " 或 ".join(options) + "，自动带入计算依据。" + hint
+        else:
+            hint += "高级补丁单独传 changes。"
         tools["edit"] = (
             hint,
             _object(
                 path={"type": "string"},
                 fields={"type": "object", "minProperties": 1},
                 changes={"type": "array", "minItems": 1, "items": _CHANGE},
+                **({"item_id": _TEXT, "remove_id": _TEXT} if indexed else {}),
                 **options,
             ),
         )
@@ -438,8 +449,24 @@ class Control:
                 } & args.keys()
                 if not special <= self.tools[name]["inputSchema"]["properties"].keys():
                     return self.denied()
-                if special and len(args) != 1:
-                    raise ValueError("每次只传一种写入方式。")
+                # An empty pointer denotes the root and carries no target. Never
+                # drop a non-empty pointer or hide a conflicting operation.
+                standalone = special | (args.keys() & {"changes", "remove_id"})
+                if standalone and args.get("path") == "":
+                    del args["path"]
+                if len(standalone) > 1:
+                    raise mapping_actions.InvalidArguments(
+                        "一次只传 " + " 或 ".join(sorted(standalone)) + "。"
+                    )
+                if (
+                    standalone
+                    and len(args) != 1
+                    and set(args) != {"item_id", "changes"}
+                ):
+                    option = next(iter(standalone))
+                    raise mapping_actions.InvalidArguments(
+                        f"只传 {option}，去掉其他参数。"
+                    )
             if name == "read":
                 grants = self.spec["agents"][self.actor].get("controls")
                 required = {_READ_TARGETS[k] for k in args if k in _READ_TARGETS} or {
@@ -468,11 +495,15 @@ class Control:
                         fields = [
                             k for k in error.validator_value if k not in error.instance
                         ]
-                        hint = "缺少字段 " + "、".join(fields) + "。"
+                        hint = "请补填 " + "、".join(fields[:5]) + "。"
                     elif error.validator == "additionalProperties":
+                        extra = sorted(
+                            error.instance.keys()
+                            - error.schema.get("properties", {}).keys()
+                        )
                         hint = (
-                            "仅支持字段 "
-                            + "、".join(error.schema.get("properties", {}))
+                            "请删去未定义字段 "
+                            + "、".join(str(k)[:40] for k in extra[:3])
                             + "。"
                         )
                     elif error.validator == "oneOf":
@@ -619,54 +650,54 @@ class Control:
         if self.implicit_read and name in {"edit", "review", "deliver"}:
             raise ValueError("前序操作由工具自动读取。" + _READ_DRAFT)
         if name == "inspect_schema":
+            schema = self.spec["schema"]
             if "field" in args:
-                from .schema_fields import find_fields
-
-                if "path" in args or "values" in args:
-                    raise ValueError("field 仅与分页参数合用。")
-                return document(
-                    find_fields(self.spec["schema"], args["field"]),
-                    args,
-                    field="schema",
+                if "values" in args:
+                    raise ValueError("试填用 path 和 values，请去掉 field。")
+                info = schema_fields.lookup(
+                    schema, key, args["field"], args.get("path")
                 )
+                return document(info, args, field="schema")
             if "path" in args:
-                from .schema_fields import preview
-
-                current = self.project.read(key)
-                path = args["path"]
+                path = schema_fields.inspect_pointer(schema, key, args["path"])
                 if "build_model" in self.tools:
                     from .model_edit import inspect_path
 
-                    path, guide = inspect_path(self.spec, args)
+                    path, guide = inspect_path(self.spec, {**args, "path": path})
                     if guide:
                         if self.spec["agents"][self.actor].get("grouped"):
                             guide["hint"] = tool_groups.hint(guide["hint"])
                         return document(guide, args, field="schema")
+                current = self.project.read(key)
                 try:
-                    info = preview(
-                        self.spec["schema"],
-                        current["data"],
-                        path,
-                        args.get("values"),
+                    info = schema_fields.preview(
+                        schema, current["data"], path, args.get("values")
                     )
-                except ValueError as exc:
-                    if "build_model" not in self.tools:
+                except ValueError:
+                    if "values" in args or not path:
                         raise
-                    raise ValueError(
-                        f"{exc} 计划字段在 context，已填写。可用 inspect_schema(field='字段名')。工序用 edit(process=...)，外购用 map_record。"
-                    ) from exc
-                info["writable"] = "edit" in self.tools and not info["readOnly"]
+                    # Scalars, lists of scalars and deeper fields may have no
+                    # object in the draft. Show definitions, never pick a row.
+                    info = schema_fields.definition_at(schema, path)
+                if "readOnly" in info:
+                    info["writable"] = "edit" in self.tools and not info["readOnly"]
                 return document(
                     info, args, field="schema", revision=current["revision"]
                 )
             if "values" in args:
                 raise ValueError("试填 values 需要对象 path。")
-            return document(self.spec["schema"], args, field="schema")
+            return document(schema, args, field="schema")
         if name == "validate":
             details = {}
             current = self.project.read(key)
             errors = self.validate(current["data"], mapping_export=details)
             result = {"ok": True, "valid": not errors, "errors": errors}
+            if errors and {"read", "edit"} <= self.tools.keys():
+                result.update(
+                    schema_fields.repair_hint(
+                        self.spec["schema"], current["data"], errors[0]
+                    )
+                )
             if errors and "build_model" in self.tools:
                 doc = current["data"]
                 if self.revision is None or self.implicit_read:
@@ -715,24 +746,18 @@ class Control:
                 from . import model_edit
 
                 patch = model_edit.plan(self, args)
-            elif set(args) == {"path", "fields"}:
-                from .schema_fields import changes, object_path
-
-                if "build_model" in self.tools:
+            else:
+                schema = self.spec["schema"]
+                doc = self.project.read(key)["data"]
+                if (
+                    "fields" in args
+                    and "build_model" in self.tools
+                    and "item_id" not in args
+                ):
                     from .model_edit import check_fields
 
-                    check_fields(self, args["path"], args["fields"])
-
-                patch = changes(
-                    self.spec["schema"],
-                    self.project.read(key)["data"],
-                    object_path(args["path"]),
-                    args["fields"],
-                )
-            elif set(args) == {"changes"}:
-                patch = args["changes"]
-            else:
-                raise ValueError("请传 path 及 fields，或单独传 changes。")
+                    check_fields(self, args.get("path", ""), args["fields"])
+                patch = schema_fields.plan_edit(schema, doc, args)
             rule = self.spec["schema"].get("properties", {}).get("type")
             role = self.spec["agents"][self.actor]
             if (
@@ -743,7 +768,18 @@ class Control:
                 from .foreground_edit import expand
 
                 patch = expand(self.project, self.spec["run_id"], patch)
-            updated = self.project.edit(key, owner, self.revision, patch, self.actor)
+            updated = self.project.edit(
+                key,
+                owner,
+                self.revision,
+                patch,
+                self.actor,
+                edit_schema=self.spec["schema"]
+                if role.get("grouped") or {"item_id", "remove_id"} & args.keys()
+                else None,
+                item_id=args.get("item_id"),
+                remove_id=args.get("remove_id"),
+            )
             self.revision = updated["revision"]
             return {"ok": True, "revision": self.revision}
         if name in ("send", "pause", "review"):

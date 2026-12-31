@@ -1,5 +1,5 @@
 task: |-
-  按原件建立投入、产出、排放和废物清单。直接读数可用 schema.edit 的 items 批量新增，ref 可用 S1#L2。顶层用 path 空串和 fields 填写。推算、修正或未知行用 path 为 data.items[]，fields 填完整行。保留已有行 ID。
+  按原件建立计划范围内的清单。先读主稿，用 schema.edit 的 items 新增，单传 fields 填顶层，修订只传 item_id 和要改的 fields。核对基准、出处和缺口再交卷。
 contacts: [calculator, reviewer]
 tools:
   reader: [read, pdf]

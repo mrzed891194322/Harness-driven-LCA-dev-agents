@@ -282,19 +282,16 @@ def test_grouped_author_delivers_through_pi(tmp_path, monkeypatch, workflow):
                         id="w",
                         flow="water",
                         process="workshop",
-                        scenario="base",
                         kind="water",
-                        basis="1 kg",
-                        direction="input",
-                        exchange="external",
+                        exchange="external_input",
                         ref="S1#L1",
                         value=4,
                         unit="kg",
                     )
                 ]
             ),
+            dict(item_id="w", fields={"reason": "recorded input"}),
             dict(
-                path="",
                 fields=dict(
                     coverage="complete",
                     reference_flow=dict(name="Product", quantity=1, unit="kg"),

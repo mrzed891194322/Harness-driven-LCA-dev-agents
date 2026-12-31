@@ -265,7 +265,7 @@ def descriptors(aliases, schema, mode="legacy", *, bound=False, allow_choice=Fal
             ),
         )
         tools["map_record"] = (
-            "外购或废物，填 id、process、flow、source、line、value、unit、reason。多行放 rows。"
+            "外购或废物，填 id、process、flow、source、line、value、unit、reason。多行放 rows，每行给 reason。"
             + ("同一供方可附 choice 共用选用理由。" if allow_choice else ""),
             record,
         )
@@ -738,9 +738,15 @@ def _summary(control, doc, args, *, refresh=False):
             ref = basis["calculation_id"]
             calculation = _calc(control, ref)
             value, unit = calculation["quantity"], calculation["unit"]
-        doc["reference_flow"] = dict(
-            name=basis["name"], ref=ref, quantity=value, unit=unit
-        )
+        proposed = dict(name=basis["name"], ref=ref, quantity=value, unit=unit)
+        if doc["type"] == "model@1" and doc.get("reference_flow") not in (
+            None,
+            proposed,
+        ):
+            raise ValueError(
+                "已登记交付基准。汇总请省略 reference_flow，修订前核对最终工序。"
+            )
+        doc["reference_flow"] = proposed
     unresolved = []
     if args.get("no_data"):
         if rows or not doc.get("evidence") or not doc["gaps"]:
@@ -892,6 +898,8 @@ def _record_model(control, doc, args):
         return control.denied()
     batch = "rows" in args
     if batch and set(args) - {"rows", "choice"}:
+        if "reason" in args:
+            raise InvalidArguments("请把 reason 放进 rows 的每一行。")
         raise InvalidArguments("多行只传 rows 和可选的 choice。")
     entries = (
         args["rows"] if batch else [{k: v for k, v in args.items() if k != "choice"}]
@@ -907,7 +915,7 @@ def _record_model(control, doc, args):
             raise InvalidArguments("外购和送处理须分别选供方。")
         decision, unit = _selection(control, doc, choice, entries[0].get("unit"))
     results = []
-    for entry in entries:
+    for index, entry in enumerate(entries):
         if not entry.get("id") or not entry.get("flow"):
             raise InvalidArguments("单行需 id 和 flow，多行传 rows。")
         try:
@@ -921,7 +929,8 @@ def _record_model(control, doc, args):
                     )
                 part = {**part, **decision}
             if "reason" not in part:
-                raise InvalidArguments("请填 reason。")
+                field = f"rows[{index}].reason" if batch else "reason"
+                raise InvalidArguments(f"请补填 {field}。")
             source_reason = entry.get("reason") if choice else None
             result = _item(control, doc, part, replay=True, source_reason=source_reason)
         except ValueError as exc:

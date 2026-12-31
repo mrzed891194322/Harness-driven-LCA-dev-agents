@@ -12,7 +12,7 @@ _LIST = {"type": "array", "items": _TEXT, "minItems": 1}
 _ANALYSIS = ("conclusions", "limitations", "parameter_unit", "held_fixed")
 
 
-def schema() -> dict:
+def schema(*, analysis: bool = False) -> dict:
     target = {
         "type": "object",
         "properties": {
@@ -27,41 +27,43 @@ def schema() -> dict:
         ],
         "additionalProperties": False,
     }
+    properties = {
+        "system_receipt_id": {"type": "string", "pattern": "^system_[0-9a-f]{24}$"},
+        "coverage": {"enum": ["complete", "partial"]},
+        "upstream": {
+            **_LIST,
+            "items": {"type": "string", "pattern": r"^[^#\s]+#\S.*$"},
+        },
+        "gaps": {"type": "array", "items": _TEXT},
+        "evidence": _LIST,
+        "targets": {
+            "type": "array",
+            "items": target,
+            "minItems": 1,
+            "uniqueItems": True,
+        },
+        "replace": {"type": "boolean"},
+    }
+    required = ["system_receipt_id", "coverage", "upstream"]
+    if analysis:
+        properties["targets"]["maxItems"] = 1
+        properties.update(
+            conclusions=_LIST,
+            limitations=_LIST,
+            parameter_unit=_TEXT,
+            held_fixed=_TEXT,
+        )
+        required.extend(("conclusions", "limitations"))
+        hint = "采用本轮求解回执，自动填入数值、占比和引用。单一贡献目标省略 targets，多目标选一个。"
+    else:
+        properties["provenance"] = _TEXT
+        required.extend(("targets", "evidence", "provenance"))
+        hint = "从本轮求解回执选环境流或指标，provenance 说明模型来源与边界。"
     return {
         "type": "object",
-        "description": "从本轮求解回执选取环境流或指标。分析只选一项。保留计划、过程与交换，覆盖已有结果或说明须明确传 replace=true。",
-        "properties": {
-            "system_receipt_id": {"type": "string", "pattern": "^system_[0-9a-f]{24}$"},
-            "targets": {
-                "type": "array",
-                "items": target,
-                "minItems": 1,
-                "uniqueItems": True,
-            },
-            "coverage": {"enum": ["complete", "partial"]},
-            "gaps": {"type": "array", "items": _TEXT},
-            "upstream": {
-                **_LIST,
-                "items": {"type": "string", "pattern": r"^[^#\s]+#\S.*$"},
-            },
-            "evidence": _LIST,
-            "provenance": {
-                **_TEXT,
-                "description": "系统清单须说明模型来源与适用边界。",
-            },
-            "conclusions": _LIST,
-            "limitations": _LIST,
-            "parameter_unit": _TEXT,
-            "held_fixed": _TEXT,
-            "replace": {"type": "boolean"},
-        },
-        "required": [
-            "system_receipt_id",
-            "targets",
-            "coverage",
-            "upstream",
-            "evidence",
-        ],
+        "description": hint + "确认覆盖已有结果和说明才传 replace=true。",
+        "properties": properties,
+        "required": required,
         "additionalProperties": False,
     }
 
@@ -81,6 +83,25 @@ def _upstream(spec, payload):
             raise ValueError("请使用本轮已绑定资料、研究说明或所选求解回执。")
         refs.append(source + "#" + location)
     return refs
+
+
+def _single_target(record):
+    """Reuse the one target explicitly requested at solve time, never a preview row."""
+    checks = record.get("contribution_checks")
+    if not isinstance(checks, list) or not checks:
+        raise ValueError("回执缺少贡献目标，请核对求解时的 flow_ids 或 impact_ids。")
+    if len(checks) != 1:
+        raise ValueError("请在 targets 中选一个已求解的贡献目标。")
+    check = checks[0]
+    if check["kind"] == "inventory" and check.get("direction") in ("input", "output"):
+        return dict(
+            flow_id=check["target_id"],
+            direction=check["direction"],
+            location_id=check.get("location_id"),
+        )
+    if check["kind"] == "impact":
+        return dict(impact_id=check["target_id"])
+    raise ValueError("回执目标缺少类型或方向，请核对贡献目标。")
 
 
 def _selected(record, targets):
@@ -227,6 +248,8 @@ def _analysis(record, selected, payload, plan, folder):
             len(checks) != 1
             or checks[0][1]["count"] != len(rows)
             or checks[0][1]["quantity"] != total["quantity"]
+            or checks[0][1]["unit"] != total["unit"]
+            or any(r["unit"] != total["unit"] for _, r in rows)
         ):
             raise ValueError("本轮回执缺少该目标的可核直接贡献。")
     if not sensitivity and ("parameter_unit" in payload or "held_fixed" in payload):
@@ -236,6 +259,7 @@ def _analysis(record, selected, payload, plan, folder):
             len(cases) != 1
             or not record["parameter"]
             or cases[0][1]["baseline"] != total["quantity"]
+            or cases[0][1]["unit"] != total["unit"]
         ):
             raise ValueError("本轮回执中的参数或情景基准不匹配。")
         if "parameter_unit" not in payload or "held_fixed" not in payload:
@@ -333,7 +357,10 @@ def write(control, payload) -> dict:
         or any(len(record[s]) != record["counts"][s] for s in SECTIONS)
     ):
         raise ValueError("请使用本轮完整的 solve_system 求解回执。")
-    selected = _selected(record, payload["targets"])
+    targets = payload.get("targets")
+    if targets is None and contract == "impact_analysis@1":
+        targets = [_single_target(record)]
+    selected = _selected(record, targets)
     updates = {
         "solver": {
             k: record[k]
@@ -348,7 +375,8 @@ def write(control, payload) -> dict:
         "coverage": payload["coverage"],
         "gaps": payload.get("gaps", []),
         "upstream": upstream,
-        "evidence": payload["evidence"],
+        "evidence": payload.get("evidence")
+        or [f"{record['system_receipt_id']}#/{path}" for path in selected],
     }
     if contract == "system_lci@1":
         updates.update(_system(record, selected, payload, plan))

@@ -330,6 +330,9 @@ class Project:
         *,
         skip_unchanged: bool = False,
         refresh_gaps: bool = False,
+        edit_schema: Document | None = None,
+        item_id: str | None = None,
+        remove_id: str | None = None,
     ) -> Document:
         """Apply an all-or-nothing JSON Patch against the last seen revision."""
         if not isinstance(changes, list) or not changes:
@@ -356,6 +359,21 @@ class Project:
                 raise ValueError(f"invalid patch: {e}") from e
             if not isinstance(updated, dict):
                 raise ValueError("working document must remain an object")
+            if edit_schema is not None:
+                from .schema_fields import guard_edit
+
+                guard_edit(
+                    edit_schema,
+                    data,
+                    updated,
+                    changes,
+                    item_id=item_id,
+                    remove_id=remove_id,
+                )
+                if data.get("type") == "model@1":
+                    from .model_edit import guard_model
+
+                    guard_model(data, updated, changes)
             if not refresh_gaps and "model@1" in (
                 data.get("type"),
                 updated.get("type"),
@@ -373,7 +391,14 @@ class Project:
                 check_receipt_placement(data, updated)
             if data.get("type") in ("foreground@3", "foreground@4", "foreground@5"):
                 before = _observations(data)
-                for key_ref, raw in _observations(updated).items():
+                after = _observations(updated)
+                if edit_schema is not None and any(
+                    k[0] != remove_id for k in before.keys() - after.keys()
+                ):
+                    raise ValueError(
+                        "已登记的原值与出处不能丢失，修正请另写 correction。"
+                    )
+                for key_ref, raw in after.items():
                     if key_ref in before and before[key_ref] != raw:
                         raise ValueError(
                             f"{key_ref[0]} 的 {key_ref[1]} 原值已记录。保留 raw，另写 correction。"

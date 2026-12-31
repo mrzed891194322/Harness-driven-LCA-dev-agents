@@ -6,7 +6,7 @@ from copy import deepcopy
 from functools import partial
 from unicodedata import normalize
 
-from . import calculations
+from . import calculations, cell_evidence
 from .contracts import initial_draft
 
 _TEXT = {"type": "string", "pattern": r"\S"}
@@ -27,8 +27,12 @@ def _object(required, **properties):
 
 def schema() -> dict:
     item = _object(
-        "id activity unit activity_ref factor factor_unit factor_ref",
-        id=_TEXT,
+        "id activity unit factor factor_unit",
+        id={**_TEXT, "description": "沿用原编号，名称另填 label。"},
+        ref={
+            **_REF,
+            "description": "活动量和基准因子同一出处时，只填 ref。分开时填 activity_ref 和 factor_ref。",
+        },
         label=_TEXT,
         reason=_TEXT,
         activity=_NUMBER,
@@ -41,6 +45,8 @@ def schema() -> dict:
         },
         factor_ref=_REF,
     )
+    item["if"] = {"required": ["ref"]}
+    item["else"] = {"required": ["activity_ref", "factor_ref"]}
     excluded = _object("id reason ref", id=_TEXT, reason=_TEXT, ref=_REF)
     scenario = _object(
         "id changed_id changed_field ref",
@@ -49,7 +55,7 @@ def schema() -> dict:
         changed_field={"enum": ["activity", "factor"]},
         after=_NUMBER,
         change_pct={**_NUMBER, "description": "相对基准的有符号百分数，如 -10。"},
-        ref=_REF,
+        ref={**_REF, "description": "变化量或替代值的出处。"},
     )
     scenario["oneOf"] = [{"required": ["after"]}, {"required": ["change_pct"]}]
     return {
@@ -125,7 +131,11 @@ def _prepare(spec, data):
     if any(s["changed_id"] not in included for s in scenarios):
         raise ValueError("changed_id 须指向有活动量和因子的已覆盖项。")
     data["unit"] = data["unit"].strip()
-    for item in data["items"]:
+    for i, item in enumerate(data["items"]):
+        if "ref" in item:
+            if "activity_ref" in item or "factor_ref" in item:
+                raise ValueError(f"items[{i}] 同一出处只传 ref，分开引用请删掉 ref。")
+            item["activity_ref"] = item["factor_ref"] = item.pop("ref")
         item["unit"] = item["unit"].strip()
         item["factor_unit"] = item["factor_unit"].strip()
         _check_units(item, data["unit"])
@@ -304,6 +314,11 @@ def write(control, payload) -> dict:
         raise ValueError("主稿已有内容，请先核对，确认整稿替换时传 replace=true。")
     data = deepcopy(payload)
     doc["upstream"] = _prepare(spec, data)
+    errors = cell_evidence.check_factor_sources(
+        control.project, spec["metadata"], data["items"], data.get("scenarios", [])
+    )
+    if errors:
+        return {"ok": False, "errors": errors}
     folder = calculations.directory(control.project, spec["run_id"])
     _build(doc, data, partial(_calculate, folder))
     errors = control.validate(doc)

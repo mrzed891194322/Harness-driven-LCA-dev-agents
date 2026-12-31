@@ -151,6 +151,7 @@ def _contains(
     result_unit: str | None = None,
     *,
     direct_model: bool = False,
+    percentage: bool = False,
 ) -> bool:
     raw = str(claimed).strip()
     if not raw:
@@ -164,7 +165,24 @@ def _contains(
         if not number.is_finite():
             return False
         for match in _NUMBER.finditer(block):
-            if Decimal(match[0].replace("−", "-").replace(",", "")) != number:
+            # Digits embedded in a symbol (such as the 2 in CO2e) cannot
+            # substantiate a separate measurement.
+            if match.start() and re.match(r"[a-zA-Z_]", block[match.start() - 1]):
+                continue
+            literal = match[0].replace("−", "-").replace(",", "")
+            actual = Decimal(literal)
+            if percentage:
+                if not re.match(r"\s*(?:[%％]|percent\b)", block[match.end() :], re.I):
+                    continue
+                # With an unsigned literal (“decrease by 5%”), only the magnitude
+                # is verifiable. An explicit sign must agree.
+                if not literal.startswith(("+", "-")):
+                    preceding = block[: match.start()].rstrip()[-1:]
+                    if preceding in ("-", "−", "－"):
+                        actual = -actual
+                    elif preceding not in ("+", "＋") and actual == abs(number):
+                        return True
+            if actual != number:
                 continue
             conflict = evidence_units.conflict(
                 block, match.end(), unit, result_unit, direct_model=direct_model
@@ -229,7 +247,7 @@ def check_lines(
                     if not isinstance(text, dict) or match[0] not in text:
                         raise ValueError
                     block = text[match[0]]
-                elif text is None and not strict_lines:
+                elif text is None and not strict_lines and not claim.require_literal:
                     continue
                 else:
                     first, last = match.groups()
@@ -242,9 +260,14 @@ def check_lines(
                     claim.unit,
                     claim.result_unit,
                     direct_model=direct_model,
+                    percentage=claim.percentage,
                 ):
                     continue
-                msg = "所引位置未见该原始读数或文字，请按原文片段定位，换算另记。"
+                msg = (
+                    "核对变化方向，ref 请引用含变化百分比的位置。"
+                    if claim.percentage
+                    else "所引位置未见该原始读数或文字，请按原文片段定位，换算另记。"
+                )
             except _UnitConflict as exc:
                 msg = str(exc)
             except ValueError:

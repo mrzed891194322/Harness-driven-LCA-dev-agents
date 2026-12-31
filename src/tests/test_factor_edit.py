@@ -1,5 +1,6 @@
 """Through the real editor, run-local calculator, evidence collector and delivery."""
 
+import hashlib
 from copy import deepcopy
 from pathlib import Path
 
@@ -9,15 +10,22 @@ from backend.lca import calculations
 from backend.lca.contracts import initial_draft
 from backend.lca.control import Control
 from backend.lca.definitions import load_schema
-from backend.lca.storage import Project, load_json
+from backend.lca.storage import Project, atomic_json, load_json
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "harness" / "schemas"
 KEY = "impact_analysis"
 
 
-def editor(tmp_path, *, scope="both", notes=True, omit=None, contract=KEY):
+def editor(
+    tmp_path, *, scope="both", notes=True, omit=None, contract=KEY, workspace=False
+):
     schema = load_schema(SCHEMAS / f"{contract}.json")
-    project = Project(tmp_path, "case")
+    project = Project(tmp_path, "case", workspace=workspace)
+    if workspace:
+        atomic_json(
+            project._file(".run.json"),
+            dict(run_id="run", output=KEY, revision=0, version="v1"),
+        )
     plan = dict(metric="淡水消耗", baseline="一台", scope=scope)
     doc = initial_draft(schema)
     doc["context"] = plan
@@ -333,3 +341,91 @@ def test_short_form_parameter_error_identifies_missing_field(tmp_path):
     result = ctrl.call("edit", factor_analysis=request)
     assert result["code"] == "invalid_arguments"
     assert "factor_ref" in result["error"] and "items[0]" in result["error"]
+
+
+def _cited_estimate(tmp_path):
+    ctrl = editor(tmp_path, workspace=True)
+    text = (
+        "W37 再生水 36 L，系数 7 kg CO2e/L\n"
+        "试算活动量减少 12%\n备选因子 2.8 kg CO2e/L\n替代增幅 +12%\n"
+    ).encode()
+    path = ctrl.project._file("sources/log/raw")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text)
+    ctrl.spec["metadata"]["sources"] = [
+        {"id": "log", "name": "plant.txt", "sha256": hashlib.sha256(text).hexdigest()}
+    ]
+    return ctrl, dict(
+        method="直接因子",
+        unit="kg CO2e",
+        items=[
+            dict(
+                id="W37",
+                label="再生水",
+                activity=36,
+                unit="L",
+                factor=7,
+                factor_unit="kg CO2e/L",
+                ref="S1#L1",
+            )
+        ],
+        excluded=[],
+        scenarios=[
+            dict(
+                id="a",
+                changed_id="W37",
+                changed_field="activity",
+                change_pct=-12,
+                ref="S1#L2",
+            ),
+            dict(
+                id="b", changed_id="W37", changed_field="factor", after=2.8, ref="S1#L3"
+            ),
+        ],
+    )
+
+
+def test_compact_same_source_preserves_identity_and_independent_references(tmp_path):
+    ctrl, request = _cited_estimate(tmp_path)
+    doc = write(ctrl, request)
+    (item,) = doc["contributions"]
+    assert (item["id"], item["label"]) == ("W37", "再生水")
+    assert item["activity"]["ref"] == item["factor"]["ref"] == "log#L1"
+    assert doc["upstream"] == ["log#L1", "log#L2", "log#L3"]
+    activity, factor = doc["scenarios"]
+    assert activity["before"]["ref"] == factor["before"]["ref"] == "log#L1"
+    assert activity["after"]["ref"] == "log#L2"
+    assert factor["after"]["ref"] == "log#L3"
+    assert activity["after"]["quantity"] == 31.68
+    assert ctrl.call("deliver")["accepted"]
+
+
+@pytest.mark.parametrize(
+    "case", ["mixed", "stale_factor", "percent", "opposite", "after"]
+)
+def test_bad_factor_or_perturbation_evidence_stops_before_calculation(tmp_path, case):
+    ctrl, request = _cited_estimate(tmp_path)
+    item = request["items"][0]
+    change, substitution = request["scenarios"]
+    if case == "mixed":
+        item["factor_ref"] = "S1#L1"
+    elif case == "stale_factor":
+        # Neither a decimal prefix nor a digit embedded in the unit is a reading.
+        item.update(activity_ref=item.pop("ref"), factor_ref="S1#L3", factor=2)
+    elif case == "percent":
+        change.update(ref="S1#L1", change_pct=36)
+    elif case == "opposite":
+        change["ref"] = "S1#L4"
+    elif case == "after":
+        substitution["ref"] = "S1#L1"
+    initial = ctrl.project.read(KEY)
+    assert ctrl.call("read")["ok"]
+    reply = ctrl.call("edit", factor_analysis=request)
+    assert not reply["ok"], reply
+    if case == "mixed":
+        assert "items[0]" in reply["error"]
+    else:
+        expected = "items[0].factor_ref" if case == "stale_factor" else "scenarios["
+        assert reply["errors"][0]["path"].startswith(expected)
+    assert ctrl.project.read(KEY) == initial
+    assert not calculations.directory(ctrl.project, "run").exists()

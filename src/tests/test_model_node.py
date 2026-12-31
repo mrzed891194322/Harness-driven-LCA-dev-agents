@@ -244,7 +244,16 @@ def test_copy_permission(task, monkeypatch, db_name):
 
 
 def change(c, path, value):
-    ok(c, "edit", changes=[dict(op="add", path=path, value=value)])
+    # Inject an inconsistent snapshot below Schema Editor so build and delivery
+    # still have to reject it even when the editor already prevents the edit.
+    updated = c.project.edit(
+        c.spec["key"],
+        c.spec["owner"],
+        c.revision,
+        [dict(op="add", path=path, value=value)],
+        "fault-injection",
+    )
+    c.revision = updated["revision"]
 
 
 @pytest.mark.parametrize(

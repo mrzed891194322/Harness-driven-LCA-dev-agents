@@ -299,3 +299,50 @@ def test_wrong_run_create_ambiguity_and_unsupported_overrides_are_atomic(tmp_pat
         assert not ctl.call("edit", system_result=dict(payload, **change))["ok"], change
     assert not calculations.directory(ctl.project, "trial").exists()
     assert ctl.project.read(ctl.spec["key"])["revision"] == ctl.revision
+
+
+@pytest.mark.parametrize("kind", ["inventory", "impact"])
+def test_single_solved_target_needs_no_copied_ids_or_result_refs(tmp_path, kind):
+    record = _record()
+    for key in ("contributions", "scenarios", "contribution_checks"):
+        record[key] = [row for row in record[key] if row["kind"] == kind]
+    ctl, request = _setup(tmp_path, record=record)
+    del request["targets"], request["evidence"]
+    doc = _adopt(ctl, request)
+    # The flow is past the preview and other locations of the same flow exist.
+    flow = kind == "inventory"
+    target = "inventory/3" if flow else "impacts/1"
+    ref = request["system_receipt_id"] + "#/" + target
+    assert doc["metric"]["total"]["ref"] == ref
+    assert doc["evidence"] == [ref] and doc["upstream"] == ["doc#p2"]
+    assert doc["metric"]["target_id"] == ("water" if flow else "tox")
+    assert [r["share_pct"] for r in doc["contributions"]] == (
+        [None, None] if flow else [125, -25]
+    )
+    assert [r["after"]["quantity"] for r in doc["scenarios"]] == [6, 10]
+    _ok(ctl, "deliver")
+
+
+@pytest.mark.parametrize(
+    "condition", ["many", "none", "wrong_unit", "missing", "system"]
+)
+def test_implicit_target_is_unambiguous_and_analysis_only(tmp_path, condition):
+    record = _record()
+    checks = record["contribution_checks"]
+    if condition == "none":
+        checks.clear()
+    elif condition in ("wrong_unit", "missing"):
+        checks.pop()
+        checks[0]["unit" if condition == "wrong_unit" else "target_id"] = "other"
+    mode = "lcia" if condition == "system" else "contribution"
+    ctl, request = _setup(tmp_path, mode=mode, record=record)
+    del request["targets"]
+    draft = ctl.project.read(ctl.spec["key"])
+    result = ctl.call("edit", system_result=request)
+    assert not result["ok"]
+    if condition in ("many", "system"):
+        assert "targets" in result["error"]
+    if condition == "none":
+        assert "flow_ids" in result["error"]
+    assert ctl.project.read(ctl.spec["key"]) == draft
+    assert not calculations.directory(ctl.project, "trial").exists()

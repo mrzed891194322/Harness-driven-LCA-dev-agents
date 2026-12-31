@@ -26,9 +26,11 @@ tools:
 
 ## 常用操作
 
-- 前景清单直接读数用 `schema.edit(items=[…])`，一次最多 20 行。每行给 id、flow、process、scenario、kind、basis、ref、value、unit，普通流另给 direction、exchange。工具填入原值、来源、作者与采用量。文本行、工作表单元格、Word 或 PPT 段落需要能核对原值。PDF、推算、未知、修正和已有行修改使用完整行。顶层字段用空 path 与 fields。
+- `schema.inspect(field="字段名")` 查定义。顶层改动只传 `fields`，已有条目传 `item_id` 与要改的 `fields`，删除只传 `remove_id`。编号取自主稿，不能拿名称、数组下标或原件编号代替。
+- `schema.edit(items=[…])` 一次新增最多 20 行。每行给 id、flow、process、kind。普通流给带方向的 exchange，如 external_input。沿用计划基准时可省 basis。分项加 parent_id，汇总加 map_as，小计同时给两者。参数和其他基准的读数要写明 basis。原有 direction 和 exchange 双字段写法保留。
+- 原文读数给 ref、value、unit。缺量用 missing 保留缺证原文，不给 value。更正时在原行附 correction，给 ref、value、reason、decision，只有 adopted 采用新值。推算量给本轮 calculation_id，需读回执权限。文本行、工作表单元格、Word 或 PPT 段落核对原始值。PDF 和复杂证据仍可用 `path="data.items[]"` 与完整 fields。
 - 建模用 `schema.edit(process=…)` 或 `schema.edit(transfer=…)`。查库用 `openlca.inspect_provider(process_id=…)`，工具查唯一的定量参考。另传 flow_id 时必须一致。角色判断供方用途和适用边界，同单位直接匹配可引用未截断的参考流名，覆盖范围仍需独立依据。计划明确限制所有供方时，可设置 provider_name_prefix 和 provider_location。留空时由研究者核对适用性。
-- `mapping.record` 可单行或传 rows 批量登记。拥有选择权且同一供方、单位与边界判断适用时可附 choice 一并选择。不同判断分开登记。幂等重放不会重复写入。具备汇总权限时自动更新行缺口，人工缺口单独保留。核稿后用 `openlca.build_model()` 进行回读和基准求解。
+- `mapping.record` 可单行或传 rows 批量登记。未给 choice 时各行分别填 reason。拥有选择权且同一供方、单位与边界判断适用时可附 choice 一并选择。不同判断分开登记。幂等重放不会重复写入。具备汇总权限时自动更新行缺口，人工缺口单独保留。最终工序已有交付基准时，汇总省略 reference_flow。核稿后用 `openlca.build_model()` 进行回读和基准求解。
 - 分析时用 `schema.edit(factor_analysis=…)` 从直接因子推算贡献和独立情景，或用 `schema.edit(system_result=…)` 采用本轮实际求解回执。缺项保留原因。引用其他项目的结果时按普通资料处理。
 - 错误先指出字段或缺口，返回可采取的动作。拒权只显示“当前角色无权限。”。不追加自动派工、无依据的代选或写库重试。
 
@@ -69,14 +71,17 @@ tools:
 
 ## Schema Editor 与映射工具
 
-Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`inspect_schema`、`edit` 和 `validate`。权限逐项授予，只读岗位没有编辑权。
+Schema Editor 对外使用 `schema.read`、`schema.inspect`、`schema.edit` 和 `schema.validate`。下表沿用服务内部操作名。权限逐项授予，只读岗位没有编辑权。
 
 先用 `read()` 取得主稿修订。只读输入或原件不传修订号。冲突时重新读取主稿，当前回合授权和交卷权保持不变。
 
 | 操作 | 用法 |
 |---|---|
 | `inspect_schema(path, values?)` | 按 JSON Pointer 或点分路径（如 `data.items[0]`、`data.items[]`）查看当前对象可填写字段、必填项和缺项。空路径查根，末尾 `/-` 查待追加行。试填值只用于查看条件约束。无路径仍返回完整 Schema。 |
-| `edit(path, fields)` | 填写指定的对象字段，保留未提交的值。完整检查用 `validate()`。复杂结构及删除仍可单独用 `edit(changes)`。 |
+| `edit(fields, path?)` | 默认修改顶层。path 用于指定子对象，保留未提供的字段。 |
+| `edit(item_id, fields)` | 按当前 Schema 的 x-lca-index 和 x-lca-id 找唯一行。如有 path，相对于该行。 |
+| `edit(remove_id)` | 仅删除指定的索引行。已有引用仍需核对。 |
+| `edit(changes)` | 高级 JSON Patch。加 item_id 时，所有路径相对该行。分组工具禁止以数字下标单独改删索引行，禁止整表覆盖。 |
 | `map_record` | 从绑定的清单或原件建立一行。根据输入类型仅显示相应参数。 |
 | `map_candidates` | 为已有行补充候选与真实供方回执。没有行也可直接通过消息提供回执编号。 |
 | `map_select` | 用本轮回执直接选定供方并登记候选，工具用 `reason` 同时填写计量和边界理由。可自动处理同口径的兼容单位。 |
@@ -86,9 +91,9 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 ### 在 model@1 登记文本原件
 
-先传 `read({})` 核对主稿和计划，按实际编号用 `read({"source":"S1"})` 读文本。原件读取不授予主稿修订号。已有主稿及原件读取权、且原件编号无冲突时，建模主稿也接受 `source="model"`。分页的 `limit` 按字符计。取得修订号只代表成功访问该版本。
+先用 `schema.read({})` 核对主稿和计划，按实际编号用 `reader.read({"source":"S1"})` 读文本。原件读取不授予主稿修订号。分页的 `limit` 按字符计。取得修订号只代表成功访问该版本。
 
-- `edit(process=...)` 填 id、product、source、line、value、unit、final。工具绑定原件行号，为最终工序同步登记交付基准。厂内交接用 `edit(transfer=...)`，填 id、provider、process、source、line、value、unit。provider 是生产工序，process 是接收工序。
+- `edit(process=...)` 填 id、product、source、line、value、unit、final。工具绑定原件行号，为最终工序同步登记交付基准。厂内交接用 `edit(transfer=...)`，填 id、provider、process、source、line、value、unit。provider 是生产工序，process 是接收工序。移除误录的工序或连接时，在 changes 中单独提交 remove，path 指向该行，value 只给原行 id。
 - 外购品或送处理项用 `map_record` 填 id、flow、process、source、line、value、unit、reason。缺量时用 `unknown=true` 代替 value 和 unit。表格、多条观察或换算保留 observations 写法。直接环境流不挂供方。
 - `query_descriptors` 用 search 检索名称，可按 location 精确筛选地区。默认至多六项。按实际返回的 next_offset 续查，切换筛选条件时从头查。核实参考流、地区和边界后取得本轮回执。同单位、同交换类型且适用同一判断时，可给 `map_select` 传 ids 代替单个 id。每行独立校验，全部通过才保存。
 - 用 `map_summary()` 汇总，缺证传 gaps。回执可证明查询服务可用，库名和工作副本仍须独立核对。保留缺口时交付部分成果。完整建模前重读主稿，检查各工序本批用量、内部连接和重复项，再调用 `build_model()`。写入异常须核对创建记录。
@@ -121,7 +126,7 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 ### 字段和计量核对
 
-`inspect_schema(field="...")` 从当前 Schema 查找声明位置，列出条件分支和数组模板。对数组使用路径、`[]` 或 `[*]` 可预览新增项。修改已有项仍需明确位置。紧凑映射首次操作可自动取得主稿修订，不会跳过并发检查。替换已有内容、通用编辑、正式复核或交付前需显式读取主稿。
+`inspect_schema(field="...")` 从当前 Schema 查找声明位置，列出条件分支和数组模板。对数组使用路径、`[]` 或 `[*]` 可预览新增项。标量或暂未登记的子字段可查看声明，不会获得写入修订。写入时按所读版本定位，其他岗位已更新则必须重读。禁止通过整稿改写覆盖已有索引行、主稿编号或只读结果。已计入映射用 mapping.defer 暂缓或 mapping.select 改选。紧凑映射首次操作可自动取得主稿修订，不会跳过并发检查。替换已有内容、通用编辑、正式复核或交付前需显式读取主稿。
 
 `map_candidates` 重复提交完全相同的内容不会产生新的主稿修订，调用仍检查交卷状态、归属和修订。选定供方的 `origin=tool` 记录只在 `ref` 填写回执编号，例如 `provider_aaaaaaaaaaaaaaaaaaaaaaaa`。解释放在 `reason`，不拼接到编号。编号必须与同一行 `adoption.provider_receipt_id` 及本轮真实回执一致。
 
@@ -154,6 +159,6 @@ Schema Editor 是 `harness_control` 中的一组读写操作，涵盖 `read`、`
 
 - 前景整行写入在 `derived` 的数量依据中传本次 `calculation_id`，保留 `fields`、`actor`、`ref`。可以省略行数量及单位和该依据中的公式及输入。展开前核验本轮回执，冲突不予代填。
 - 映射沿用 `map_record`、`map_select` 和 `map_summary`。同量纲自动换算复用推算主量的计算编号，保留从计入量到原始依据的完整链条。
-- 系统清单和分析可用 `edit(system_result=...)`。提交本轮求解回执号、选择的目标、覆盖范围、资料位置和证据说明。清单补充模型边界。分析选取单个目标，另给结论、局限，做参数重算时注明单位和固定条件。工具查找原表索引，按计划装配结果，给占比和变化量生成计算回执。操作不启动新求解，也不修改数据库。
-- 有直接因子时用 `edit(factor_analysis=...)`。各行分别给活动量、因子、单位和两处原件定位。明确列出 `excluded` 缺项及原因。独立情景用 `changed_id` 指向计入项，选择变化的活动量或因子，指定 `after` 或有符号的 `change_pct`。每项变化都从基准开始。工具按明确的单位比和固定范围计算。已有完整贡献表、复杂换算或无法建立关系时仍可按普通字段编辑。
+- 系统清单和分析可用 `edit(system_result=...)`。提交本轮求解回执号、选择的目标、覆盖范围、资料位置和证据说明。清单补充模型边界。分析只取一个目标，传 system_receipt_id、coverage、upstream、conclusions、limitations。回执只有一个贡献目标时可省略 targets，证据可从回执生成。做参数情景时注明单位和固定条件。工具查找原表索引，按计划装配结果，给占比和变化量生成计算回执。操作不启动新求解，也不修改数据库。
+- 有直接因子时用 `edit(factor_analysis=...)`。各行给活动量、因子和单位。共用出处只给 ref，分开引用则给 activity_ref 和 factor_ref。沿用原编号，名称放 label。明确列出 `excluded` 缺项及原因。独立情景用 `changed_id` 指向计入项，选择变化的活动量或因子，指定 `after` 或有符号的 `change_pct`。每项变化都从基准开始。情景 ref 引用变化依据，另核对文字方向与百分比的含义。电子表格的百分比显示与存储值可能不同，需独立核实。工具按明确的单位比和固定范围计算。已有完整贡献表、复杂换算或无法建立关系时仍可按普通字段编辑。
 - 后两种方式要求已授权读主稿、读来源、读回执、编辑和计算。采用求解回执还须有读取系统结果的权限。引用可用 `S1#L2` 等本轮资料别名，工具写入完整 ID。整组替换已有内容前先复核并显式指定 `replace=true`。计划字段不可改写。核对署名、证据覆盖、假设和适用范围仍由研究者负责。

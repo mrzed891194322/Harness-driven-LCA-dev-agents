@@ -150,3 +150,35 @@ def inspect_path(spec, args):
                 hint="map_summary(gaps=[缺口说明])",
             )
     return path, None
+
+
+def guard_model(before, after, patch):
+    """Only the explicit mapping operations can change an adopted decision."""
+    for section in ("processes", "links"):
+        prior = before.get(section, [])
+        current = after.get(section, [])
+        if not isinstance(current, list) or not all(
+            isinstance(row, dict) for row in current
+        ):
+            raise ValueError(f"{section} 请按行填写。")
+        # Processes and links are auxiliary arrays, not the x-lca-index.
+        # A single explicit removal must confirm the ID at that position.
+        expected = [r.get("id") for r in prior]
+        if len(patch) == 1 and patch[0]["op"] == "remove":
+            for i, key in enumerate(expected):
+                if patch[0]["path"] == f"/{section}/{i}":
+                    if not key or patch[0].get("value") != {"id": key}:
+                        raise ValueError("删除前核对下标，并在 value 中只填该行 id。")
+                    expected.pop(i)
+                    break
+        if [r.get("id") for r in current[: len(expected)]] != expected:
+            raise ValueError(f"保留 {section} 已登记编号，请按行修订。")
+    current_rows = {r["id"]: r for r in after["data"]["items"]}
+    for row in before["data"]["items"]:
+        adoption = row.get("adoption")
+        if isinstance(adoption, dict) and adoption.get("status") == "ready":
+            current = current_rows.get(row["id"])
+            if current != row:
+                raise ValueError(
+                    "已计入的映射行请用 map_defer 暂缓或 map_select 改选。"
+                )

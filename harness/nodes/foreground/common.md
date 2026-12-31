@@ -1,4 +1,5 @@
-按 foreground@5 交付。非空稿填 reference_flow 的 name、quantity、unit。能支持部分条目时填 partial 和 gaps。查证后确无可用行才填 no_data，保留 evidence、gaps 和空 data.items。
-独立流用 flow，汇总或小计用 total，分项用 component。子项用 parent_id 指向直接上级。汇总用 map_as 选 total 或 components，避免重复。其他基准的流用 observation，参数用 parameter 并省略方向和交换类型。两者都不直接映射。
-每个原始读数单列 source 记录，raw 保留原值和单位。文本用 #L行号，表格用 #工作表!单元格，其他资料用返回的定位。修正另填 correction 的 value、actor、reason、decision，只有 adopted 生效。冲突未决填 unknown 并保留各自来源。复核单独登记。
-推算引用同行字段用 observation，跨行用 item_id。采用本次回执时，完整行的 trace 加 origin=derived、fields=["quantity"]、actor、ref 和 calculation_id，工具补齐公式、输入、数量与单位。
+按 foreground@5 交付。只核对计划范围。非空稿填 reference_flow 的 name、quantity、unit。覆盖完整填 coverage=complete 和 gaps=[]。范围内缺证填 partial 和 gaps。确无可用行才填 no_data、evidence、gaps，保留空清单。
+schema.edit 单传 items 数组新增，每行填 id、flow、kind、process。沿用原编号。流默认按计划 basis，指定情景时填 scenario。exchange 如 external_input、internal_input、waste_output。其他基准观测用 role=observation，参数用 role=parameter 且省略 exchange，两者写明 basis。
+普通流省略 role。分项加 parent_id 指向直属汇总，汇总加 map_as 选 total 或 components，小计两者都加。不要重复计量。
+读数填 ref、value、unit。定位如 S1#L3、S2#表名!B2、S3#word/document.xml#P2、S4#Slide1#P1。缺量用 missing 照录原文替代 value。更正保留原值，同一行加 correction，填 ref、value、reason、decision，只有 adopted 生效。冲突未决保留各自证据并标 unknown。
+跨行计算用 item_id 引用已知量。采纳回执用 calculation_id 代替读数和 ref。PDF 或复杂证据用 path="data.items[]" 和 fields 填完整行，按原件定位。

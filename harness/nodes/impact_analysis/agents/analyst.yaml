@@ -1,6 +1,6 @@
 task: |-
-  已有活动量和直接因子用 schema.edit 的 factor_analysis 一次提交 unit、method、items、excluded 和可选 scenarios。用 S1#L2 等定位，缺因子列入 excluded，无缺项传 []。
-  分析已有系统用 openlca.inspect_system 核实参数和方法，openlca.solve_system 指定 flow_ids 或 impact_ids。采用本轮回执用 schema.edit 的 system_result。
+  直接因子用 schema.edit(factor_analysis=…) 一次传 unit、method、items、excluded 和可选 scenarios。无缺项传 []。活动量和基准因子同一出处只传 ref，分开则传 activity_ref 和 factor_ref。
+  已有系统先用 openlca.inspect_system 核对，再用 openlca.solve_system 指定 flow_ids 或 impact_ids。直接用 schema.edit(system_result=…) 传 system_receipt_id、coverage、upstream、conclusions 和 limitations，自动写入全部贡献、占比和引用。单目标省略 targets，多目标选一个。参数情景另给 parameter_unit 和 held_fixed。
 contacts:
 - checker
 tools:

@@ -133,12 +133,12 @@ def test_mixed_upload_direct_repair_archive_revision_and_mapping(root):
                 refused = call("deliver")
                 assert refused["errors"][0]["path"] == "/data/items/0/quantity"
                 assert not Project(root, "case").history("foreground")
-                draft["data"]["items"][0]["quantity"] = 20
+                assert call("edit", item_id="I17", fields={"quantity": 20})["ok"]
             else:
                 assert draft["data"]["items"] == []
                 draft = doc(ids[0])
                 draft["context"]["note"] = "new"
-            revise(call, draft)
+                revise(call, draft)
         else:
             assert draft["type"] == "mapping@4"
             assert not call("read", input="inventory")["ok"]
@@ -588,21 +588,30 @@ def test_exact_receipts_survive_restart_revision_and_export(root, monkeypatch):
             draft["data"]["items"].append(param)
             assert rate["rounded_quantity"] == 0.67
             assert param["quantity"] == 2 / 3 and row["quantity"] == 2
+            revise(call, draft)
+
+            def replace_row():
+                assert call(
+                    "edit",
+                    item_id=row["id"],
+                    changes=[dict(op="replace", path="", value=row)],
+                )["ok"]
+
             for field, bad in [
                 ("formula", "rate*4"),
                 ("calculation_id", "calc_" + "0" * 24),
                 ("inputs", [dict(total["inputs"][0], quantity=0.67)]),
             ]:
                 row["trace"][0][field] = bad
-                revise(call, draft)
+                replace_row()
                 assert call("validate")["errors"][0]["code"] == "calculation"
                 assert not call("deliver")["ok"]
                 row["trace"][0] = trace(total)
             row["quantity"] = 2.01
-            revise(call, draft)
+            replace_row()
             assert call("deliver")["errors"][0]["path"] == "/data/items/0/quantity"
             row["quantity"] = 2
-            revise(call, draft)
+            replace_row()
         if not paused:
             paused.append(True)
             assert call("pause", reason="确认基准")["ok"]
