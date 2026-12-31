@@ -64,7 +64,7 @@ def test_no_silent_revision_or_binding_even_with_valid_upload_token(root):
     sid = upload(api, b"{}", "sample.json")
     request = plan(sid)
     token = api.post(URL + "/preview", json=request).json()["token"]
-    assert {"input_kind", "inventory", "base"}.isdisjoint(Plan.model_fields)
+    assert {"input_kind", "inventory"}.isdisjoint(Plan.model_fields)
     for old in ("sources", "external"):
         legacy = dict(request, input_kind=old, base=None, inventory=None)
         assert api.post(URL + "/preview", json=legacy).json()["token"] == token

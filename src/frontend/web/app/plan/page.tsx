@@ -10,9 +10,10 @@ import { AgentOptions } from "../../components/plan/agent-options";
 import { DatabaseField, useOpenLcaDatabase } from "../../components/plan/database-field";
 import { PlanTemplateActions } from "../../components/plan/plan-template-actions";
 import { basePath, message, Notice, NodePath, projectPath, request, Roles, send, useText, Workspace, type View } from "../../components/workspace";
+import { parentItems } from "../../lib/result-preview";
 import {
-  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, planNodes, planTitle,
-  restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type PlanDraft,
+  activePlan, canResume, decidePanelTarget, draftKey, newPanelProjectId, planNodes, planTitle, projectLabel,
+  restorePlan, REVISION_LOCKED, revisionLockMessage, selectedSourceIds, type ItemRevision, type PlanDraft,
   type Catalog, type Plan, type Preview, type Project, type Run, type Workflow,
 } from "../../lib/workspace";
 
@@ -26,6 +27,17 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
   const initialBase = initialTarget && project.history[initialTarget.output]?.find(v => v.version === query.get("base"));
   const [storedMode, setMode] = useState<Plan["mode"]>(initialBase ? "revise" : "new");
   const [storedBase, setBase] = useState(initialBase?.version || "");
+  const [projectError, setProjectError] = useState("");
+  const [projectName, setProjectName] = useState(() => {
+    try { return localStorage.getItem("lca.plan.projectName") || project.name || ""; }
+    catch { return project.name || ""; }
+  });
+  const [projectNames, setProjectNames] = useState(catalog.project_names ?? {});
+  const [listedProjects, setListedProjects] = useState(catalog.projects);
+  useEffect(() => {
+    setProjectNames(catalog.project_names ?? {});
+    setListedProjects(catalog.projects);
+  }, [catalog]);
   const mode: Plan["mode"] = REVISION_LOCKED ? "new" : storedMode;
   const base = REVISION_LOCKED ? "" : storedBase;
   const [files, setFiles] = useState(project.sources);
@@ -46,7 +58,19 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
   </div>;
   if (!workflow) return <Notice error={t("当前没有可用的节点。", "No nodes available.")} />;
   const versions = project.history[workflow.output] || [];
-  const id = draftKey(workflow.id, mode, base);
+  const id = draftKey(workflow.id, mode, base, mode === "revise" ? project.project_id : "");
+  const revisable = workflow.output === "foreground";
+
+  async function pickProject(pid: string) {
+    setProjectError("");
+    try {
+      const next = await request<Project>(projectPath(pid));
+      adopt(next, null);
+      setFiles(next.sources);
+      const saved = next.history[workflow.output] || [];
+      setBase(saved.find(v => v.version === storedBase)?.version || saved[0]?.version || "");
+    } catch (err) { setProjectError(message(err)); }
+  }
 
   const settings = <aside className="lca-stack plan-settings" aria-label={t("任务设置", "Task settings")}>
       <fieldset className="lca-stack" disabled={busy}>
@@ -69,35 +93,63 @@ function Setup({ project, catalog, pendingPanel, adopt }: Context) {
             }}>{t("修订", "Revise")}</button>
         </div>
         {REVISION_LOCKED && <small>{revisionLockMessage(t)}</small>}
-        {mode === "revise" && <label className="lca-field">{t("修订起点", "Baseline")}
-          <select value={base} onChange={e => setBase(e.target.value)}>
-            {!base && <option value="">{t("尚无正式版本", "No versions saved")}</option>}
-            {versions.map(v => <option key={v.version} value={v.version}>{v.version}</option>)}
-          </select>
+        {mode === "revise" && <>
+          <label className="lca-field">{t("项目", "Project")}
+            <select value={project.project_id} onChange={e => void pickProject(e.target.value)}>
+              {!listedProjects.includes(project.project_id) && <option value={project.project_id}>{projectLabel(project.project_id, projectNames, project.name)}</option>}
+              {listedProjects.map(pid => <option key={pid} value={pid}>{projectLabel(pid, projectNames)}</option>)}
+            </select>
+          </label>
+          {projectError && <small role="alert">{projectError}</small>}
+          <label className="lca-field">{t("修订起点", "Baseline")}
+            <select value={base} onChange={e => setBase(e.target.value)}>
+              {!base && <option value="">{t("尚无正式版本", "No versions saved")}</option>}
+              {versions.map(v => <option key={v.version} value={v.version}>{v.version}</option>)}
+            </select>
+          </label>
+        </>}
+        {mode === "new" && <label className="lca-field">{t("项目名称", "Project name")}
+          <input type="text" maxLength={100} value={projectName}
+            placeholder={t("给这次研究起个名字", "Name this study")}
+            onChange={e => {
+              const next = e.target.value;
+              setProjectName(next);
+              try { localStorage.setItem("lca.plan.projectName", next); } catch { /* local storage unavailable */ }
+            }}/>
         </label>}
       </fieldset>
-      {project.run && <Link href="/runs">{t("查看最近运行", "View latest run")} →</Link>}
     </aside>;
 
+  const reviseBlocked = mode === "revise" && (!revisable
+    ? t("当前仅开放前景清单的修订。请保留原版本，另行选择资料新建任务。", "Only foreground inventories can be revised in this version.")
+    : !listedProjects.length
+      ? t("没有可选的已有项目。", "No existing projects to revise.")
+      : !base
+        ? t("该项目在此节点下没有可用的正式版本。请另选项目或父版，或改用新建。", "This project has no saved version for the selected node. Choose another project or version, or create a new task.")
+        : "");
+
   return <div className="plan-layout">
-    {mode === "revise" && !base ?
-      <div className="lca-split plan-editor plan-split">
-        {settings}
-        <p>{t("请先保存一个正式版本，或使用新建模式。", "Save a version before revising, or create a new document.")}</p>
-      </div> :
-      <PlanEditor key={id} storageId={id} project={{ ...project, sources: files }} catalog={catalog} workflow={workflow}
-        pendingPanel={pendingPanel} adopt={adopt}
-        mode={mode} base={base} setFiles={setFiles} busy={busy} setBusy={setBusy} settings={settings} />}
+    <PlanEditor key={id} storageId={id} project={{ ...project, sources: files }} catalog={catalog} workflow={workflow}
+      pendingPanel={pendingPanel} adopt={adopt} projectName={projectName} blocked={reviseBlocked || ""}
+      onNamed={(pid, name) => {
+        setListedProjects(old => old.includes(pid) ? old : [...old, pid].sort());
+        setProjectNames(old => {
+          const next = { ...old };
+          if (name) next[pid] = name; else delete next[pid];
+          return next;
+        });
+      }}
+      mode={mode} base={base} setFiles={setFiles} busy={busy} setBusy={setBusy} settings={settings} />
   </div>;
 }
 
 type EditorProps = Context & {
-  storageId: string; mode: Plan["mode"]; base: string; workflow: Workflow;
+  storageId: string; mode: Plan["mode"]; base: string; workflow: Workflow; projectName: string; blocked: string;
   setFiles: (files: Project["sources"]) => void; busy: boolean; setBusy: (busy: boolean) => void; settings: ReactNode;
-  pendingPanel: string | null; adopt: View["adopt"];
+  pendingPanel: string | null; adopt: View["adopt"]; onNamed: (pid: string, name: string) => void;
 };
 
-function PlanEditor({ settings, storageId, mode, base, project, catalog, workflow, setFiles, busy, setBusy, pendingPanel, adopt }: EditorProps) {
+function PlanEditor({ settings, storageId, mode, base, project, catalog, workflow, setFiles, busy, setBusy, pendingPanel, adopt, projectName, onNamed, blocked }: EditorProps) {
   const t = useText();
   const router = useRouter();
   const [plan, setPlan] = useState(() => {
@@ -117,6 +169,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const buildsModel = nodes.some(node => Object.values(node.agents).some(role => role.controls?.includes("build_model")));
   const connection = useOpenLcaDatabase(usesDatabase);
   const [baselineReady, setBaselineReady] = useState(!base);
+  const [parentDoc, setParentDoc] = useState<Record<string, unknown> | null>(null);
   const databaseEdited = useRef(false);
   const latestPlan = useRef(plan);
   latestPlan.current = plan;
@@ -125,10 +178,13 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     const controller = new AbortController();
     const { signal } = controller;
     // Only reuse explicit, same-named study fields. A late response must not replace edits.
-    request<{ context?: Record<string, unknown> }>(
+    request<Record<string, unknown>>(
       path + "/history/" + encodeURIComponent(workflow.output) + "/" + encodeURIComponent(base), { signal }
-    ).then(({ context }) => {
-      if (signal.aborted || !context) return;
+    ).then(data => {
+      if (signal.aborted) return;
+      setParentDoc(data);
+      const context = data.context && typeof data.context === "object" ? data.context as Record<string, unknown> : null;
+      if (!context) return;
       const inherited = Object.fromEntries(workflow.fields.flatMap(({ id }) =>
         typeof context[id] === "string" ? [[id, context[id]]] : []));
       setPlan(prev => ({ ...prev, fields: { ...inherited, ...prev.fields } }));
@@ -137,6 +193,12 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       .finally(() => { if (!signal.aborted) setBaselineReady(true); });
     return () => controller.abort();
   }, [base, path, workflow]);
+  const items = parentItems(parentDoc);
+  function setRevision(item_id: string, requestText: string, selected: boolean) {
+    const rest = (plan.revisions ?? []).filter(item => item.item_id !== item_id);
+    const revisions: ItemRevision[] = selected ? [...rest, { item_id, request: requestText }] : rest;
+    update({ revisions });
+  }
 
   const labels = [t("计划", "Plan"), t("输入资料", "Inputs"), t("智能体设置", "Agents"), t("确认并运行", "Review")];
   const icons = [BookOpen, Database, Users, Eye];
@@ -178,12 +240,12 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
       pending: created.current ?? pendingPanel,
     });
     if ("reuse" in decision) {
-      if (decision.reuse === project.project_id) return project;
+      if (decision.reuse === project.project_id) return rememberName(project);
       const reused = await request<Project>(projectPath(decision.reuse));
       // A pending project that has since run is no longer reusable.
       if (!reused.run) {
         if (show) { adopt(reused, reused.project_id); setFiles(reused.sources); }
-        return reused;
+        return rememberName(reused);
       }
       created.current = null;
     }
@@ -195,15 +257,23 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     const target = await request<Project>(projectPath(id));
     created.current = id;
     if (show) { adopt(target, id); setFiles(target.sources); }
-    return target;
+    return rememberName(target);
+  }
+
+  async function rememberName(target: Project): Promise<Project> {
+    if (mode !== "new") return target;
+    const saved = await send<{ project_id: string; name: string }>(projectPath(target.project_id) + "/name", { name: projectName }, "PUT");
+    onNamed(saved.project_id, saved.name);
+    return { ...target, name: saved.name };
   }
 
   async function resolve(start = false) {
     if (busy || (start && !preview)) return;
+    if (blocked) { setError(blocked); return; }
     setError(""); setBusy(true);
     try {
-      // Preview and start both run in the hidden panel project chosen for this task.
-      const target = await panelTarget();
+      // New tasks use a hidden panel project. Revision stays on the chosen study.
+      const target = mode === "revise" ? project : await panelTarget();
       const targetPath = basePath(target);
       // Send only the sources in this preview, even when every file was selected.
       const currentProject = await request<Project>(targetPath);
@@ -226,7 +296,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           "A task is paused. Starting replaces its resume action and checkpoints any draft for the same document. Start a new run?"
         ))) return;
         await send(targetPath + "/start", { ...body, token: preview!.token });
-        router.push("/runs");
+        router.push("/runs?" + new URLSearchParams({ project: target.project_id }));
       } else {
         setStep(3); setPreview(undefined);
         setPreview(await send<Preview>(targetPath + "/preview", body));
@@ -260,13 +330,34 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
     <fieldset data-step={step} className={step === 0 ? "lca-split plan-split" : "lca-stack"} disabled={busy}>
       {step === 0 && settings}
       <div className={step === 0 ? "lca-stack plan-content" : "plan-content-full"}>
+      {step === 0 && blocked && <p role="status">{blocked}</p>}
       {step === 0 &&
         <div className="lca-path plan-details-heading" role="heading" aria-level={3}><ClipboardList size={16} aria-hidden="true"/>{t("计划细节", "Plan details")}</div>}
       {buildsModel && (step === 0 || (step === 3 && preview)) && <div className="status-banner warn">
-        <strong>{t("将写入 openLCA 数据库副本", "Writes to an openLCA database copy")}</strong>
-        <p>{t("请在桌面端核对活动副本和 IPC 端口。计划中的副本全名需与启动时设置的 HARNESS_MODEL_COPY 一致。",
-          "Verify the active copy and IPC port in openLCA Desktop. Its full name must match HARNESS_MODEL_COPY at startup.")}</p>
+        <strong>{t("将写入当前 openLCA 数据库", "Writes to the current openLCA database")}</strong>
+        <p>{t("请在 openLCA 桌面端核对活动数据库和 IPC 端口。",
+          "Verify the active database and IPC port in openLCA Desktop.")}</p>
       </div>}
+      {step === 0 && mode === "revise" && !blocked && <section className="lca-stack plan-revision-items">
+        <strong>{t("已有成果", "Saved result")}</strong>
+        <small>{t("按条目 ID 点名并写下修改要求。如何改稿由执行任务的智能体决定。", "Name items by ID and write the requested change. The agent decides how to edit.")}</small>
+        {!items.length && <p>{t("父版没有可点名的条目。可只填写整稿说明。", "The parent version has no named items. A whole-document note is enough.")}</p>}
+        {items.map(item => {
+          const chosen = (plan.revisions ?? []).find(row => row.item_id === item.item_id);
+          const amount = [item.quantity ?? "—", item.unit || ""].filter(Boolean).join(" ");
+          return <div className="lca-box lca-stack" key={item.item_id}>
+            <label className="lca-actions">
+              <input type="checkbox" checked={!!chosen}
+                onChange={e => setRevision(item.item_id, chosen?.request ?? "", e.target.checked)}/>
+              <strong>{item.item_id}</strong> {item.label}
+            </label>
+            <small>{t("原值", "Original")} · {amount || "—"} · {t("出处", "Source")} · {item.refs.join("；") || "—"}</small>
+            {chosen && <textarea rows={3} value={chosen.request} required
+              placeholder={t("写下这一条的修改要求", "Describe the change for this item")}
+              onChange={e => setRevision(item.item_id, e.target.value, true)}/>}
+          </div>;
+        })}
+      </section>}
       {step === 0 && <>
         <div className="lca-fields">
           {workflow.fields.map(field => usesDatabase && field.id === "database" ?
@@ -287,9 +378,11 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
                   onChange={e => update({ fields: { ...plan.fields, [field.id]: e.target.value } })}/>}
             </label>)}
         </div>
-        <label className="lca-field">{mode === "revise" ? t("本次修改与保留范围", "Revision goals and scope") : t("研究计划与补充要求", "Study plan and instructions")}
+        <label className="lca-field">{mode === "revise" ? t("整稿说明", "Whole-document notes") : t("研究计划与补充要求", "Study plan and instructions")}
           <textarea rows={6} value={plan.notes} onChange={e => update({ notes: e.target.value })}
-            placeholder={t("可粘贴完整研究计划，注明计算口径、边界、不确定性与交付要求。", "Paste study notes, scope, uncertainties or deliverable requirements.")}/>
+            placeholder={mode === "revise"
+              ? t("可补充整稿要求，例如保留运输数据或改交付基准。", "Add whole-document notes, such as keeping transport data or changing the basis.")
+              : t("可粘贴完整研究计划，注明计算口径、边界、不确定性与交付要求。", "Paste study notes, scope, uncertainties or deliverable requirements.")}/>
         </label>
       </>}
       <div className="plan-input-panel" hidden={step !== 1}>
@@ -297,7 +390,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           <small>{t("可混合上传表格、文献、文本或已有成果 JSON。所选文件均按原件读取，只校验本次输出。", "Select any combination of spreadsheets, papers, text or exported JSON. Files are sources. Only this task’s output is checked against its schema.")}</small>
         </div>
         <Sources path={path} files={project.sources} onBusy={setBusy}
-          preparePath={async () => basePath(await panelTarget(false))}
+          preparePath={mode === "revise" ? undefined : async () => basePath(await panelTarget(false))}
           selectedIds={plan.source_ids}
           onSelect={ids => update({ source_ids: ids, all_sources: ids.length === project.sources.length })}
           onUpload={async (added, uploadedTo) => {
@@ -305,7 +398,9 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
             // file list is not reset to the empty project while the upload finishes.
             if (uploadedTo !== path) {
               const stored = await request<Project>(uploadedTo).catch(() => null);
-              if (stored) adopt(stored, stored.project_id);
+              if (stored) adopt(await rememberName(stored), stored.project_id);
+            } else {
+              await rememberName(project);
             }
             // Files uploaded into a fresh panel project start a new selection there.
             const before = uploadedTo === path ? project.sources : [];
@@ -335,6 +430,10 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
             <dt>{label}</dt><dd>{options ? options[plan.fields[id]] || placeholder || "—" : plan.fields[id] || "—"}</dd>
           </div>)}
           {plan.notes && <><dt>{t("要求", "Instructions")}</dt><dd>{plan.notes}</dd></>}
+          {mode === "revise" && preview.revision_notes && <>
+            <dt>{t("条目-用户意见", "Item notes")}</dt>
+            <dd><pre className="plan-revision-notes">{preview.revision_notes.content}</pre></dd>
+          </>}
         </dl>
         <p>{t("展开角色查看本次提示词、联系人和实际权限。", "Expand a role to inspect its prompt, contacts and permissions.")}</p>
         {preview.nodes.map(node => <Roles node={node} key={node.id} preview />)}

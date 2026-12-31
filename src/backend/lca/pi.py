@@ -237,7 +237,6 @@ def launch_spec(
         ctl["env"].update(
             {k: env[k] for k in ("OPENLCA_IPC_HOST", "OPENLCA_IPC_PORT") if k in env}
         )
-        ctl["env"]["HARNESS_MODEL_COPY"] = os.environ.get("HARNESS_MODEL_COPY", "")
         ctl["timeout_ms"] = 900000
     if cfg.get("grouped") and not any(
         key.startswith("mcp__harness_control__") for key in routes

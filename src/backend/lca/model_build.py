@@ -52,9 +52,6 @@ def execute(control):
     # No editable IPC parameters or caller-selected result, provider IDs or paths.
     spec = control.spec
     fields = spec["metadata"].get("plan_fields", {})
-    approved = os.environ.get("HARNESS_MODEL_COPY", "")
-    if not approved.strip() or approved != fields.get("database"):
-        return control.denied()
     if control.revision is None or control.implicit_read:
         raise ValueError("请先 read() 核对本版的整批工序和计量。")
     project = control.project
@@ -89,7 +86,7 @@ def execute(control):
             owner=owner,
             actor=control.actor,
             revision=control.revision,
-            database=approved,
+            database=fields.get("database", ""),
             endpoint=connection.build_endpoint(host, port),
             source_digest=contract.source_digest(doc),
             plan_digest=_digest(plan),

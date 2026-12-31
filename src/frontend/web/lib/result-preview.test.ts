@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { calculationCounts, mappingPreview, metricSummary, modelPreview, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
+import { calculationCounts, itemDiffs, mappingPreview, metricSummary, modelPreview, parentItems, reviewCoverage, parseJsonPreview, resolveResultHref, resultRow, resultTables, summarizeJson } from "./result-preview.ts";
 
 test("resolveResultHref joins relative paths under the current file", () => {
   assert.equal(
@@ -240,6 +240,23 @@ test("archived, supporting and unresolved receipt counts remain separate", () =>
   assert.deepEqual(calculationCounts({ calculations: { a: {} } }), { adopted: 1, supporting: 0, unresolved: 0 });
   assert.deepEqual(calculationCounts({ calculations: null, supporting_calculations: [1], unresolved_calculations: "bad" }),
     { adopted: 0, supporting: 0, unresolved: 0 });
+});
+
+test("parent items and version diffs stay keyed by stable item IDs", () => {
+  const parent = { data: { items: [
+    { id: "I17", flow: "污泥", quantity: 20, unit: "kg", trace: [{ ref: "s1#L1" }] },
+    { id: "T1", flow: "运输", quantity: 3, unit: "tkm", trace: [{ ref: "s1#L2" }] },
+  ] } };
+  const current = { data: { items: [
+    { id: "I17", flow: "污泥", quantity: 21, unit: "kg", trace: [{ ref: "s2#L1" }] },
+    { id: "T1", flow: "运输", quantity: 3, unit: "tkm", trace: [{ ref: "s1#L2" }] },
+    { id: "N1", flow: "新行", quantity: 1, unit: "kg", trace: [] },
+  ] } };
+  assert.deepEqual(parentItems(parent).map(row => row.item_id), ["I17", "T1"]);
+  assert.deepEqual(itemDiffs(parent, current), [
+    { item_id: "I17", label: "污泥", kind: "changed", before: "20 kg", after: "21 kg", refs: "s2#L1" },
+    { item_id: "N1", label: "新行", kind: "added", before: "—", after: "1 kg", refs: "—" },
+  ]);
 });
 
 test("covered subtotal cannot masquerade as full metric, including zero", () => {

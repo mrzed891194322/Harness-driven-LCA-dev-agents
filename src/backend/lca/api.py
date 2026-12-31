@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import annotations
+from . import annotations, revision
 from .activity import read_activity
 from .definitions import Catalog
 from .planning import Plan, preview, resolve
@@ -41,6 +41,11 @@ class Annotation(BaseModel):
     note: str = Field(strict=True)
 
 
+class ProjectName(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    name: str = Field(default="", max_length=100)
+
+
 class Supplement(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     notes: str = ""
@@ -55,6 +60,30 @@ class Revision(BaseModel):
 class Prompt(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     text: str = Field(min_length=1)
+
+
+def _project_file(p: Project) -> Path:
+    return p.path / "project.json"
+
+
+def read_project_name(p: Project) -> str:
+    path = _project_file(p)
+    if not path.is_file() or path.is_symlink():
+        return ""
+    try:
+        data = load_json(path)
+    except (OSError, ValueError, TypeError):
+        return ""
+    name = data.get("name") if isinstance(data, dict) else ""
+    return name.strip() if isinstance(name, str) else ""
+
+
+def write_project_name(p: Project, name: str) -> str:
+    cleaned = name.strip()
+    if len(cleaned) > 100 or any(ch in cleaned for ch in "\r\n\t"):
+        raise ValueError("项目名称无效")
+    atomic_json(_project_file(p), {"name": cleaned})
+    return cleaned
 
 
 def _archive(p, key, version):
@@ -89,7 +118,15 @@ def router(root: Path, *, driver=None):
             for p in sorted((root / ".local/projects").glob("*"))
             if p.is_dir() and not p.is_symlink() and not p.name.startswith(".")
         ]
-        return {**Catalog(root).public(), "projects": projects}
+        names = {}
+        for pid in projects:
+            try:
+                name = read_project_name(Project(root, pid))
+            except ValueError:
+                continue
+            if name:
+                names[pid] = name
+        return {**Catalog(root).public(), "projects": projects, "project_names": names}
 
     @api.get("/prompts")
     def all_prompts():
@@ -114,7 +151,9 @@ def router(root: Path, *, driver=None):
     def project(pid: str):
         r = runner(pid)
         p = r.p
-        sources = annotations.uploaded(p)
+        sources = [
+            item for item in annotations.uploaded(p) if not revision.is_generated(item)
+        ]
         state = r.status()
         keys = set(Catalog(root).schemas)
         # Retired output definitions must not hide previously accepted versions.
@@ -137,11 +176,16 @@ def router(root: Path, *, driver=None):
                 pass
         return {
             "project_id": pid,
+            "name": read_project_name(p),
             "sources": sources,
             "current": current,
             "history": {k: p.history(k) for k in keys},
             "run": state,
         }
+
+    @api.put("/projects/{pid}/name")
+    def rename(pid: str, body: ProjectName):
+        return {"project_id": pid, "name": write_project_name(Project(root, pid), body.name)}
 
     @api.post("/projects/{pid}/sources")
     async def upload(pid: str, request: Request, name: str, note: str = ""):

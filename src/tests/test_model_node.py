@@ -103,7 +103,6 @@ def task(tmp_path, monkeypatch, request):
     for module in (connection, provider, system_solver):
         monkeypatch.setattr(module, "create_ipc_client", lambda *a: db)
     monkeypatch.setenv("LCA_IPC_LOCK_ROOT", str(tmp_path / "locks"))
-    monkeypatch.setenv("HARNESS_MODEL_COPY", COPY)
     pf = mapping_receipts.directory(p, "trial")
     pf.mkdir(parents=True)
     monkeypatch.setenv("HARNESS_PROVIDER_DIR", str(pf))
@@ -235,12 +234,13 @@ def test_missing_no_writes(task):
     assert "solver" not in draft and "product_system" not in draft
 
 
-@pytest.mark.parametrize("db_name", ["", "some other database"])
-def test_copy_permission(task, monkeypatch, db_name):
+def test_build_model_uses_current_database(task):
     c = prepare(task)
-    monkeypatch.setenv("HARNESS_MODEL_COPY", db_name)
-    assert c.call("build_model") == Control.denied()
-    assert task[1].writes == []
+    ok(c, "build_model")
+    log = load_json(model_contract.build_path(c))
+    assert log["status"] == "verified"
+    assert log["database"] == COPY
+    assert task[1].writes
 
 
 def change(c, path, value):

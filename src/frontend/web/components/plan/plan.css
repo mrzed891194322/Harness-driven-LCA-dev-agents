@@ -71,6 +71,16 @@
   flex-direction: column;
 }
 .lca-app .plan-input-panel[hidden] { display: none; }
+.lca-app .plan-revision-items { gap: 10px; }
+.lca-app .plan-revision-items textarea { width: 100%; }
+.lca-app .plan-revision-notes {
+  white-space: pre-wrap;
+  margin: 0;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
 
 .lca-app .plan-sources {
   flex: 1;

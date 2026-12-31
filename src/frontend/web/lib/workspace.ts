@@ -12,17 +12,27 @@ export type Workflow = {
   prepare?: string; nodes: string[];
   fields: { id: string; label: string; required: boolean; placeholder: string; options?: Record<string, string> | null }[];
 };
-export type Catalog = { origins: Record<string, string>; projects: string[]; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
+export type Catalog = { origins: Record<string, string>; projects: string[]; project_names?: Record<string, string>; workflows: Workflow[]; nodes: NodeSpec[]; schemas: string[]; tools: string[] };
+export type ItemRevision = { item_id: string; request: string };
+export type ParentItem = {
+  item_id: string; label: string; quantity: unknown; unit: string; refs: string[];
+};
 export type Plan = {
   workflow: string; mode: "new" | "revise";
-  base?: string; source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
+  base?: string; revisions?: ItemRevision[];
+  source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
 };
 export type PlanDraft = Plan;
-export type Preview = { token: string; nodes: NodeSpec[]; output: string };
+export type Preview = {
+  token: string; nodes: NodeSpec[]; output: string;
+  revision_notes?: { id: string; name: string; content: string; kind?: string };
+  parent_items?: ParentItem[];
+};
 export type Run = {
   id: string; key?: string; status: string; reason?: string; workflow: string; output: string; index: number;
   nodes: string[]; version?: string; created_at?: string; finished_at?: string;
+  mode?: string; baseline?: string;
   events: { time: string; type: string; message?: string; [key: string]: unknown }[];
 };
 export type DocumentState = { revision: number; data: Record<string, unknown> };
@@ -33,20 +43,32 @@ export type Version = {
   build?: unknown; systems?: unknown;
 };
 export type Project = {
-  project_id: string; sources: Source[]; current: Record<string, DocumentState>;
+  project_id: string; name?: string; sources: Source[]; current: Record<string, DocumentState>;
   history: Record<string, Version[]>; run: Run | null;
 };
 
+export function projectLabel(projectId: string, names?: Record<string, string>, fallback = "") {
+  const name = (names?.[projectId] || fallback || "").trim();
+  return name && name !== projectId ? name + " · " + projectId : projectId;
+}
+
 // Revision drafts and historical downloads stay available when the editor is locked.
-export const REVISION_LOCKED = true;
+export const REVISION_LOCKED = false;
 export const revisionLockMessage = (t: (zh: string, en: string) => string) =>
   t("修订功能暂时锁定，已交付版本仍可查看和下载。", "Revision is temporarily locked. Saved versions remain available to view and download.");
 
 export const canResume = (status: string) => ["paused", "waiting_input", "needs_attention"].includes(status);
 
-// Drafts are no longer split by project: the panel has no project selection.
-export function draftKey(workflow: string, mode: Plan["mode"], base = "") {
-  return "lca.plan.v2." + JSON.stringify([workflow, mode, base]);
+// New-task drafts stay independent of the hidden panel project.
+// Revision drafts are split by project so two studies do not share item notes.
+export function draftKey(workflow: string, mode: Plan["mode"], base = "", project = "") {
+  return mode === "revise"
+    ? "lca.plan.v2." + JSON.stringify([project, workflow, mode, base])
+    : "lca.plan.v2." + JSON.stringify([workflow, mode, base]);
+}
+
+export function reviseHref(project: string, workflow: string, base: string) {
+  return "/plan?" + new URLSearchParams({ project, workflow, base });
 }
 
 export type RunSummary = Pick<Run, "status"> & { created_at?: string };
@@ -154,6 +176,8 @@ export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string
     source_ids: Array.isArray(saved?.source_ids) ? saved.source_ids : [],
     notes: saved?.notes ?? "", fields: saved?.fields ?? {},
     prompts: saved?.prompts ?? {}, models: saved?.models ?? {},
+    revisions: Array.isArray(saved?.revisions) ? saved.revisions.filter(item =>
+      item && typeof item.item_id === "string" && typeof item.request === "string") : [],
   };
 }
 
@@ -200,10 +224,12 @@ export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[
   const roles = new Set(nodes.flatMap(node => Object.keys(node.agents).map(id => node.id + "." + id)));
   const visible = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).filter(([name, text]) => roles.has(name) && text.trim()));
+  const revisions = (plan.revisions ?? []).filter(item => item.item_id.trim() && item.request.trim());
   return {
     workflow: workflow.id, mode: plan.mode, notes: plan.notes,
     source_ids: plan.source_ids,
     ...(plan.mode === "revise" && plan.base ? { base: plan.base } : {}),
+    ...(plan.mode === "revise" && revisions.length ? { revisions } : {}),
     fields: Object.fromEntries(workflow.fields.map(({ id }) => [id, plan.fields[id] ?? ""])),
     prompts: visible(plan.prompts), models: visible(plan.models),
   };

@@ -5,8 +5,8 @@ import { Download, FilePenLine, Save } from "lucide-react";
 import Link from "next/link";
 import { JsonTreeView } from "../../components/results/json-tree-view";
 import { basePath, message, Notice, request, send, useText, Workspace } from "../../components/workspace";
-import { calculationCounts, mappingPreview, metricSummary, modelPreview, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
-import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
+import { calculationCounts, itemDiffs, mappingPreview, metricSummary, modelPreview, resultRow, resultTables, reviewCoverage } from "../../lib/result-preview";
+import { canResume, localTime, REVISION_LOCKED, revisionLockMessage, reviseHref, type Project, type Catalog, type DocumentState, type Version } from "../../lib/workspace";
 
 type Mapping = Extract<ReturnType<typeof mappingPreview>, { legacy: false }>;
 
@@ -172,6 +172,7 @@ function DataView({ project, output, version, onDirty, onSave }: {
   const path = basePath(project);
   const historyPath = path + "/history/" + encodeURIComponent(output) + "/" + encodeURIComponent(version?.version || "");
   const [doc, setDoc] = useState<DocumentState | undefined>(version ? undefined : project.current[output]);
+  const [parentDoc, setParentDoc] = useState<Record<string, unknown> | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -189,6 +190,17 @@ function DataView({ project, output, version, onDirty, onSave }: {
       .catch(err => { if (!signal.aborted) setError(message(err)); });
     return () => controller.abort();
   }, [historyPath, version]);
+  useEffect(() => {
+    if (!version?.parent) { setParentDoc(null); return; }
+    const controller = new AbortController();
+    const { signal } = controller;
+    request<Record<string, unknown>>(
+      path + "/history/" + encodeURIComponent(output) + "/" + encodeURIComponent(version.parent), { signal }
+    ).then(data => { if (!signal.aborted) setParentDoc(data); })
+      .catch(() => { if (!signal.aborted) setParentDoc(null); });
+    return () => controller.abort();
+  }, [output, path, version?.parent]);
+  const diffs = parentDoc && doc ? itemDiffs(parentDoc, doc.data) : [];
 
   function change(value: string | null) {
     setDraft(value); setError(""); setSaved(false); onDirty(value !== null);
@@ -275,6 +287,22 @@ function DataView({ project, output, version, onDirty, onSave }: {
       {version && <CalculationReceipts version={version}/>}
       <InventoryTable data={doc.data} mapping={mapping} model={model}/>
       <RecordTables data={doc.data}/>
+      {version?.parent && <section className="lca-stack">
+        <strong>{t("相对父版的差异", "Changes from parent")} · {version.parent}</strong>
+        <small>{t("差异只供阅读，不作为自动拒收条件。", "Differences are for reading. They are not an automatic rejection rule.")}</small>
+        {!diffs.length ? <p>{t("条目前后值没有可见变化。", "No item amounts changed.")}</p> :
+          <div className="lca-table"><table>
+            <thead><tr>
+              <th>ID</th><th>{t("名称", "Name")}</th><th>{t("变化", "Change")}</th>
+              <th>{t("父版", "Parent")}</th><th>{t("本版", "This version")}</th><th>{t("依据", "Evidence")}</th>
+            </tr></thead>
+            <tbody>{diffs.map(row => <tr key={row.item_id}>
+              <td>{row.item_id}</td><td>{row.label}</td>
+              <td>{row.kind === "added" ? t("新增", "Added") : row.kind === "removed" ? t("删除", "Removed") : t("修改", "Changed")}</td>
+              <td>{row.before}</td><td>{row.after}</td><td><small>{row.refs}</small></td>
+            </tr>)}</tbody>
+          </table></div>}
+      </section>}
       {version && <JsonDetails label={t("版本记录与变更", "Version and changes")} value={version}/>}
       <JsonDetails label={t("完整 JSON", "Full JSON")} value={doc.data} tree/>
     </>}
@@ -324,7 +352,7 @@ function Documents({ catalog, project, setHold }: { catalog: Catalog; project: P
       {version && flow && (REVISION_LOCKED ? <>
         <button type="button" disabled title={revisionLockMessage(t)}>{t("从此版修订", "Revise this version")}</button>
         <small>{revisionLockMessage(t)}</small>
-      </> : <Link href={"/plan?" + new URLSearchParams({ workflow: flow.id, base: version.version })}>{t("从此版修订", "Revise this version")} →</Link>)}
+      </> : <Link href={reviseHref(project.project_id, flow.id, version.version)}>{t("从此版修订", "Revise this version")} →</Link>)}
       {!dirty && <Link href="/runs">{t("返回运行详情", "Back to run")} →</Link>}
     </aside>
     <DataView key={JSON.stringify([project.project_id, output, version?.version])} project={{ ...project, current }} output={output} version={version} onDirty={setDirty}

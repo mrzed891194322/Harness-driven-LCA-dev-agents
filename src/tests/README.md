@@ -15,7 +15,7 @@ npm run typecheck
 npm run build
 ```
 
-`test_lca_sources.py` 覆盖非 PDF 资料读取，`test_file_reader.py` 验证 PDF 全页、区域放大与定位，`test_calculation.py` 验证简写参数、精确值复用和回执隔离，`test_lca_contract.py` 核对交付基准、原始读数、建议修正、采用值、跨行引用、汇总和分项互斥及旧稿修订，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、原件直读、标准复用、重新运行、回执校验、修订继承及版本导出。`test_lca_mapping.py` 保留 mapping@2 历史回归。`test_mapping_adoption.py` 检查新版计入规则、错配回执、独立用量与冲突行。`test_provider_evidence.py` 通过模拟 IPC 客户端检查实际 MCP 返回与本轮回执。`test_cell_evidence.py` 核对可明确定位的单元格。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
+`test_lca_sources.py` 覆盖非 PDF 资料读取，`test_file_reader.py` 验证 PDF 全页、区域放大与定位，`test_calculation.py` 验证简写参数、精确值复用和回执隔离，`test_lca_contract.py` 核对交付基准、原始读数、建议修正、采用值、跨行引用、汇总和分项互斥及旧稿修订，`test_lca_storage.py` 验证共享工作稿、修订、回执与写入事务恢复，`test_lca_runtime.py` 覆盖权限、图与 Pi 离线联调，`test_lca_workflow.py` 验证项目 API、原件直读、标准复用、重新运行、回执校验、修订继承及版本导出。`test_revision.py` 验证前景清单从父版修订时装载父版、生成条目意见、拒绝静默新建，以及普通新建不装入已保存父版。`test_project_name.py` 验证项目显示名称的保存、目录列举和非法名称拒绝。`test_lca_mapping.py` 保留 mapping@2 历史回归。`test_mapping_adoption.py` 检查新版计入规则、错配回执、独立用量与冲突行。`test_provider_evidence.py` 通过模拟 IPC 客户端检查实际 MCP 返回与本轮回执。`test_cell_evidence.py` 核对可明确定位的单元格。测试禁止连接实际 openLCA 和用户运行时。真实数据库映射正确性另做研究验证。
 
 ## 本机模型实测
 

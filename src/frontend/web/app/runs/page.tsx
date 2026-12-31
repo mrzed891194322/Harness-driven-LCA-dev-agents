@@ -49,6 +49,8 @@ function RunPanel({ project, catalog }: { project: Project; catalog: Catalog }) 
 
   return <div className="lca-stack run-panel">
     <Notice error={error}/>
+    {project.name && <p>{project.name} · {project.project_id}</p>}
+    {run.baseline && <p>{t("本轮从父版修订", "Revising from parent")} · {project.name || project.project_id} · {run.baseline}</p>}
     <AgentStream key={path + "/" + run.id} run={run} path={path} nodeTitle={nodeTitle}
       sidebar={items => <ActivitySummary run={run} items={items} nodeTitle={nodeTitle} busy={busy} onPause={() => void pause()}/>}/>
   </div>;

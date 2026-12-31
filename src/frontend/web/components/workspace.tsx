@@ -106,7 +106,7 @@ export type Resolved = {
  * On the plan page, an unstarted panel project newer than every run is preferred so
  * files uploaded there stay visible until the task starts.
  */
-export async function resolveWorkspace(options: { plan: boolean; signal?: AbortSignal }): Promise<Resolved> {
+export async function resolveWorkspace(options: { plan: boolean; preferred?: string | null; signal?: AbortSignal }): Promise<Resolved> {
   const { signal } = options;
   const catalog = await request<Catalog>("catalog", { signal });
   const ids = catalog.projects ?? [];
@@ -118,8 +118,8 @@ export async function resolveWorkspace(options: { plan: boolean; signal?: AbortS
   if (signal?.aborted) throw new DOMException("aborted", "AbortError");
   const latest = pickLatestProject(ids, runs);
   let pendingPanel: string | null = null;
-  let selected = latest;
-  if (options.plan) {
+  let selected = options.preferred && ids.includes(options.preferred) ? options.preferred : latest;
+  if (options.plan && !(options.preferred && ids.includes(options.preferred))) {
     const times = ids.map(id => Date.parse(runs[id]?.created_at ?? "")).filter(time => !Number.isNaN(time));
     const latestRunAt = times.length ? Math.max(...times) : null;
     const candidates: PanelCandidate[] = [];
@@ -159,7 +159,8 @@ export function Workspace({ title, children, fixedHeight = false, titleIcon }: {
 
   const load = useCallback(async (signal: AbortSignal | undefined, quiet: boolean) => {
     try {
-      const next = await resolveWorkspace({ plan, signal });
+      const preferred = new URLSearchParams(window.location.search).get("project");
+      const next = await resolveWorkspace({ plan, preferred, signal });
       if (signal?.aborted) return;
       setView(next);
       setError("");
@@ -187,7 +188,8 @@ export function Workspace({ title, children, fixedHeight = false, titleIcon }: {
       if (hold.current || !current || current.project.run?.status === "running") return;
       void (async () => {
         try {
-          const next = await resolveWorkspace({ plan: false, signal: controller.signal });
+          const preferred = new URLSearchParams(window.location.search).get("project");
+          const next = await resolveWorkspace({ plan: false, preferred, signal: controller.signal });
           if (controller.signal.aborted || hold.current) return;
           const before = viewRef.current;
           if (!before || before.project.project_id !== next.project.project_id

@@ -44,6 +44,8 @@ def readable_sources(spec: dict) -> list[dict]:
     sources = list(spec.get("sources", []))
     if spec.get("annotations"):
         sources.append(spec["annotations"])
+    if spec.get("revision_notes"):
+        sources.append(spec["revision_notes"])
     return sources
 
 

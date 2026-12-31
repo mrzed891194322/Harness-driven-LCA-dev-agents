@@ -10,7 +10,7 @@ from typing import TypedDict
 
 from langgraph.graph import END, StateGraph
 
-from . import annotations
+from . import annotations, revision
 from .control import Control, descriptors, source_catalog
 from .pi import BudgetStop, run_pi
 from .storage import Project, atomic_json, load_json, safe_id
@@ -77,6 +77,8 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         )
     if sources and spec.get("annotations"):
         prompt.append(annotations.instruction(spec["annotations"]))
+    if sources and spec.get("revision_notes"):
+        prompt.append(revision.instruction(spec["revision_notes"]))
     if catalog:
         prompt.append(
             "资料短编号如 S1，证据 ref 使用完整 id#定位。长结果按 next_offset 续读。"
@@ -276,14 +278,19 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                 # The offline driver does not receive Pi's system section.
                 if (
                     spec["agents"][actor].get("grouped")
-                    and spec.get("annotations")
                     and "read_source" in spec["agents"][actor]["controls"]
                 ):
-                    prompt = (
-                        annotations.instruction(spec["annotations"], True)
-                        + "\n"
-                        + prompt
-                    )
+                    extra = []
+                    if spec.get("annotations"):
+                        extra.append(
+                            annotations.instruction(spec["annotations"], True)
+                        )
+                    if spec.get("revision_notes"):
+                        extra.append(
+                            revision.instruction(spec["revision_notes"], True)
+                        )
+                    if extra:
+                        prompt = "\n".join([*extra, prompt])
                 driver(actor, prompt, call)
         except Exception as exc:
             if driver is not None:

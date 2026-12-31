@@ -8,12 +8,12 @@ from pathlib import Path
 
 from harness.tools.shared.control_openlca import system_receipts
 
-from . import annotations, calculations
+from . import annotations, calculations, revision
 from .planning import source_for
 from .storage import Project, atomic_json, load_json, safe_id
 
-# Only host-generated receipts from the previous run of this particular draft
-# can cross a restart. Reading a formal version never populates a new workspace.
+# Restart reloads receipts saved with this draft. Revision copies the selected
+# parent version and its archived receipts. Ordinary new runs do neither.
 _RECEIPTS = (
     ("calculations", "calc_*.json", calculations),
     ("systems", "system_*.json", system_receipts),
@@ -80,6 +80,13 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
                 for rid, receipt in load_json(saved).items():
                     atomic_json(folder / f"{safe_id(rid)}.json", receipt)
                     reader.read_record(folder, rid)
+        if task.get("baseline"):
+            parent = revision.copy_parent(work, archive, key, task["baseline"])
+            if "restart_draft" not in task:
+                folder = work._file(f"runs/{safe_id(run_id)}/calculations")
+                for rid, receipt in revision.parent_receipts(parent["manifest"]).items():
+                    atomic_json(folder / f"{safe_id(rid)}.json", receipt)
+                    calculations.read_record(folder, rid)
     for name, schema in task["schemas"].items():
         atomic_json(work._file(f"schemas/{safe_id(name)}.json"), schema)
     staged = []
@@ -109,6 +116,19 @@ def stage(root: Path, archive: Project, task: dict, run_id: str) -> Project:
                 {k: v for k, v in stored.items() if k != "path"},
             )
             task["annotations"] = source_for(work, stored["id"])
+    if document := task.get("revision_notes"):
+        dest = work._file(f"sources/{safe_id(document['id'])}/raw")
+        dest.parent.mkdir(mode=0o700, parents=True)
+        dest.write_bytes(document["content"].encode("utf-8"))
+        dest.chmod(0o400)
+        atomic_json(
+            dest.with_name("info.json"),
+            {k: v for k, v in document.items() if k not in ("content", "path")},
+        )
+        task["revision_notes"] = {
+            **{k: v for k, v in document.items() if k != "content"},
+            "path": str(dest),
+        }
     return work
 
 

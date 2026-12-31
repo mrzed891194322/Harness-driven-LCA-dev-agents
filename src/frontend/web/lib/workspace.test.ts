@@ -3,7 +3,7 @@ import test from "node:test";
 import {
   activePlan, agentOperations, decidePanelTarget, draftKey, initialPlan, isPanelProject,
   newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
-  restorePlan, selectedSourceIds, REVISION_LOCKED,
+  projectLabel, restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
 } from "./workspace.ts";
 
@@ -52,9 +52,11 @@ test("a workflow, mode or baseline change gets a separate draft, independent of 
   const keys = [
     draftKey("w", "new"), draftKey("w", "revise"),
     draftKey("w", "revise", "v1"), draftKey("w", "revise", "v2"), draftKey("x", "new"),
+    draftKey("w", "revise", "v1", "case-a"), draftKey("w", "revise", "v1", "case-b"),
   ];
   assert.equal(new Set(keys).size, keys.length);
   assert.equal(draftKey("w", "new"), "lca.plan.v2." + JSON.stringify(["w", "new", ""]));
+  assert.equal(draftKey("w", "revise", "v1", "case-a"), "lca.plan.v2." + JSON.stringify(["case-a", "w", "revise", "v1"]));
   assert.ok(!draftKey("w", "new").startsWith("lca.plan.v1."));
 });
 
@@ -174,7 +176,15 @@ test("old forced standard or conversion drafts restore study details but cannot 
     assert.equal(request.mode, "new");
     assert.equal(request.base, undefined);
   }
-  assert.ok(REVISION_LOCKED);
+  const revise = initialPlan(flow, "revise", "v1", {
+    revisions: [{ item_id: "I17", request: "按新月报重算" }, { item_id: "T1", request: "  " }],
+    notes: "保留运输数据",
+  });
+  const revised = activePlan(revise, flow, planNodes(catalog, flow));
+  assert.equal(revised.mode, "revise");
+  assert.equal(revised.base, "v1");
+  assert.deepEqual(revised.revisions, [{ item_id: "I17", request: "按新月报重算" }]);
+  assert.equal(REVISION_LOCKED, false);
   assert.deepEqual(restorePlan(mapping, "new", "", "{invalid").source_ids, []);
 });
 
@@ -201,6 +211,13 @@ test("deselection is by ID and persists across reloads and supplemental uploads"
   assert.deepEqual(selectedSourceIds(files, restored), ["b", "d"]);
   restored.source_ids.push("e");
   assert.deepEqual(selectedSourceIds(files, restored), ["b","d","e"]);
+});
+
+test("project labels prefer a saved name and keep the project id visible", () => {
+  assert.equal(projectLabel("panel-1"), "panel-1");
+  assert.equal(projectLabel("panel-1", { "panel-1": "废水处理" }), "废水处理 · panel-1");
+  assert.equal(projectLabel("panel-1", { "panel-1": "panel-1" }), "panel-1");
+  assert.equal(projectLabel("panel-1", {}, "棉布批次"), "棉布批次 · panel-1");
 });
 
 test("grouped role displays only its active public operations", () => {

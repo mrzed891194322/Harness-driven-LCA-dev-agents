@@ -45,6 +45,65 @@ function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" ? value as Record<string, unknown> : {};
 }
 
+function rowItems(data: unknown) {
+  const items = record(record(data).data).items;
+  return Array.isArray(items) ? items.map(record) : [];
+}
+
+function itemLabel(item: Record<string, unknown>, id: string) {
+  return text(item.flow) || text(item.name) || id;
+}
+
+function itemRefs(item: Record<string, unknown>) {
+  const traces = Array.isArray(item.trace) ? item.trace : [];
+  return [...new Set(traces.map(trace => text(record(trace).ref)).filter(Boolean))];
+}
+
+/** Parent rows for item-level revision. Location uses the stable item ID. */
+export function parentItems(data: unknown) {
+  return rowItems(data).flatMap(item => {
+    const item_id = text(item.id);
+    if (!item_id) return [];
+    return [{
+      item_id, label: itemLabel(item, item_id), quantity: item.quantity ?? null,
+      unit: text(item.unit), refs: itemRefs(item),
+    }];
+  });
+}
+
+export type ItemDiff = {
+  item_id: string; label: string; kind: "added" | "removed" | "changed";
+  before: string; after: string; refs: string;
+};
+
+function amount(item: Record<string, unknown> | undefined) {
+  if (!item) return "—";
+  return item.quantity == null && !text(item.unit) ? "—" : [item.quantity ?? "—", text(item.unit) || "—"].join(" ");
+}
+
+/** Readable parent/child comparison. Differences are for reading, not delivery. */
+export function itemDiffs(parent: unknown, current: unknown): ItemDiff[] {
+  const before = new Map(rowItems(parent).flatMap(item => {
+    const id = text(item.id); return id ? [[id, item] as const] : [];
+  }));
+  const after = new Map(rowItems(current).flatMap(item => {
+    const id = text(item.id); return id ? [[id, item] as const] : [];
+  }));
+  const ids = [...new Set([...before.keys(), ...after.keys()])];
+  return ids.flatMap(item_id => {
+    const left = before.get(item_id);
+    const right = after.get(item_id);
+    const kind = !left ? "added" : !right ? "removed" : JSON.stringify(left) === JSON.stringify(right) ? null : "changed";
+    if (!kind) return [];
+    const row = right ?? left ?? {};
+    return [{
+      item_id, label: itemLabel(row, item_id), kind,
+      before: amount(left), after: amount(right),
+      refs: itemRefs(right ?? left ?? {}).join("；") || "—",
+    }];
+  });
+}
+
 function text(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
 }

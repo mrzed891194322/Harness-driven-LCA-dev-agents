@@ -198,7 +198,6 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
             NO_PROXY="127.0.0.1,localhost",
             OPENLCA_IPC_HOST="127.0.0.1",
             OPENLCA_IPC_PORT=str(ipc.server_port),
-            HARNESS_MODEL_COPY=COPY,
             LCA_IPC_LOCK_ROOT=str(tmp_path / "locks"),
         ).items():
             monkeypatch.setenv(key, value)
@@ -211,10 +210,12 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
                 env = spec.mcp_bindings[name]["env"]
                 assert env["OPENLCA_IPC_HOST"] == "127.0.0.1"
                 assert env["OPENLCA_IPC_PORT"] == str(ipc.server_port)
-            assert (
-                spec.mcp_bindings["harness_control"]["env"]["HARNESS_MODEL_COPY"]
-                == COPY
-            )
+            assert set(spec.mcp_bindings["harness_control"]["env"]) == {
+                "LCA_TURN_CONTEXT",
+                "PYTHONPATH",
+                "OPENLCA_IPC_HOST",
+                "OPENLCA_IPC_PORT",
+            }
             return spec
 
         monkeypatch.setattr(pi, "launch_spec", checked_launch)

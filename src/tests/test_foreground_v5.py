@@ -149,8 +149,18 @@ def test_resume_frozen_v4_then_map_and_revise_without_upgrading_history(root):
     p = Project(root, "case")
     with pytest.raises(ValueError, match="绑定"):
         Plan(workflow="mapping", input_kind="standard", inventory="v1")
-    with pytest.raises(ValueError, match="修订"):
-        Plan(workflow="foreground", mode="revise", base="v1")
+    with pytest.raises(ValueError, match="父版结构"):
+        resolve(
+            root,
+            p,
+            Plan(
+                workflow="foreground",
+                mode="revise",
+                base="v1",
+                notes="改一项",
+                fields={"product": "污泥", "basis": "per m³"},
+            ),
+        )
     normal = resolve(
         root,
         p,

@@ -56,10 +56,17 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict]:
         "schema": task["schemas"][out],
         "sources": task["sources"],
         **({"annotations": task["annotations"]} if task.get("annotations") else {}),
+        **(
+            {"revision_notes": task["revision_notes"]}
+            if task.get("revision_notes")
+            else {}
+        ),
         "metadata": metadata,
         "workspace": True,
     }
     initial = task.get("restart_draft")
+    if initial is None and task.get("parent_draft") is not None:
+        initial = task["parent_draft"]
     if initial is None:
         initial = initial_draft(spec["schema"])
         if isinstance(initial.get("context"), dict):
@@ -130,12 +137,11 @@ class Runner:
             raise ValueError("当前运行不能重新开始")
         old = prior["id"]
         task = load_json(self._run_path(old) / "plan.json")
-        # Never reinterpret a frozen conversion, binding or revision as a fresh upload.
+        # Never reinterpret a frozen conversion or binding as a fresh upload.
         if (
             prior["index"] != 0
             or len(task["nodes"]) != 1
             or task["nodes"][0].get("inputs")
-            or task.get("baseline") is not None
             or task.get("inventory") is not None
             or task.get("inherited")
             or task.get("prepared_inventory")
@@ -143,10 +149,23 @@ class Runner:
             raise ValueError(
                 "旧任务包含绑定或修订，不能续跑。可下载原版本后另行新建任务。"
             )
-        task["plan"] = Plan.model_validate(task["plan"]).model_dump(exclude={"token"})
+        frozen_plan = Plan.model_validate(task["plan"])
+        if frozen_plan.mode == "revise" and task.get("baseline") != frozen_plan.base:
+            raise ValueError("修订任务的父版记录不完整，不能续跑。")
+        if frozen_plan.mode != "revise" and task.get("baseline") is not None:
+            raise ValueError(
+                "旧任务包含绑定或修订，不能续跑。可下载原版本后另行新建任务。"
+            )
+        task["plan"] = frozen_plan.model_dump(exclude={"token"})
         task["nodes"][0].pop("inputs", None)
-        for field in ("restart_draft", "baseline", "inventory", "inherited"):
+        kept_baseline = task.get("baseline")
+        kept_notes = task.get("revision_notes")
+        for field in ("restart_draft", "parent_draft", "inventory", "inherited"):
             task.pop(field, None)
+        if kept_baseline:
+            task["baseline"] = kept_baseline
+        if kept_notes:
+            task["revision_notes"] = kept_notes
         if prior.get("archived") and prior.get("key"):
             key = prior["key"]
             if self.p.owner(key) != f"{old}--0":
@@ -159,8 +178,10 @@ class Runner:
             if sid not in known
         ]
         task["sources"].extend(extra)
-        if any(annotations.is_generated(s) for s in task["sources"]):
-            raise ValueError("用户注释文档由系统自动提供，不能作为输入资料")
+        from .revision import generated
+
+        if any(generated(s) for s in task["sources"]):
+            raise ValueError("系统生成的说明文档不能作为输入资料")
         # Rebuild the annotation document from current user annotations for this run's files.
         refreshed = []
         for source in task["sources"]:
@@ -173,6 +194,22 @@ class Runner:
         else:
             task.pop("annotations", None)
         annotations.apply_prompts(task["nodes"], annotation_doc)
+        if frozen_plan.mode == "revise":
+            from . import revision
+
+            parent = revision.parent_manifest(self.p, task["output"], frozen_plan.base)
+            rebuilt = revision.build(
+                project_id=self.p.path.name,
+                output=task["output"],
+                base=frozen_plan.base,
+                data=parent["data"],
+                schema=task["schemas"][task["output"]],
+                revisions=[item.model_dump() for item in frozen_plan.revisions],
+                notes=frozen_plan.notes,
+                source_ids=[s["id"] for s in task["sources"]],
+            )
+            task["revision_notes"] = rebuilt
+            revision.apply_prompts(task["nodes"], rebuilt)
         if notes:
             for node in task["nodes"]:
                 for role in node["agents"].values():
@@ -212,6 +249,9 @@ class Runner:
                 "status": "running",
                 "reason": "",
             }
+            if task.get("baseline"):
+                state["mode"] = "revise"
+                state["baseline"] = task["baseline"]
             journal = Journal(folder, task["project_id"], task["workflow"])
             journal.append(
                 "run_start",
@@ -282,7 +322,7 @@ class Runner:
                     spec, initial = _spec(work, task, state)
                     owner, key = spec["owner"], spec["key"]
                     state["key"] = key
-                    work.start(key, owner, initial)
+                    work.start(key, owner, initial, parent=task.get("baseline"))
                     emit(
                         {"event": "node", "node": node["id"], "message": node["title"]}
                     )

@@ -10,6 +10,7 @@
 | `prompts/` | 在计划页保存常用提示后生成。 |
 | `run/`、`logs/` | 面板启动后保存进程、通信地址与服务日志。 |
 | `runs/`、`diagnostics/` | Pi 的其他会话或诊断选项可能生成此类记录。研究任务的主日志按项目和运行编号保存。 |
+| `projects/<pid>/project.json` | 面板为项目保存的显示名称。内部目录仍用项目 ID。 |
 | `projects/<pid>/sources/` | 上传或粘贴时保存原件及其名称、备注、摘要。再次运行可以选用。 |
 | `projects/<pid>/runs/<run_id>/` | 启动任务后记录计划、状态和本次研究日志 `logs.jsonl`。 |
 | `projects/<pid>/current/`、`projects/<pid>/states/` | 回存的主稿及其修订、归属、摘要等状态信息。 |

@@ -7,20 +7,28 @@ import json
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.core.agents.assignment_models import load_default_model
 
-from . import annotations, tool_groups
+from . import annotations, revision, tool_groups
 from .control import descriptors
 from .definitions import Catalog, Node
 from .storage import Project, load_json, safe_id
 
 
+class ItemRevision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    item_id: str = Field(min_length=1)
+    request: str = Field(min_length=1)
+
+
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workflow: str
-    mode: Literal["new"] = "new"
+    mode: Literal["new", "revise"] = "new"
+    base: str = ""
+    revisions: list[ItemRevision] = []
     source_ids: list[str] = []
     all_sources: bool = False
     fields: dict[str, str] = {}
@@ -36,12 +44,19 @@ class Plan(BaseModel):
             return value
         data = dict(value)
         # Accept the old upload-only spelling without publishing it as a choice.
-        if data.get("mode", "new") != "new" or data.pop("base", None) not in (None, ""):
-            raise ValueError("修订尚未开放。请保留原版本，另行选择资料新建任务。")
         if data.pop("input_kind", "sources") not in ("sources", "external") or data.pop(
             "inventory", None
         ) not in (None, ""):
             raise ValueError("不支持绑定清单或历史版本。请自行选择并上传原始文件。")
+        mode = data.get("mode", "new")
+        base = data.get("base") or ""
+        if mode == "new" and (base or data.get("revisions")):
+            raise ValueError("普通新建不能绑定父版或条目意见。请改用修订，或去掉这些字段。")
+        if mode == "revise" and not str(base).strip():
+            raise ValueError("修订须选定父版。请保留原版本，另行选择资料新建任务。")
+        if mode not in ("new", "revise"):
+            raise ValueError("任务模式无效。")
+        data["base"] = str(base).strip()
         return data
 
 
@@ -184,13 +199,10 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
                 prompt.append(
                     "schema.read 可按 calculation_id 或 provider_receipt_id 取回执。"
                 )
-        prompt.append(
-            "本轮计划："
-            + json.dumps(
-                {"mode": plan.mode, "fields": plan.fields, "notes": plan.notes},
-                ensure_ascii=False,
-            )
-        )
+        plan_view = {"mode": plan.mode, "fields": plan.fields, "notes": plan.notes}
+        if plan.mode == "revise":
+            plan_view["base"] = plan.base
+        prompt.append("本轮计划：" + json.dumps(plan_view, ensure_ascii=False))
         key = node.id + "." + name
         guidance = plan.prompts.get(key) or plan.prompts.get(name)
         if guidance:
@@ -249,13 +261,55 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     source_ids = list(dict.fromkeys(plan.source_ids))
     if plan.all_sources:
         source_ids = list(
-            dict.fromkeys(source_ids + [s["id"] for s in annotations.uploaded(p)])
+            dict.fromkeys(
+                source_ids
+                + [
+                    s["id"]
+                    for s in annotations.uploaded(p)
+                    if not revision.is_generated(s)
+                ]
+            )
         )
         plan = plan.model_copy(update={"source_ids": source_ids})
     sources = [source_for(p, s) for s in source_ids]
-    if any(annotations.is_generated(s) for s in sources):
-        raise ValueError("用户注释文档由系统自动提供，不能作为输入资料")
-    if not (sources or plan.notes.strip()):
+    if any(revision.generated(s) for s in sources):
+        raise ValueError("系统生成的说明文档不能作为输入资料")
+    parent = None
+    revision_doc = None
+    if plan.mode == "revise":
+        if output not in revision.REVISABLE:
+            raise ValueError("当前仅开放前景清单的修订。请保留原版本，另行选择资料新建任务。")
+        parent = revision.parent_manifest(p, output, plan.base)
+        schema = cat.schemas[output]
+        expected = schema.get("properties", {}).get("type", {}).get("const")
+        if expected and parent["data"].get("type") != expected:
+            raise ValueError("父版结构与当前节点不一致，不能直接修订。")
+        known = {row["item_id"] for row in revision.item_rows(parent["data"], schema)}
+        seen = set()
+        cleaned = []
+        for item in plan.revisions:
+            if item.item_id not in known:
+                raise ValueError(f"父版没有条目 {item.item_id}。")
+            if item.item_id in seen:
+                raise ValueError(f"条目 {item.item_id} 的意见重复。")
+            seen.add(item.item_id)
+            cleaned.append(item.model_dump())
+        if not (cleaned or plan.notes.strip()):
+            raise ValueError("请至少点名一条修订意见，或填写整稿说明。")
+        plan = plan.model_copy(
+            update={"revisions": [ItemRevision(**row) for row in cleaned]}
+        )
+        revision_doc = revision.build(
+            project_id=p.path.name,
+            output=output,
+            base=plan.base,
+            data=parent["data"],
+            schema=schema,
+            revisions=cleaned,
+            notes=plan.notes,
+            source_ids=source_ids,
+        )
+    elif not (sources or plan.notes.strip()):
         raise ValueError("请提供资料或研究说明")
     nodes = [
         _assignment(root, target, plan, schema=cat.schemas[output], sources=sources)
@@ -263,23 +317,41 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     annotation_doc = annotations.build(sources)
     if annotation_doc:
         annotations.apply_prompts(nodes, annotation_doc)
+    if revision_doc:
+        revision.apply_prompts(nodes, revision_doc)
     schemas = {output: cat.schemas[output]}
+    dumped = plan.model_dump(
+        exclude={"token"} if plan.all_sources else {"token", "all_sources"}
+    )
+    if plan.mode != "revise":
+        dumped.pop("base", None)
+        dumped.pop("revisions", None)
     result = {
         "project_id": p.path.name,
         "workflow": flow.id,
         "output": output,
         "nodes": nodes,
-        "plan": plan.model_dump(
-            exclude={"token"} if plan.all_sources else {"token", "all_sources"}
-        ),
+        "plan": dumped,
         "sources": sources,
         "schemas": schemas,
     }
     if annotation_doc:
         result["annotations"] = annotation_doc
+    if parent:
+        result["baseline"] = plan.base
+        result["parent_draft"] = parent["data"]
+        result["revision_notes"] = revision_doc
     result["token"] = digest(result)
     return result
 
 
 def preview(task: dict):
-    return {k: task[k] for k in ("token", "workflow", "output", "nodes")}
+    result = {k: task[k] for k in ("token", "workflow", "output", "nodes")}
+    if notes := task.get("revision_notes"):
+        result["revision_notes"] = {
+            k: notes[k] for k in ("id", "name", "content", "kind") if k in notes
+        }
+        result["parent_items"] = revision.item_rows(
+            task["parent_draft"], task["schemas"][task["output"]]
+        )
+    return result

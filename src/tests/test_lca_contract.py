@@ -131,8 +131,18 @@ def test_legacy_history_stays_immutable_on_mapping_and_revision(tmp_path, invent
     )
     with pytest.raises(ValueError, match="绑定"):
         Plan(workflow="mapping", input_kind="standard", inventory="v1")
-    with pytest.raises(ValueError, match="修订"):
-        Plan(workflow="foreground", mode="revise", base="v1")
+    with pytest.raises(ValueError, match="父版结构"):
+        resolve(
+            tmp_path,
+            p,
+            Plan(
+                workflow="foreground",
+                mode="revise",
+                base="v1",
+                notes="改一项",
+                fields={"product": "试验件", "basis": "批次"},
+            ),
+        )
     task = resolve(
         tmp_path,
         p,
@@ -449,8 +459,18 @@ def test_v2_mapping_is_read_only_and_revision_requires_source_recheck(
     )
     with pytest.raises(ValueError, match="绑定"):
         Plan(workflow="mapping", input_kind="standard", inventory="v1")
-    with pytest.raises(ValueError, match="修订"):
-        Plan(workflow="foreground", mode="revise", base="v1")
+    with pytest.raises(ValueError, match="父版结构"):
+        resolve(
+            tmp_path,
+            project,
+            Plan(
+                workflow="foreground",
+                mode="revise",
+                base="v1",
+                notes="改一项",
+                fields={"product": "示例", "basis": "批次"},
+            ),
+        )
     mapping = resolve(
         tmp_path,
         project,
