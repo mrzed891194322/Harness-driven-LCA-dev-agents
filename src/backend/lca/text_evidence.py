@@ -160,6 +160,9 @@ def _contains(
     raw = str(claimed).strip()
     if not raw:
         return False
+    if re.fullmatch(r"[-−–—－]+", raw):
+        # A standalone placeholder, not a negative sign or a hyphen in a code.
+        return bool(re.search(r'(?<![^\s|,;，；"])' + re.escape(raw) + r'(?![^\s|,;，；"])', block))
     if isinstance(claimed, str) and not _NUMBER.fullmatch(raw):
         return _normalize(raw) in block
     # Require a whole numeric token. In particular 2 must not match 12 or -2.

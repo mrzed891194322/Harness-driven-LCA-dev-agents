@@ -306,6 +306,23 @@ def _arguments(
     return inputs, variables, revision
 
 
+def converted(amount: Fraction, source: str, unit: str) -> tuple[Fraction, str]:
+    """Use the same exact factors for unit conversion and source-bound entries."""
+    if unit not in _UNITS:
+        raise CalculationError("不支持目标单位，请保留原单位。")
+    if source not in _UNITS:
+        raise CalculationError("不支持引用行的单位。")
+    group, factor = _UNITS[source]
+    target_group, divisor = _UNITS[unit]
+    if group != target_group:
+        raise CalculationError(
+            "不能跨量纲换算，请核实单位与换算依据。", topic="convert"
+        )
+    formula = f"value * {factor} / {divisor}"
+    value = amount * Fraction(factor) / Fraction(divisor)
+    return value, formula
+
+
 def _calculate(name: str, args: dict, root: Path | None) -> dict:
     warning = None
     if name == "evaluate":
@@ -333,16 +350,7 @@ def _calculate(name: str, args: dict, root: Path | None) -> dict:
             {"inputs": [{"name": "value", **item}]}, root
         )
         source, unit = inputs[0]["unit"], args["to_unit"]
-        if source not in _UNITS:
-            raise CalculationError("不支持引用行的单位。")
-        group, factor = _UNITS[source]
-        target_group, divisor = _UNITS[unit]
-        if group != target_group:
-            raise CalculationError(
-                "不能跨量纲换算，请核实单位与换算依据。", topic="convert"
-            )
-        formula = f"value * {factor} / {divisor}"
-        value = variables["value"] * Fraction(factor) / Fraction(divisor)
+        value, formula = converted(variables["value"], source, unit)
 
     if any("observation" in item and "item_id" in item for item in inputs):
         raise CalculationError("同行读数 observation 和跨行引用 item_id 只选一种。")

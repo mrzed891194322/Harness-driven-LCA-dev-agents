@@ -20,8 +20,8 @@ from . import (
     tool_groups,
     tool_help,
 )
-from .pages import document, encode, fits
 from .definitions import contact_names, format_contacts
+from .pages import document, encode, fits
 from .storage import REVIEW_WARNING, Project, atomic_json, load_json, safe_id
 
 
@@ -335,10 +335,14 @@ def descriptors(spec: dict, actor: str) -> dict:
         and spec.get("sources")
     )
     if foreground_writer:
-        from .foreground_actions import RECEIPT_ACTIONS, descriptors as fg_actions
+        from .foreground_actions import RECEIPT_ACTIONS
+        from .foreground_actions import descriptors as fg_actions
 
         receipts = allowed("read_receipt")
-        for action, (desc, schema) in fg_actions(spec, receipts=receipts).items():
+        actions = fg_actions(
+            spec, receipts=receipts, convert="calculation.convert" in role.get("tools", ())
+        )
+        for action, (desc, schema) in actions.items():
             if action in RECEIPT_ACTIONS and not receipts:
                 continue
             if allowed(action):
@@ -679,6 +683,8 @@ class Control:
             io_error = isinstance(exc, OSError)
         from .foreground_actions import ACTIONS as FOREGROUND_ACTIONS
 
+        if result.get("code") == "permission_denied":
+            return self.denied()
         if (
             name in FOREGROUND_ACTIONS
             and result.get("ok") is False

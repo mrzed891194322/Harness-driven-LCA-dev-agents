@@ -7,3 +7,5 @@
 ```
 
 `map_as` 选 `total` 或 `components`。计划指定情景时在各行补 `scenario`。已有行补分组改用 `schema.group_items`。
+
+原件没有汇总值时，先按公式和输入登记推算流或采用有依据的计算回执，再用 `schema.group_items` 按已有 ID 分组。分组保留汇总行已有的上级。未换算的观测和无流向参数不能改作汇总或分项。

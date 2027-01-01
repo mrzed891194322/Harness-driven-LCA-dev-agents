@@ -10,7 +10,10 @@ from harness.tools.calculation.main import (
     CalculationError,
     _evaluate,
     _number,
+    _precision,
     _quantity,
+    _read,
+    converted,
 )
 
 from . import (
@@ -59,13 +62,7 @@ DERIVED_ACTIONS = frozenset(
     }
 )
 _TEXT = {"type": "string", "minLength": 1, "pattern": r"\S"}
-_EXCHANGE_HELP = (
-    "按本工序边界判断：本工序消耗的物料、水、能源（含接收处理的废料）记 external_input；本工序产生的产品、副产品记 external_output，废物记 waste_output，排放记 emission_output；厂内工序间流转区分提供方 internal_output 与接收方 internal_input。计算方式不决定流向，无流向参数用 add_parameters。"
-)
-_REF_HELP = (
-    "已绑定原件定位，如 S1#L3、S2#表名!B2、S3#word/document.xml#P2、"
-    "S4#p.1 或 S4#p.1@0.5,0,1,0.5。"
-)
+_REF_HELP = "原件定位，如 S1#L3、S2#表名!B2。"
 _CALC_ID = {"type": "string", "pattern": r"^calc_[0-9a-f]{24}$", "maxLength": 29}
 
 
@@ -93,9 +90,11 @@ def _plan(control):
 
 
 def _scenario_field(plan):
-    return {"scenario": {**_TEXT, "description": "计划中的情景名。"}} if plan.get(
-        "scenarios"
-    ) else {}
+    return (
+        {"scenario": {**_TEXT, "description": "计划中的情景名。"}}
+        if plan.get("scenarios")
+        else {}
+    )
 
 
 def _identity():
@@ -111,7 +110,6 @@ def _exchange():
     return {
         "exchange": {
             "enum": list(_EXCHANGES),
-            "description": _EXCHANGE_HELP,
         }
     }
 
@@ -129,12 +127,40 @@ def _row_schema(plan, extra):
     return _object(fields)
 
 
-def _input_schema():
+def _missing_row(plan, extra):
+    row = _row_schema(
+        plan,
+        {
+            **extra,
+            "ref": {**_TEXT, "description": _REF_HELP},
+            "missing": {
+                **_TEXT,
+                "description": "只照录原文中的缺量标记或片段，例如 -。",
+            },
+        },
+    )
+    row["properties"]["reason"] = {
+        **_TEXT,
+        "description": "可选。另写缺量原因，不拼入 missing。",
+    }
+    return row
+
+
+def _input_schema(receipts):
     return {
         "type": "object",
-        "required": ["name", "quantity", "unit"],
+        "required": ["name"],
+        "if": {
+            "not": {
+                "anyOf": [{"required": ["item_id"]}, {"required": ["calculation_id"]}]
+            }
+        },
+        "then": {"required": ["quantity", "unit"]},
         "properties": {
-            "name": {**_TEXT, "description": "公式变量名用 a、x_1 等，不能含点号或中文。跨行原编号填 item_id。"},
+            "name": {
+                **_TEXT,
+                "description": "公式变量名用 a、x_1 等，不能含点号或中文。跨行原编号填 item_id。",
+            },
             "quantity": {"type": "number"},
             "unit": _TEXT,
             "ref": {**_TEXT, "description": _REF_HELP},
@@ -144,62 +170,57 @@ def _input_schema():
             },
             "item_id": {
                 **_TEXT,
-                "description": "跨行引用本清单 known 行的 id。",
+                "description": "已登记的 known 行只填 name 和 item_id，沿用本稿数值与单位。",
             },
-            "calculation_id": _CALC_ID,
+            **({"calculation_id": _CALC_ID} if receipts else {}),
         },
         "not": {"required": ["observation", "item_id"]},
         "additionalProperties": False,
     }
 
 
-def _derived_fields():
-    return {
-        "quantity": {"type": "number", "description": "公式计算结果，须与 inputs 一致。"},
-        "unit": {**_TEXT, "description": "结果单位，无量纲填 1。"},
-        "ref": {**_TEXT, "description": _REF_HELP},
-        "formula": {**_TEXT, "description": "用 inputs 中的变量名列式，支持 + - * / 和括号。"},
-        "inputs": {
-            "type": "array",
-            "minItems": 1,
-            "items": _input_schema(),
+def _derived_row(plan, extra, receipts):
+    row = _row_schema(
+        plan,
+        {
+            **extra,
+            "unit": {**_TEXT, "description": "结果单位，无量纲填 1。"},
+            "formula": {
+                **_TEXT,
+                "description": "用 inputs 中的变量名列式，支持 + - * / 和括号。",
+            },
+            "inputs": {
+                "type": "array",
+                "minItems": 1,
+                "items": _input_schema(receipts),
+            },
         },
-    }
+    )
+    row["properties"].update(
+        quantity={
+            "type": "number",
+            "description": "留空由公式计算。填写时须与计算结果一致。",
+        },
+        ref={**_TEXT, "description": "各输入均已引用时可省略。" + _REF_HELP},
+    )
+    return row
 
 
-def descriptors(control_spec, *, receipts=False):
+def descriptors(control_spec, *, receipts=False, convert=False):
     """Advertise only the narrow actions this role is allowed to call."""
     plan = (control_spec.get("metadata") or {}).get("plan_fields") or {}
     flow_row = _row_schema(plan, {**_exchange(), **_reading()})
-    observation_row = _row_schema(
-        plan, {"basis": _TEXT, **_exchange(), **_reading()}
-    )
+    observation_row = _row_schema(plan, {"basis": _TEXT, **_exchange(), **_reading()})
     parameter_row = _row_schema(plan, {"basis": _TEXT, **_reading()})
-    missing_flow = _row_schema(
-        plan,
-        {
-            **_exchange(),
-            "ref": {**_TEXT, "description": _REF_HELP},
-            "missing": {**_TEXT, "description": "照录说明缺量的原文。"},
-        },
-    )
-    missing_observation = _row_schema(
-        plan,
-        {
-            "basis": _TEXT,
-            **_exchange(),
-            "ref": {**_TEXT, "description": _REF_HELP},
-            "missing": {**_TEXT, "description": "照录说明缺量的原文。"},
-        },
-    )
-    missing_parameter = _row_schema(
-        plan,
-        {
-            "basis": _TEXT,
-            "ref": {**_TEXT, "description": _REF_HELP},
-            "missing": {**_TEXT, "description": "照录说明缺量的原文。"},
-        },
-    )
+    if convert:
+        for schema in (flow_row, observation_row, parameter_row):
+            schema["properties"]["to_unit"] = {
+                **_TEXT,
+                "description": "可选目标单位。value、unit 仍照录原件。",
+            }
+    missing_flow = _missing_row(plan, _exchange())
+    missing_observation = _missing_row(plan, {"basis": _TEXT, **_exchange()})
+    missing_parameter = _missing_row(plan, {"basis": _TEXT})
     grouped_total = _object(
         {
             **_identity(),
@@ -245,26 +266,9 @@ def descriptors(control_spec, *, receipts=False):
             **_scenario_field(plan),
         }
     )
-    derived_flow = _object(
-        {**_identity(), **_exchange(), **_derived_fields(), **_scenario_field(plan)}
-    )
-    derived_observation = _object(
-        {
-            **_identity(),
-            "basis": _TEXT,
-            **_exchange(),
-            **_derived_fields(),
-            **_scenario_field(plan),
-        }
-    )
-    derived_parameter = _object(
-        {
-            **_identity(),
-            "basis": _TEXT,
-            **_derived_fields(),
-            **_scenario_field(plan),
-        }
-    )
+    derived_flow = _derived_row(plan, _exchange(), receipts)
+    derived_observation = _derived_row(plan, {"basis": _TEXT, **_exchange()}, receipts)
+    derived_parameter = _derived_row(plan, {"basis": _TEXT}, receipts)
     tools = {
         "set_summary": (
             "写入参考流、覆盖情况和缺口。coverage 选 complete 或 partial。",
@@ -296,7 +300,7 @@ def descriptors(control_spec, *, receipts=False):
             ),
         ),
         "add_flows": (
-            "登记原件直接流。rows 每行字段全部必填。",
+            "批量登记原件直接流。value 和 unit 照录原件。",
             _object({"rows": _rows(flow_row)}),
         ),
         "add_observations": (
@@ -308,7 +312,7 @@ def descriptors(control_spec, *, receipts=False):
             _object({"rows": _rows(parameter_row)}),
         ),
         "add_missing": (
-            "登记缺量流。missing 照录原文，不填数字。",
+            "缺量流的 missing 只照录原文标记，解释另填 reason。",
             _object({"rows": _rows(missing_flow)}),
         ),
         "add_missing_observations": (
@@ -320,7 +324,7 @@ def descriptors(control_spec, *, receipts=False):
             _object({"rows": _rows(missing_parameter)}),
         ),
         "add_grouped_flows": (
-            "一次提交最上层汇总及其直属分项，避免漏分组。",
+            "仅在原件列出汇总值时同时登记汇总和直属分项。计算得到的汇总按推算登记后按 ID 分组。",
             _object(
                 {
                     "total": grouped_total,
@@ -329,7 +333,7 @@ def descriptors(control_spec, *, receipts=False):
             ),
         ),
         "add_grouped_subtotal": (
-            "一次提交小计及其直属分项。parent_id 指向已有 total 行。",
+            "原件列出的小计及其直属分项。parent_id 指向其他已有 total 行，无上级时用最上层汇总。",
             _object(
                 {
                     "total": grouped_subtotal,
@@ -338,7 +342,7 @@ def descriptors(control_spec, *, receipts=False):
             ),
         ),
         "group_items": (
-            "把已登记行标为汇总和分项。",
+            "直接用已登记行 ID 分组。汇总可为原始值、推算或已采用的计算结果。保留已有上级。",
             _object(
                 {
                     "total_id": _TEXT,
@@ -361,7 +365,14 @@ def descriptors(control_spec, *, receipts=False):
                     "value": {"type": "number"},
                     "reason": _TEXT,
                     "decision": {
-                        "enum": ["candidate", "select", "pending", "proposed", "adopted", "rejected"],
+                        "enum": [
+                            "candidate",
+                            "select",
+                            "pending",
+                            "proposed",
+                            "adopted",
+                            "rejected",
+                        ],
                         "description": "候选用 candidate 保持原选择、select 采用新值、pending 待定。勘误用 proposed、adopted 或 rejected。",
                     },
                     "selected": {
@@ -371,9 +382,12 @@ def descriptors(control_spec, *, receipts=False):
                     },
                 },
                 required=["item_id", "reason"],
-            ) | {
+            )
+            | {
                 "if": {"required": ["selected"]},
-                "then": {"properties": {"ref": False, "value": False, "decision": False}},
+                "then": {
+                    "properties": {"ref": False, "value": False, "decision": False}
+                },
                 "else": {"required": ["ref", "value", "decision"]},
             },
         ),
@@ -384,7 +398,7 @@ def descriptors(control_spec, *, receipts=False):
     }
     if receipts:
         tools["adopt_calculated_flow"] = (
-            "采用本轮计算回执登记流。quantity 和 unit 由回执带入。",
+            "已有计算结果时用本轮 calculation_id 登记流，自动带入数值、单位、公式和输入。",
             adopt_flow,
         )
         tools["adopt_calculated_observation"] = (
@@ -396,7 +410,7 @@ def descriptors(control_spec, *, receipts=False):
             adopt_parameter,
         )
     tools["add_derived_flow"] = (
-        "登记手工推算流。写入 formula 和 inputs，不带 calculation_id。",
+        "手工推算流。传 formula 和 inputs，已有行只需 name 与 item_id。已有结果回执时直接采用回执。",
         derived_flow,
     )
     tools["add_derived_observation"] = (
@@ -482,25 +496,33 @@ def _prepare_source_row(control, aliases, entry, *, role, missing=False, index=N
             row.update(exchange=exchange, direction=direction)
         if missing:
             text = entry["missing"]
-            if re.fullmatch(r"[\d.,+−eE\-\s]+", text):
+            if re.fullmatch(r"[\d.,+−eE\-\s]+", text) and not re.fullmatch(
+                r"[-−]+", text.strip()
+            ):
                 raise ValueError("missing 违反约束：须照录说明缺量的原文，不能填数字。")
             source = _source(control, aliases, entry["ref"], "missing", text)
+            reason = entry.get("reason", text)
             unsupported = dict(
                 origin="unsupported",
                 fields=["quantity"],
                 actor=control.actor,
-                reason=text,
+                reason=reason,
             )
             row.update(
                 quantity=None,
                 unit=None,
                 state="unknown",
-                reason=text,
+                reason=reason,
                 trace=[source, unsupported],
             )
         else:
             source = _source(
-                control, aliases, entry["ref"], "quantity", entry["value"], entry["unit"]
+                control,
+                aliases,
+                entry["ref"],
+                "quantity",
+                entry["value"],
+                entry["unit"],
             )
             row.update(
                 quantity=entry["value"],
@@ -508,6 +530,30 @@ def _prepare_source_row(control, aliases, entry, *, role, missing=False, index=N
                 state="known",
                 trace=[source],
             )
+            if "to_unit" in entry and entry["to_unit"] != row["unit"]:
+                amount, formula = converted(
+                    _number(entry["value"]), entry["unit"], entry["to_unit"]
+                )
+                source["fields"] = ["original"]
+                operand = dict(
+                    name="value",
+                    observation="original",
+                    quantity=entry["value"],
+                    unit=entry["unit"],
+                )
+                row["trace"].append(
+                    dict(
+                        origin="derived",
+                        fields=["quantity"],
+                        actor=control.actor,
+                        ref=source["ref"],
+                        formula=formula,
+                        inputs=[operand],
+                    )
+                )
+                row.update(
+                    quantity=_precision(amount, None)["quantity"], unit=entry["to_unit"]
+                )
         return row
     except ValueError as exc:
         if index is None:
@@ -518,13 +564,6 @@ def _prepare_source_row(control, aliases, entry, *, role, missing=False, index=N
 def _prepare_receipt_row(control, entry, *, role):
     plan = _plan(control)
     receipt = entry["calculation_id"]
-    try:
-        calculations.read_record(
-            calculations.directory(control.project, control.spec["run_id"]),
-            receipt,
-        )
-    except (TypeError, ValueError, OSError, KeyError) as exc:
-        raise ValueError("calculation_id 违反约束：本轮不存在该计算回执。") from exc
     row = {
         "id": entry["id"],
         "role": role,
@@ -577,49 +616,103 @@ def _derived_ref(control, aliases, ref):
     return f"{sid}#{locator}"
 
 
-def _resolved_inputs(control, aliases, entry):
+def _resolved_inputs(control, aliases, entry, rows):
+    by_id = {row["id"]: row for row in rows}
+    can_read = "read_receipt" in control.spec["agents"][control.actor]["controls"]
     resolved = []
-    names = set()
+    variables = {}
     for index, item in enumerate(entry["inputs"]):
         current = dict(item)
         name = current["name"]
-        if name in names:
+        if name in variables:
             raise ValueError(f"inputs[{index}] 违反约束：变量名 {name} 重复。")
-        names.add(name)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+            raise ValueError(
+                f"inputs[{index}].name 请用 a、x_1 等变量名，原始编号写在 item_id。"
+            )
         if "ref" in current:
             current["ref"] = _derived_ref(control, aliases, current["ref"])
         if "observation" in current and "item_id" in current:
             raise ValueError(
                 f"inputs[{index}] 违反约束：同行原始读数用 observation，跨行引用用 item_id，不能同时填写。"
             )
+        if key := current.get("item_id"):
+            row = by_id.get(key)
+            if not row or row["state"] != "known":
+                raise ValueError(
+                    f"inputs[{index}].item_id={key} 须指向已登记的 known 行。"
+                )
+            adopted = next(
+                (t["calculation_id"] for t in row["trace"] if "calculation_id" in t),
+                None,
+            )
+            if "calculation_id" in current and current["calculation_id"] != adopted:
+                raise ValueError(
+                    f"inputs[{index}] 引用行未采用此计算回执。只传 name 和 item_id 即可。"
+                )
+            if adopted:
+                current["calculation_id"] = adopted
+            else:
+                current.setdefault("quantity", row["quantity"])
+                current.setdefault("unit", row["unit"])
+        if receipt := current.get("calculation_id"):
+            if not can_read:
+                raise PermissionError("当前角色无权限。")
+            value, unit = _read(
+                calculations.directory(control.project, control.spec["run_id"]), receipt
+            )
+            if (
+                current.setdefault("quantity", _quantity(value)) != _quantity(value)
+                or current.setdefault("unit", unit) != unit
+            ):
+                raise ValueError(
+                    f"inputs[{index}] 数量或单位与回执不符，只需引用编号。"
+                )
+            variables[name] = value
+        else:
+            variables[name] = _number(current["quantity"])
         resolved.append(current)
-    return resolved
+    return resolved, variables
 
 
-def _check_formula(formula, inputs, quantity):
-    variables = {}
-    for item in inputs:
-        try:
-            variables[item["name"]] = _number(item["quantity"])
-        except CalculationError as exc:
-            raise ValueError(f"inputs 违反约束：{exc}") from exc
+def _check_formula(formula, variables, quantity):
     try:
         value, named = _evaluate(formula.strip(), variables)
-        if inputs and not named:
+        if variables and not named:
             raise ValueError("formula 未使用 inputs，请用变量名列式。")
-        expected = _quantity(value)
+        expected = _precision(value, None)["quantity"]
     except ZeroDivisionError:
         raise ValueError("formula 违反约束：分母为零，请检查输入值。") from None
     except CalculationError as exc:
         raise ValueError(f"formula 违反约束：{exc}") from exc
-    if quantity != expected:
-        raise ValueError("quantity 违反约束：与公式及 inputs 的计算结果不一致。")
+    if quantity is not None and quantity != expected:
+        raise ValueError(
+            f"quantity 与公式结果 {expected} 不一致，请核对公式和输入，结果可省略。"
+        )
+    return expected
 
 
-def _prepare_derived_row(control, aliases, entry, *, role):
+def _prepare_derived_row(control, aliases, entry, rows, *, role):
     plan = _plan(control)
-    inputs = _resolved_inputs(control, aliases, entry)
-    _check_formula(entry["formula"], inputs, entry["quantity"])
+    inputs, variables = _resolved_inputs(control, aliases, entry, rows)
+    formula = entry["formula"].strip().removeprefix("=").strip()
+    quantity = _check_formula(formula, variables, entry.get("quantity"))
+    if "ref" in entry:
+        ref = _derived_ref(control, aliases, entry["ref"])
+    elif all(
+        i.get("ref") or i.get("item_id") or i.get("calculation_id") for i in inputs
+    ):
+        # The inputs identify all operands, without asserting a source for a computed total.
+        first = inputs[0]
+        ref = (
+            first.get("ref")
+            or first.get("calculation_id")
+            or f"item:{first['item_id']}"
+        )
+    else:
+        raise ValueError(
+            "缺少推算依据。请填写 ref 或为每个输入提供原件或已登记的引用。"
+        )
     row = {
         "id": entry["id"],
         "role": role,
@@ -627,7 +720,7 @@ def _prepare_derived_row(control, aliases, entry, *, role):
         "process": entry["process"],
         "kind": entry["kind"],
         "scenario": _scenario(entry, plan),
-        "quantity": entry["quantity"],
+        "quantity": quantity,
         "unit": entry["unit"],
         "state": "known",
         "trace": [
@@ -635,8 +728,8 @@ def _prepare_derived_row(control, aliases, entry, *, role):
                 origin="derived",
                 actor=control.actor,
                 fields=["quantity"],
-                ref=_derived_ref(control, aliases, entry["ref"]),
-                formula=entry["formula"],
+                ref=ref,
+                formula=formula,
                 inputs=inputs,
             )
         ],
@@ -666,7 +759,12 @@ def _append_rows(control, rows, new_rows):
         submitted.append(row)
         if key in existing:
             if row != existing[key]:
-                _row_error(index, key, "id 违反约束：该行已存在且内容不同。")
+                hint = (
+                    "已登记的行可按 ID 分组，勿重复提交原值。"
+                    if row["role"] in {"total", "component"}
+                    else ""
+                )
+                _row_error(index, key, "id 违反约束：该行已存在且内容不同。" + hint)
             continue
         if any(dict(r, id=key) == row for r in rows):
             _row_error(index, key, "违反约束：与已登记读数重复。")
@@ -675,19 +773,23 @@ def _append_rows(control, rows, new_rows):
     return patch, submitted
 
 
-def _locate_issue(path, rows, submitted):
+def _locate_issue(path, rows, submitted, *, grouped=False):
     match = re.match(r"/data/items/(\d+)", path)
     if not match:
-        return path
+        return path, None
     index = int(match[1])
-    pool = rows if index < len(rows) else submitted
-    if index >= len(pool):
-        return path
-    item_id = pool[index]["id"]
-    submitted_ids = [row["id"] for row in submitted]
+    if index >= len(rows):
+        return path, None
+    row = rows[index]
+    item_id = row["id"]
+    submitted_ids = [item["id"] for item in submitted]
     if item_id in submitted_ids:
-        return f"rows[{submitted_ids.index(item_id)}] (id={item_id})" + path[match.end() :]
-    return f"id={item_id}" + path[match.end() :]
+        pos = submitted_ids.index(item_id)
+        label = f"rows[{pos}]"
+        if grouped:
+            label = "total" if pos == 0 else f"components[{pos - 1}]"
+        return f"{label} (id={item_id})" + path[match.end() :], row
+    return f"id={item_id}" + path[match.end() :], row
 
 
 def _check_draft(control, doc, rows, submitted, *, receipts=False):
@@ -706,38 +808,65 @@ def _check_draft(control, doc, rows, submitted, *, receipts=False):
                 records,
                 foreground=True,
             )
+    checked_rows = rows
     if not issues:
+        # Literal evidence paths index this batch, while validate and collect
+        # index the whole draft. Resolve each path against its own document.
+        checked_rows = submitted or rows
         issues = cell_evidence.check_cells(
             control.project,
-            dict(type="foreground@5", data={"items": submitted or rows}),
+            dict(type="foreground@5", data={"items": checked_rows}),
             control.spec["metadata"],
             strict_lines=True,
         )
     if issues:
         problem = issues[0]
-        path = _locate_issue(problem["path"], rows, submitted)
-        raise ValueError(f"{path} {problem['message']}")
+        grouped = (
+            submitted is not rows
+            and len(submitted) > 1
+            and submitted[0]["role"] == "total"
+        )
+        path, bad = _locate_issue(
+            problem["path"], checked_rows, submitted, grouped=grouped
+        )
+        hint = ""
+        if bad and problem["code"] in {"text_evidence", "cell_evidence"}:
+            if bad["state"] == "unknown" and "selection" not in bad:
+                hint = "missing 只填原文标记，解释另写 reason。"
+            elif bad["role"] == "total":
+                hint = "原件未列合计时，用输入与公式或回执登记推算，再按 ID 分组。"
+        raise ValueError(f"{path} {problem['message']}{hint}")
 
 
 def _commit(control, patch, *, item_id=None, remove_id=None):
+    unchanged = {
+        "ok": True,
+        "revision": control.revision,
+        "unchanged": True,
+        "message": "内容已保存，无需重复写入。",
+    }
     if not patch:
-        return {"ok": True, "revision": control.revision}
+        return unchanged
     updated = control.project.edit(
         control.spec["key"],
         control.spec["owner"],
         control.revision,
         patch,
         control.actor,
+        skip_unchanged=True,
         edit_schema=control.spec["schema"],
         item_id=item_id,
         remove_id=remove_id,
     )
+    if updated["revision"] == control.revision:
+        return unchanged
     control.revision = updated["revision"]
     return {"ok": True, "revision": control.revision}
 
 
-def _add_prepared(control, prepared, *, receipts=False):
-    current = _require_revision(control)
+def _add_prepared(control, prepared, *, receipts=False, current=None):
+    if current is None:
+        current = _require_revision(control)
     doc = current["data"]
     rows = list(doc["data"]["items"])
     patch, submitted = _append_rows(control, rows, prepared)
@@ -789,7 +918,9 @@ def _set_summary(control, args):
         "coverage": coverage,
         "gaps": gaps,
     }
-    patch = schema_fields.plan_edit(control.spec["schema"], current["data"], {"fields": fields})
+    patch = schema_fields.plan_edit(
+        control.spec["schema"], current["data"], {"fields": fields}
+    )
     return _commit(control, patch)
 
 
@@ -802,7 +933,9 @@ def _declare_no_data(control, args):
         "evidence": args["evidence"],
         "gaps": args["gaps"],
     }
-    patch = schema_fields.plan_edit(control.spec["schema"], current["data"], {"fields": fields})
+    patch = schema_fields.plan_edit(
+        control.spec["schema"], current["data"], {"fields": fields}
+    )
     return _commit(control, patch)
 
 
@@ -836,6 +969,10 @@ def _add_grouped(control, name, args):
         raise ValueError(f"total (id={total.get('id')}) {exc}") from exc
     parent["map_as"] = total["map_as"]
     if name == "add_grouped_subtotal":
+        if total["parent_id"] == parent["id"]:
+            raise ValueError(
+                "total.parent_id 不能指向自身。无上级时按独立汇总登记，计算值按推算登记。"
+            )
         parent["parent_id"] = total["parent_id"]
     prepared = [parent]
     for index, entry in enumerate(components):
@@ -856,16 +993,13 @@ def _group_items(control, args):
     total = by_id.get(total_id)
     if not total:
         raise ValueError(f"total_id 违反约束：清单中没有 id={total_id}。")
-    if total["role"] not in ("flow", "total"):
-        raise ValueError(f"total_id (id={total_id}) 违反约束：只能把 flow 或 total 标为汇总。")
+    if total["role"] not in ("flow", "component", "total"):
+        raise ValueError(f"total_id (id={total_id}) 违反约束：只有清单流能标为汇总。")
     total["role"] = "total"
     total["map_as"] = args["map_as"]
-    total.pop("parent_id", None)
     patch = []
     index = {row["id"]: i for i, row in enumerate(rows)}
-    patch.append(
-        dict(op="replace", path=f"/data/items/{index[total_id]}", value=total)
-    )
+    patch.append(dict(op="replace", path=f"/data/items/{index[total_id]}", value=total))
     for component_id in args["component_ids"]:
         child = by_id.get(component_id)
         if not child:
@@ -901,16 +1035,22 @@ def _adopt(control, name, args):
 
 
 def _add_derived(control, name, args):
-    _require_revision(control)
+    current = _require_revision(control)
     aliases = _aliases(control)
     role = {
         "add_derived_flow": "flow",
         "add_derived_observation": "observation",
         "add_derived_parameter": "parameter",
     }[name]
-    row = _prepare_derived_row(control, aliases, args, role=role)
-    receipts = any(item.get("calculation_id") for item in args["inputs"])
-    return _add_prepared(control, [row], receipts=receipts)
+    try:
+        row = _prepare_derived_row(
+            control, aliases, args, current["data"]["data"]["items"], role=role
+        )
+    except PermissionError:
+        return control.denied()
+    receipts = any(item.get("calculation_id") for item in row["trace"][0]["inputs"])
+    reply = _add_prepared(control, [row], receipts=receipts, current=current)
+    return dict(reply, quantity=row["quantity"], unit=row["unit"])
 
 
 def _correct_item(control, args):
@@ -924,7 +1064,9 @@ def _correct_item(control, args):
     row = deepcopy(rows[index])
     new = None
     if "selected" not in args:
-        new = _source(control, aliases, args["ref"], "quantity", args["value"], row["unit"])
+        new = _source(
+            control, aliases, args["ref"], "quantity", args["value"], row["unit"]
+        )
     foreground_selection.choose(row, args, new, control.spec["metadata"])
     patch = [dict(op="replace", path=f"/data/items/{index}", value=row)]
     updated_rows = [*rows[:index], row, *rows[index + 1 :]]
@@ -940,16 +1082,16 @@ def _remove_item(control, args):
     current = _require_revision(control)
     item_id = args["item_id"]
     metadata = control.spec["metadata"]
-    if item_id in foreground_selection.user_choices(metadata) or item_id in metadata.get("selection_sources", {}):
+    if item_id in foreground_selection.user_choices(
+        metadata
+    ) or item_id in metadata.get("selection_sources", {}):
         raise ValueError("请保留父版的候选读数，通过 selected 改选。")
     rows = current["data"]["data"]["items"]
     if not any(row["id"] == item_id for row in rows):
         raise ValueError(f"item_id 违反约束：清单中没有 id={item_id}。")
     for row in rows:
         if row.get("parent_id") == item_id:
-            raise ValueError(
-                f"item_id (id={item_id}) 违反约束：仍有分项指向该行。"
-            )
+            raise ValueError(f"item_id (id={item_id}) 违反约束：仍有分项指向该行。")
         for trace in row.get("trace", []):
             for item in trace.get("inputs", []):
                 if item.get("item_id") == item_id:

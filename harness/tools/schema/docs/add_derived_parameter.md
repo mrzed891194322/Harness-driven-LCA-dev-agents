@@ -8,4 +8,4 @@
 
 计划指定情景时补 `scenario`。已有计算回执时改用 `schema.adopt_calculated_parameter`。
 
-每个输入变量都须在公式里使用。输入的 `ref` 可直接写 `S1#L3`，工具保存完整资料编号。
+结果 `quantity` 可省略，由工具按公式计算。每个输入变量都须入式。已有行只填 `name` 和 `item_id`，未入稿的中间回执填 `name` 和本轮有权读取的 `calculation_id`。直接输入给 `name`、`quantity`、`unit`，原件定位可写 `S1#L3`。每个输入都已注明依据时，推算行本身可省略 `ref`。

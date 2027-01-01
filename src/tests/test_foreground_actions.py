@@ -1,7 +1,5 @@
 """Narrow foreground editor actions: required fields, locators, rollback, grants."""
 
-import hashlib
-from copy import deepcopy
 from io import BytesIO
 
 import pytest
@@ -9,7 +7,7 @@ from openpyxl import Workbook
 from pypdf import PdfWriter
 
 from backend.lca.contracts import initial_draft
-from backend.lca.control import Control, descriptors
+from backend.lca.control import descriptors
 from backend.lca.definitions import Catalog, validate
 from backend.lca.storage import atomic_json
 from tests.test_foreground_items import editor as legacy_editor
@@ -117,7 +115,8 @@ def test_narrow_actions_have_unconditional_required_fields_and_single_rows_shape
         if name != "add_grouped_flows":
             assert schema["required"] == ["rows"]
             row = schema["properties"]["rows"]["items"]
-            assert set(row["required"]) == set(row["properties"])
+            optional = {"reason"} if name == "add_missing" else set()
+            assert set(row["properties"]) - set(row["required"]) == optional
             assert "calculation_id" not in row["properties"]
             assert "correction" not in row["properties"]
             for key in ("id", "flow", "process", "kind"):
@@ -147,14 +146,14 @@ def test_narrow_actions_have_unconditional_required_fields_and_single_rows_shape
         "add_derived_parameter",
     ):
         schema = c.tools[name]["inputSchema"]
-        assert set(schema["required"]) == set(schema["properties"])
+        assert set(schema["properties"]) - set(schema["required"]) == {"ref", "quantity"}
         assert schema["additionalProperties"] is False
         assert "calculation_id" not in schema["properties"]
         for key in ("id", "flow", "process", "kind", "formula", "inputs"):
             assert key in schema["required"]
         item = schema["properties"]["inputs"]["items"]
         assert item["additionalProperties"] is False
-        assert set(item["required"]) == {"name", "quantity", "unit"}
+        assert set(item["required"]) == {"name"}
         assert {"ref", "observation", "item_id", "calculation_id"} <= set(
             item["properties"]
         )
@@ -545,3 +544,200 @@ def test_manual_derived_rejects_invalid_formula_inputs_and_keeps_revision(tmp_pa
     assert c.call("edit", changes=[{"op": "replace", "path": "", "value": {}}])[
         "code"
     ] == "permission_denied"
+
+
+def test_batch_errors_use_the_correct_document_and_preserve_the_draft(tmp_path):
+    c = narrow_editor(tmp_path)
+    ok(c, "read")
+    ok(
+        c,
+        "add_flows",
+        rows=[flow_row(), flow_row(id="b", flow="B", ref="S1#L3", value=2)],
+    )
+    before = ok(c, "read")
+    for unit, value in [("kg", 99), ("kg/day", 5)]:
+        # Missing literal (batch index) and invalid unit (full draft index).
+        bad = c.call(
+            "add_flows", rows=[flow_row(id="new", ref="S1#L1", value=value, unit=unit)]
+        )
+        assert not bad["ok"] and "rows[0] (id=new)" in bad["error"], bad
+        assert ok(c, "read") == before
+
+    group = c.call(
+        "add_grouped_flows",
+        total=flow_row(id="all", ref="S1#L1", value=100, map_as="total"),
+        components=[flow_row(id="part", flow="part")],
+    )
+    assert not group["ok"] and "total (id=all)" in group["error"]
+    assert "推算" in group["error"]
+    assert ok(c, "read") == before
+
+
+@pytest.mark.parametrize(
+    "action", ["add_missing", "add_missing_observations", "add_missing_parameters"]
+)
+def test_missing_marker_keeps_reason_separate_and_rejects_false_dashes(
+    tmp_path, action
+):
+    c = narrow_editor(tmp_path, b"A-1 | -2 | kg\nB | - | kg\nC | [absent] | kg\n")
+    ok(c, "read")
+    entry = flow_row(missing="-", reason="no measured quantity")
+    del entry["value"], entry["unit"]
+    if action != "add_missing":
+        entry["basis"] = "shift"
+    if action == "add_missing_parameters":
+        del entry["exchange"]
+    ok(c, action, rows=[entry])
+    row = ok(c, "read")["data"]["data"]["items"][0]
+    assert row["state"] == "unknown" and row["quantity"] is None
+    assert row["trace"][0]["raw"] == {"value": "-"}
+    assert row["trace"][1]["reason"] == row["reason"] == entry["reason"]
+    before = ok(c, "read")
+    for marker in ("-", "-2", "0", "no measured quantity"):
+        res = c.call(action, rows=[dict(entry, id="bad", ref="S1#L1", missing=marker)])
+        assert not res["ok"] and "(id=bad)" in res["error"], res
+        assert ok(c, "read") == before
+    ok(c, action, rows=[dict(entry, id="second", ref="S1#L3", missing="[absent]")])
+
+
+def test_same_summary_flows_and_groups_preserve_revision(tmp_path):
+    c = narrow_editor(tmp_path)
+    ok(c, "read")
+    for action, payload in [
+        (
+            "set_summary",
+            dict(
+                reference_flow=dict(name="batch", quantity=5, unit="kg"),
+                coverage="complete",
+                gaps=[],
+            ),
+        ),
+        (
+            "add_flows",
+            dict(rows=[flow_row(), flow_row(id="t", flow="all", ref="S1#L1", value=5)]),
+        ),
+        ("group_items", dict(total_id="t", component_ids=["a"], map_as="total")),
+    ]:
+        first = ok(c, action, **payload)
+        second = ok(c, action, **payload)
+        assert second["unchanged"] and second["revision"] == first["revision"]
+    changed = ok(c, "group_items", **dict(payload, map_as="components"))
+    assert changed["revision"] == second["revision"] + 1
+
+
+def test_derived_totals_from_known_ids_keep_parents_and_raw_evidence(tmp_path):
+    c = narrow_editor(tmp_path, b"plant 2 kg\nline 1250 g\nother 750 g\n")
+    ok(c, "read")
+    ok(
+        c,
+        "add_flows",
+        rows=[
+            flow_row(id="all", flow="plant", ref="S1#L1", value=2),
+            flow_row(value=1250, unit="g"),
+            flow_row(id="b", flow="B", ref="S1#L3", value=750, unit="g"),
+        ],
+    )
+    subtotal = dict(
+        id="section",
+        flow="section",
+        process="plant",
+        kind="material",
+        exchange="external_input",
+        unit="kg",
+        formula="=(a+b)/1000",
+        inputs=[dict(name="a", item_id="a"), dict(name="b", item_id="b")],
+    )
+    result = ok(c, "add_derived_flow", **subtotal)
+    assert result["quantity"] == 2 and result["unit"] == "kg"
+    ok(c, "group_items", total_id="all", component_ids=["section"], map_as="components")
+    ok(c, "group_items", total_id="section", component_ids=["a", "b"], map_as="total")
+    before = ok(c, "read")
+    data = before["data"]
+    rows = {r["id"]: r for r in data["data"]["items"]}
+    assert rows["section"]["parent_id"] == "all"
+    assert rows["section"]["trace"][0]["inputs"][0] == dict(
+        name="a", item_id="a", quantity=1250, unit="g"
+    )
+    assert rows["a"]["trace"][0]["raw"] == dict(value=1250, unit="g")
+    assert rows["a"]["parent_id"] == "section"
+    bad = c.call(
+        "group_items", total_id="section", component_ids=["all"], map_as="total"
+    )
+    assert not bad["ok"] and "循环" in bad["error"]
+    assert ok(c, "read") == before
+    ok(
+        c,
+        "set_summary",
+        reference_flow=dict(name="batch", quantity=2, unit="kg"),
+        coverage="complete",
+        gaps=[],
+    )
+    assert ok(c, "validate")["valid"]
+
+
+def test_short_inputs_reject_conflicts_and_require_evidence(tmp_path):
+    c = narrow_editor(tmp_path)
+    ok(c, "read")
+    ok(c, "add_flows", rows=[flow_row()])
+    before = ok(c, "read")
+    args = derived_flow()
+    del args["ref"], args["quantity"]
+    for operand in [
+        dict(item_id="missing"),
+        dict(item_id="a", unit="g"),
+        dict(item_id="a", quantity=120),
+        dict(item_id="a", calculation_id="calc_" + "a" * 24),
+        dict(quantity=3, unit="kg"),
+        dict(ref="S1#L3", quantity=3, unit="kg"),
+    ]:
+        result = c.call(
+            "add_derived_flow", **dict(args, inputs=[dict(name="x", **operand)])
+        )
+        assert not result["ok"], result
+        assert ok(c, "read") == before
+    ok(c, "add_derived_flow", **dict(args, inputs=[dict(name="x", item_id="a")]))
+
+
+def test_short_inputs_resolve_authorized_receipts_with_exact_precision(
+    tmp_path, monkeypatch
+):
+    from backend.lca import calculations
+
+    c = narrow_editor(tmp_path)
+    folder = calculations.directory(c.project, "trial")
+    folder.mkdir(parents=True)
+    monkeypatch.setenv("LCA_CALC_DIR", str(folder))
+    ok(c, "read")
+    rid = compute(expression="1/3", unit="kg")
+    ok(
+        c,
+        "adopt_calculated_flow",
+        id="third",
+        flow="third",
+        process="P",
+        kind="material",
+        exchange="external_input",
+        calculation_id=rid,
+    )
+    args = derived_flow(
+        id="whole", formula="x*3", inputs=[dict(name="x", item_id="third")]
+    )
+    del args["quantity"], args["ref"]
+    out = ok(c, "add_derived_flow", **args)
+    assert out["quantity"] == 1
+    row = ok(c, "read")["data"]["data"]["items"][-1]
+    assert row["trace"][0]["inputs"][0]["calculation_id"] == rid
+    before = ok(c, "read")
+    c.spec["agents"]["editor"]["controls"].remove("read_receipt")
+    (tmp_path / "denied").mkdir()
+    denied = make(c.project, c.spec, tmp_path / "denied", "editor")
+    ok(denied, "read")
+    assert "adopt_calculated_flow" not in denied.tools
+    assert (
+        "calculation_id"
+        not in denied.tools["add_derived_flow"]["inputSchema"]["properties"]["inputs"][
+            "items"
+        ]["properties"]
+    )
+    assert denied.call("add_derived_flow", **dict(args, id="other")) == denied.denied()
+    assert ok(denied, "read") == before
