@@ -60,10 +60,7 @@ DERIVED_ACTIONS = frozenset(
 )
 _TEXT = {"type": "string", "minLength": 1, "pattern": r"\S"}
 _EXCHANGE_HELP = (
-    "按本工序边界判断：本工序消耗的物料、水、能源（含接收处理的废料）记 *_input；"
-    "本工序产生的产品、副产品、废物及排放记 *_output；"
-    "厂内工序间流转区分提供方 internal_output 与接收方 internal_input。"
-    "计算方式不决定流向，无流向参数用 add_parameters。"
+    "按本工序边界判断：本工序消耗的物料、水、能源（含接收处理的废料）记 external_input；本工序产生的产品、副产品记 external_output，废物记 waste_output，排放记 emission_output；厂内工序间流转区分提供方 internal_output 与接收方 internal_input。计算方式不决定流向，无流向参数用 add_parameters。"
 )
 _REF_HELP = (
     "已绑定原件定位，如 S1#L3、S2#表名!B2、S3#word/document.xml#P2、"
@@ -137,7 +134,7 @@ def _input_schema():
         "type": "object",
         "required": ["name", "quantity", "unit"],
         "properties": {
-            "name": _TEXT,
+            "name": {**_TEXT, "description": "公式变量名用 a、x_1 等，不能含点号或中文。跨行原编号填 item_id。"},
             "quantity": {"type": "number"},
             "unit": _TEXT,
             "ref": {**_TEXT, "description": _REF_HELP},

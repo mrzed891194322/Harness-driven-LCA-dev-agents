@@ -56,24 +56,23 @@ def line_at(text: str, offset: int) -> int:
 
 
 def _line_page(text: str, offset: int, limit: int, **extra) -> dict:
-    """Keep text byte-for-byte reconstructible. Only label the visible fragment."""
+    """Prefix each fragment line with its physical line number; offsets stay original."""
     first = line_at(text, offset)
     while True:
         result = page(text, offset, limit, **extra)
         part = result["text"]
         if not part:
             return result
-        # The first fragment may start midway through a line. Offset 0 points
-        # to that fragment. All later positions begin a new physical line.
+        # A continued page may start midway through a line; label it with that line.
         starts = [0] + [
             m.end() for m in re.finditer(r"\r\n?|\n", part) if m.end() < len(part)
         ]
-        result.update(
-            line_start=first, line_end=first + len(starts) - 1, line_offsets=starts
+        ends = [*starts[1:], len(part)]
+        result["text"] = "".join(
+            f"L{n}: {part[a:b]}" for n, (a, b) in enumerate(zip(starts, ends), first)
         )
         if fits(result):
             return result
-        # A page of short lines may have more index bytes than content.
         limit = len(part) // 2
         if not limit:
             raise ValueError("元数据过长，请精简名称或备注。")

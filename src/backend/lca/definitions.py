@@ -27,7 +27,8 @@ class Definition(BaseModel):
 
 class AgentFile(Definition):
     task: str = Field(min_length=1)
-    contacts: list[str] = []
+    # A plain list of roles, or {role: short collaboration note}.
+    contacts: list[str] | dict[str, str] = []
     tools: list[str]
     model: str = ""
 
@@ -149,10 +150,29 @@ _CONTROLS = frozenset(
     adopt_calculated_flow adopt_calculated_observation adopt_calculated_parameter
     add_derived_flow add_derived_observation add_derived_parameter
     correct_item remove_item
-    help shared_read shared_write send deliver pause
+    help shared_read shared_write send deliver pause check_next
     map_record map_candidates map_select map_defer map_summary build_model
 """.split()
 )
+
+
+def contact_names(contacts) -> list[str]:
+    """Role names from either contacts form, keeping the declared order."""
+    if isinstance(contacts, dict):
+        return list(contacts)
+    return list(contacts or [])
+
+
+def format_contacts(contacts, grouped: bool = False) -> str:
+    """One rendering of contacts, shared by the opening prompt and check_next."""
+    notes = contacts if isinstance(contacts, dict) else {}
+    parts = []
+    for name in contact_names(contacts):
+        note = notes.get(name)
+        parts.append(f"{name}：{note.strip()}" if isinstance(note, str) and note.strip() else name)
+    if grouped:
+        return "协作约定\n" + "\n".join("- " + part for part in parts)
+    return "可联系：" + ", ".join(parts)
 
 
 _READ_GRANTS = {

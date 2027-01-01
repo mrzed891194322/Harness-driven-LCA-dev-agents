@@ -42,13 +42,17 @@ def test_line_indices_survive_midline_and_split_crlf_pages(tmp_path, encoding):
     breaks = [m.end() for m in re.finditer(r"\r\n?|\n", text)]
     for offset in range(len(text)):
         page = read_source(source, offset=offset, limit=5)
-        assert page["text"] == text[offset : offset + 5]
-        expected = [0] + [
-            b - offset for b in breaks if offset < b < min(offset + 5, len(text))
+        part = text[offset : offset + 5]
+        first = 1 + sum(b <= offset for b in breaks)
+        starts = [0] + [
+            b - offset for b in breaks if offset < b < offset + len(part)
         ]
-        assert page["line_start"] == 1 + sum(b <= offset for b in breaks)
-        assert page["line_end"] == page["line_start"] + len(expected) - 1
-        assert page["line_offsets"] == expected
+        assert page["text"] == "".join(
+            f"L{n}: {part[a:b]}"
+            for n, (a, b) in enumerate(
+                zip(starts, [*starts[1:], len(part)]), first
+            )
+        )
 
 
 @pytest.mark.parametrize("pattern", ["a\n", "甲🌲", "线\r\n序号\rB\t\n"])
@@ -60,13 +64,17 @@ def test_index_and_original_fit_same_packet(tmp_path, pattern):
     while True:
         page = read_source(source, idx, limit=64000)
         assert fits(page)
-        assert page["line_start"] == 1 + len(re.findall(r"\r\n?|\n", text[:idx])) - int(
+        first = 1 + len(re.findall(r"\r\n?|\n", text[:idx])) - int(
             text[max(0, idx - 1) : idx + 1] == "\r\n"
         )
-        pages.append(page["text"])
-        idx = page["next_offset"]
-        if idx is None:
+        assert page["text"].startswith(f"L{first}: ")
+        restored = re.sub(r"(^|[\r\n])L[0-9]+: ", r"\1", page["text"])
+        pages.append(restored)
+        idx += len(restored)
+        assert len(restored) > 0
+        if page["next_offset"] is None:
             break
+        assert page["next_offset"] == idx
     assert "".join(pages) == text
 
 

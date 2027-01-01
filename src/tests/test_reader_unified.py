@@ -109,8 +109,8 @@ def test_unified_stdio_one_tool_text_office_pdf_and_old_names_hidden(tmp_path):
 
             text = await read("S1", limit=5)
             rest = await read("evidence-1", offset=text["next_offset"])
-            assert text["text"] + rest["text"] == TEXT
-            assert rest["line_start"] == 2
+            assert text["text"] == "L1: " + TEXT[:5]
+            assert rest["text"] == "L2: " + TEXT[5:]
             for source, fmt, marker in [
                 ("S2", "docx", "[word/document.xml#P1] 处理量 7 kg"),
                 ("S3", "xlsx", "[原表!C4] 14"),
@@ -164,7 +164,7 @@ def test_restricted_role_keeps_text_but_cannot_read_pdf(tmp_path, monkeypatch):
     assert not {"page", "query", "region", "render"}.intersection(
         tool.input_schema["properties"]
     )
-    assert payload(reader.read_material(spec, tool, dict(source="S1")))["text"] == TEXT
+    assert payload(reader.read_material(spec, tool, dict(source="S1")))["text"] == "L1: " + TEXT[:5] + "L2: " + TEXT[5:]
     denied = payload(reader.read_material(spec, tool, dict(source="S2")), ok=False)
     assert denied["code"] == "permission_denied" and "tips" not in denied
     for args in [dict(query="kWh"), dict(render=True), dict(page=1)]:

@@ -35,11 +35,23 @@ def _candidate(client, flow, prefer_units):
 
 
 def prepare_system(
-    client, root, ref, category, *, processes=(), flows=(), prefer_units=True
+    client,
+    root,
+    ref,
+    category,
+    *,
+    processes=(),
+    flows=(),
+    prefer_units=True,
+    allow_server_linking=False,
 ):
     """Traverse by process ID, including cycles, retaining only refs and links."""
     category = locked_category(category)
     deadline = monotonic() + product_system_read_sec()
+    can_server_link = allow_server_linking and callable(
+        getattr(client, "create_categorized_product_system", None)
+    )
+    needs_server_linking = False
 
     def remaining():
         seconds = deadline - monotonic()
@@ -57,6 +69,7 @@ def prepare_system(
     supplied = set()
     while pending:
         pid = pending.popleft()
+        is_foreground = pid in local
         with ipc_read_cap_scope(remaining()):
             process = local.get(pid) or client.get(o.Process, pid)
         if not process or process.id != pid:
@@ -85,6 +98,9 @@ def prepare_system(
             if ex.internal_id is None or ex.internal_id in seen:
                 raise ValueError(f"过程 {pid} 交换内部编号缺失或重复。")
             seen.add(ex.internal_id)
+            if not is_foreground and can_server_link:
+                needs_server_linking = True
+                continue
             provider = ex.default_provider
             if not provider:
                 if flow.id not in providers:
@@ -108,6 +124,8 @@ def prepare_system(
         if (link.provider.id, link.flow.id) not in supplied:
             raise ValueError(f"供方 {link.provider.id} 与流 {link.flow.id} 不符。")
     remaining()
+    if needs_server_linking:
+        return None
     return o.ProductSystem(
         id=str(uuid4()),
         version="01.00.000",

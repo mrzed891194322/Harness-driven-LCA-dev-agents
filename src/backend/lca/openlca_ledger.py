@@ -39,7 +39,6 @@ def _entry(project_id: str, run_id: str, log: dict) -> dict:
             # Older IPC assigned the product system's ID after submission.
             if pending[-1] != item and not (
                 kind == "ProductSystem"
-                and not log.get("project_id")
                 and pending[-1] == dict(item, id=None)
             ):
                 continue

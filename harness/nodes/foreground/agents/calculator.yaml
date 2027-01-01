@@ -5,4 +5,4 @@ tools:
   reader: [read, pdf]
   schema: [read, receipt, inspect, validate, edit]
   calculation: [evaluate, convert]
-  workflow: [help, shared_read, shared_write, send, pause]
+  workflow: [help, shared_read, shared_write, send]

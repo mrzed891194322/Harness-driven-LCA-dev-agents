@@ -41,7 +41,7 @@ def test_identical_raw_inputs_across_nodes(root, workflow, fields):
         assert not (work / "inputs").exists()
         assert not (work / "history").exists()
         for i, (sid, content) in enumerate(zip(ids, files, strict=True), 1):
-            assert call("read", source=f"S{i}")["text"].encode() == content
+            assert call("read", source=f"S{i}")["text"].encode() == b"L1: " + content
             assert (work / "sources" / sid / "raw").read_bytes() == content
         assert call("pause", reason="核对范围")["ok"]
 

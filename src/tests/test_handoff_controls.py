@@ -77,6 +77,7 @@ def test_send_requires_explicit_temp_file_for_long_text(roles):
     assert not e.call("deliver")["ok"]
     assert not e.call("edit", path="", fields={"gaps": ["unknown"]})["ok"]
     message = "核" * 4001
+    s.call("check_next")
     for target in ("editor", "restricted"):
         assert s.call("send", to=target, message=message) == {
             "ok": False,

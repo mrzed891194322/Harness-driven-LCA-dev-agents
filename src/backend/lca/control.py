@@ -21,6 +21,7 @@ from . import (
     tool_help,
 )
 from .pages import document, encode, fits
+from .definitions import contact_names, format_contacts
 from .storage import REVIEW_WARNING, Project, atomic_json, load_json, safe_id
 
 
@@ -208,6 +209,17 @@ def _named_draft(spec, grants, aliases):
     )
 
 
+EXIT_ACTIONS = ("send", "deliver", "pause")
+
+
+def needs_check_next(spec: dict, actor: str, tools) -> bool:
+    """Only roles with declared contacts and an exit action take the light check."""
+    role = spec["agents"][actor]
+    return bool(contact_names(role.get("contacts"))) and any(
+        k in tools for k in EXIT_ACTIONS
+    )
+
+
 def descriptors(spec: dict, actor: str) -> dict:
     """One declaration for Pi permission policy, MCP discovery and tool enforcement."""
     role = spec["agents"][actor]
@@ -263,7 +275,7 @@ def descriptors(spec: dict, actor: str) -> dict:
         ),
         "validate": ("检查当前稿格式和引用，不交卷。", _object()),
         "pause": (
-            "说明缺少的资料或阻塞原因，暂停并保留工作稿。",
+            "暂停整个运行，请研究者介入。不要用来等待同伴回复。资料缺口记入 gaps。",
             {**_object(reason=_MESSAGE), "required": ["reason"]},
         ),
     }
@@ -278,7 +290,7 @@ def descriptors(spec: dict, actor: str) -> dict:
             tools["read"] = ("指定一个已授权读取目标。", tools["read"][1])
     if allowed("review", role.get("review")):
         tools["review"] = (
-            "登记所读版本的复核结论和依据，省略 item_ids 时针对整稿。",
+            "登记所读版本的复核结论和依据，不发送消息。verdict 选 checked、disputed 或 uncertain。省略 item_ids 表示整稿。",
             {
                 **_object(
                     verdict=_choice(["checked", "disputed", "uncertain"]),
@@ -394,10 +406,10 @@ def descriptors(spec: dict, actor: str) -> dict:
         )
     if role.get("contacts"):
         tools["send"] = (
-            "发送不超过 4000 字符的消息并结束本回合。",
+            "向联系人发消息，对方回复后会交还你继续（不超过 4000 字符）。",
             {
                 **_object(
-                    to={"type": "string", "enum": role["contacts"]},
+                    to={"type": "string", "enum": contact_names(role["contacts"])},
                     message={"type": "string", "minLength": 2},
                 ),
                 "required": ["to", "message"],
@@ -405,7 +417,7 @@ def descriptors(spec: dict, actor: str) -> dict:
         )
     if actor == spec["delivery"]["by"]:
         tools["deliver"] = (
-            "提交已核对的主稿。复核后改稿可再送审，若直接提交则说明 unreviewed_reason。",
+            "提交已核对的主稿。",
             _object(unreviewed_reason=_MESSAGE),
         )
     result = {
@@ -413,6 +425,16 @@ def descriptors(spec: dict, actor: str) -> dict:
         for k, (desc, schema) in tools.items()
         if k == "read" or allowed(k) or (k == "edit" and legacy_foreground_edit)
     }
+    if needs_check_next(spec, actor, result):
+        prefix = "workflow." if role.get("grouped") else ""
+        exits = "、".join(prefix + k for k in EXIT_ACTIONS if k in result)
+        result["check_next"] = {
+            "name": "check_next",
+            "description": (
+                f"查看协作约定。调用 {exits} 前先查一次，之后改稿需重查。不判断稿件能否交卷。"
+            ),
+            "inputSchema": _object(),
+        }
     if allowed("help", False) and role.get("grouped"):
         index = tool_help.catalog(role, result)
         if index:
@@ -442,6 +464,7 @@ class Control:
         self.tools = descriptors(spec, actor)
         self.revision: int | None = None
         self.implicit_read = False
+        self.checked_revision: int | None = None
 
     def validate(
         self,
@@ -550,6 +573,7 @@ class Control:
         return {"ok": False, "code": "permission_denied", "error": "当前角色无权限。"}
 
     def call(self, name: str, /, **args) -> dict:
+        io_error = False
         if self.submission.exists() or (self.turn / "closed").exists():
             return {"ok": False, "error": "当前回合已结束。"}
         try:
@@ -652,6 +676,20 @@ class Control:
             result = {"ok": False, "error": str(exc)[:750]}
             if isinstance(exc, mapping_actions.InvalidArguments):
                 result["code"] = "invalid_arguments"
+            io_error = isinstance(exc, OSError)
+        from .foreground_actions import ACTIONS as FOREGROUND_ACTIONS
+
+        if (
+            name in FOREGROUND_ACTIONS
+            and result.get("ok") is False
+            and isinstance(result.get("error"), str)
+        ):
+            error = result["error"]
+            if not error.startswith(("本次未写入任何行。", "写入失败。")):
+                error = ("写入失败。" if io_error else "本次未写入任何行。") + error
+            if not error.endswith("修正后重试。"):
+                error += "修正后重试。"
+            result = {**result, "error": error}
         if "help" in self.tools and result.get("code") != "permission_denied":
             if name == "validate" and result.get("valid") is False:
                 result["help"] = {"tool": "schema", "topic": "validate"}
@@ -690,6 +728,16 @@ class Control:
                     json.dumps({"tool": name, **result}, ensure_ascii=False) + "\n"
                 )
         return result
+
+    def _check_next(self) -> dict:
+        role = self.spec["agents"][self.actor]
+        self.checked_revision = self.project.read(self.spec["key"])["revision"]
+        return {
+            "ok": True,
+            "contacts": format_contacts(
+                role.get("contacts"), grouped=bool(role.get("grouped"))
+            ),
+        }
 
     def _read(self, args: dict) -> dict:
         if "source" in args and args["source"] == self.spec["key"]:
@@ -785,6 +833,27 @@ class Control:
 
     def _invoke(self, name: str, args: dict) -> dict:
         key, owner = self.spec["key"], self.spec["owner"]
+        if name == "check_next":
+            return self._check_next()
+        if name in EXIT_ACTIONS and needs_check_next(self.spec, self.actor, self.tools):
+            current = self.project.read(key)["revision"]
+            if self.checked_revision != current:
+                tool = (
+                    "workflow.check_next"
+                    if self.spec["agents"][self.actor].get("grouped")
+                    else "check_next"
+                )
+                stale = self.checked_revision is not None
+                return {
+                    "ok": False,
+                    "code": "check_next_required",
+                    "error": (
+                        f"主稿在上次 {tool} 之后已改动（修订 {self.checked_revision} → {current}），"
+                        if stale
+                        else ""
+                    )
+                    + f"请先调用 {tool} 确认协作约定，再决定 {name}。",
+                }
         if name == "help":
             index = tool_help.catalog(self.spec["agents"][self.actor], self.tools)
             return tool_help.read(index, **args) or self.denied()

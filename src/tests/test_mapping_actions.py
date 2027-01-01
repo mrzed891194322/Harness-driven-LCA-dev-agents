@@ -108,6 +108,8 @@ def make(project, spec, tmp, actor):
 
 
 def ok(c, operation, /, **kw):
+    if operation in ("send", "deliver", "pause") and "check_next" in c.tools:
+        c.call("check_next")
     result = c.call(operation, **kw)
     assert result["ok"], result
     return result

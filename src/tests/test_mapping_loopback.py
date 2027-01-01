@@ -160,6 +160,7 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
                 observations=[dict(source="S1", line=1, value=3750, unit="g")],
             ),
         ),
+        ("check_next", {}),
         ("send", dict(to="search", message="check the supplier")),
         ("read", {}),
         ("read", dict(provider_receipt_id=RECEIPT)),
@@ -168,7 +169,7 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
             dict(id="ink", alternatives=[dict(receipt=RECEIPT, reason="ink supplier")]),
         ),
     ]
-    handoff = len(calls)
+    handoff = len(calls) + (1 if long_return else 0)
     if long_return:
         comparison = "comparisons " * 420 + "full ending"
 
@@ -176,14 +177,20 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
             return re.search(r"note_[0-9a-f]{24}", str(content))[0]
 
         calls += [
+            ("check_next", {}),
             ("deliver", {}),
+            ("check_next", {}),
             ("send", dict(to="editor", message=comparison)),
+            ("check_next", {}),
             ("shared_write", dict(name="comparison.txt", text=comparison)),
             ("send", lambda saved: dict(to="editor", message=note_id(saved))),
             ("shared_read", lambda prompt: dict(note_id=note_id(prompt))),
         ]
     else:
-        calls.append(("send", dict(to="editor", message="ink candidate " + RECEIPT)))
+        calls += [
+            ("check_next", {}),
+            ("send", dict(to="editor", message="ink candidate " + RECEIPT)),
+        ]
     calls += [
         ("read", {}),
         (
@@ -199,6 +206,7 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
             ),
         ),
         ("map_summary", dict(database_status="available")),
+        ("check_next", {}),
         ("deliver", {}),
     ]
     requests = []
@@ -232,21 +240,21 @@ def test_mapping_proposal_and_unit_conversion(tmp_path, monkeypatch, long_return
     assert len(requests) == len(calls)
     assert [e["tool"] for e in results] == [CONTROL + op for op, _ in calls]
     failures = [i for i, e in enumerate(results) if not e["ok"]]
-    assert failures == ([handoff, handoff + 1] if long_return else [])
+    assert failures == ([handoff, handoff + 2] if long_return else [])
     if long_return:
         assert "当前角色无权限。" == requests[handoff + 1]["messages"][-1]["content"]
         assert (
             "消息超过 4000 字符，请将正文写入临时文件，send 只发文件编号。"
-            == requests[handoff + 2]["messages"][-1]["content"]
+            == requests[handoff + 3]["messages"][-1]["content"]
         )
-        saved, sent, read = results[handoff + 2 : handoff + 5]
+        saved, sent, read = results[handoff + 4 : handoff + 7]
         assert saved["agent"] == sent["agent"] == "search"
         assert saved["result"]["index"] == 1  # No automatic save on failure.
         _, reply = [e for e in events if e["type"] == "send"]
         assert reply["message"] == saved["result"]["note_id"]
         assert read["agent"] == "editor"
         assert read["result"]["note_id"] == saved["result"]["note_id"]
-        assert comparison in requests[handoff + 5]["messages"][-1]["content"]
+        assert comparison in requests[handoff + 7]["messages"][-1]["content"]
     exposed = {
         t["function"]["name"]: t["function"]["parameters"]["properties"]
         for t in requests[handoff]["tools"]

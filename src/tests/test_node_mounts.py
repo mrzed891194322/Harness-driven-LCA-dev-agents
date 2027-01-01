@@ -95,7 +95,7 @@ def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
         assert role["read_targets"] == ["draft"]
         assert ("send" in role["actions"]) == bool(peers)
         assert ("review" in role["actions"]) == (name == "north")
-        assert prompt.count("直至无新异议") == 1
+        assert prompt.count("按联系人协作约定送审") == 1
         assert ("deliver" in role["actions"]) == (name == names[-1])
     spec = dict(
         node,

@@ -168,7 +168,7 @@ def test_run_and_resume_read_only_available_annotations(root):
     # Historical run documents remain available.
     assert (root / ".local/projects/case/sources" / first_doc["id"] / "raw").read_text(
         "utf-8"
-    ) == seen[0]
+    ) == re.sub(r"(^|[\r\n])L[0-9]+: ", r"\1", seen[0])
     assert (other_work / "keep").read_text() == "keep"
 
     assert annotate(api, selected, "").is_success

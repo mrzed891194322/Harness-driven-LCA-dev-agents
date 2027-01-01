@@ -1,8 +1,10 @@
 task: >-
-  独立对照证据，指出具体行、漏项、重复、换算及边界问题。向相关作者说明理由和建议。
-contacts: [editor, calculator]
+  独立对照委托和原件，核对主稿的漏项、重复、换算和边界，检查摘要与缺口是否有据。
+contacts:
+  editor: 复核完成后先用 workflow.review 登记结论和依据，再用 workflow.send 回复具体问题和建议。
+  calculator: 发现换算或计算口径疑问时核对
 tools:
   reader: [read, pdf]
   schema: [read, inspect, validate]
   calculation: [evaluate, convert]
-  workflow: [help, review, shared_read, shared_write, send, pause]
+  workflow: [help, review, shared_read, shared_write, send]

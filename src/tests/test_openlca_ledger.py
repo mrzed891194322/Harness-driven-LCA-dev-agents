@@ -141,3 +141,30 @@ def test_interrupted_archive_transaction_restores_the_pair(tmp_path, monkeypatch
     )
     assert load_json(archive._file("records/trial--0/build.json")) == log
     assert not archive._file(".pending.json").exists()
+
+
+def test_server_assigned_product_system_id_verifies_in_ledger(tmp_path):
+    archive = Project(tmp_path, "one")
+    sid = str(uuid4())
+    cat = locked_category()
+    log = dict(
+        project_id="one",
+        owner="srv--0",
+        category=cat,
+        status="verified",
+        database="U-lib",
+        events=[
+            dict(kind="ProductSystem", id=None, name="Plant", category=cat, phase="intent"),
+            dict(kind="ProductSystem", id=sid, name="Plant", category=cat, phase="created"),
+            dict(kind="ProductSystem", id=sid, name="Plant", category=cat, phase="verified"),
+        ],
+    )
+    ledger.sync(archive, "srv", log)
+    view = ledger.preview(archive)
+    entry = view["runs"]["srv"]
+    assert not entry["pending_intents"]
+    assert len(entry["objects"]) == 1
+    assert entry["objects"][0]["id"] == sid
+    assert entry["objects"][0]["readback_verified"] is True
+    assert "srv:check_required" not in view["blockers"]
+    assert "srv:category_mismatch" not in view["blockers"]

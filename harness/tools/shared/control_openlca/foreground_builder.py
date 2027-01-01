@@ -291,10 +291,15 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
     root = processes[plan["reference_process_id"]]
     ref = root.exchanges[0]
     prepared = prepare_system(
-        client, root, ref, category, processes=processes.values(), flows=flows.values()
+        client,
+        root,
+        ref,
+        category,
+        processes=processes.values(),
+        flows=flows.values(),
+        allow_server_linking=True,
     )
-    sid = prepared.id
-    if not sid:
+    if prepared is not None and not prepared.id:
         raise ValueError("产品系统缺少 UUID")
     for pid in order:
         _put(client, flows[pid], record)
@@ -315,10 +320,42 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
         _verify_process(process, _readback(client, process))
         record(_event(process, "verified"))
 
-    with ipc_read_scope(product_system_read_sec()):
-        _put(client, prepared, record)
-    system, current_root, unit, prop, info = load_model(client, endpoint, sid)
-    verify_system(prepared, system)
+    if prepared is not None:
+        sid = prepared.id
+        with ipc_read_scope(product_system_read_sec()):
+            _put(client, prepared, record)
+        system, current_root, unit, prop, info = load_model(client, endpoint, sid)
+        verify_system(prepared, system)
+    else:
+        config = o.LinkingConfig(
+            prefer_unit_processes=True,
+            provider_linking=o.ProviderLinking.PREFER_DEFAULTS,
+        )
+        base_event = dict(
+            kind="ProductSystem",
+            name=root.name,
+            category=category,
+            reference_process_id=root.id,
+        )
+        record(dict(phase="intent", id=None, **base_event))
+        with ipc_read_scope(product_system_read_sec()):
+            sid = client.create_categorized_product_system(root, config, category)
+        if not isinstance(sid, str) or not sid:
+            raise ValueError("产品系统创建结果不明，请核查，禁止重试")
+        record(dict(phase="created", id=sid, **base_event))
+        system, current_root, unit, prop, info = load_model(client, endpoint, sid)
+        _require(
+            system.id == sid
+            and system.name == root.name
+            and system.category == category
+            and system.ref_process is not None
+            and system.ref_process.id == root.id
+            and system.ref_exchange is not None
+            and system.ref_exchange.internal_id == ref.internal_id
+            and len(system.processes or []) >= len(processes)
+            and bool(system.process_links),
+            "系统回读的过程、分类、供方连接或计量基准不符。",
+        )
     _require(
         info["graph"]["status"] == "success"
         and info["reference_process_id"] == root.id

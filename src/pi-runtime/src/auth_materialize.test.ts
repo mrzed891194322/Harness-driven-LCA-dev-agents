@@ -7,6 +7,7 @@ import {
   isChatGPTSubscriptionOAuth,
   materializeAuthJson,
   symlinkPointsTo,
+  materializeModelsJson,
   stripIncompatibleOpenAIBaseUrl,
 } from "./auth_materialize.js";
 
@@ -167,4 +168,53 @@ test("materializeAuthJson without credentialsDir still creates a local auth.json
     assert.equal(fs.readFileSync(dest, "utf8"), "{}\n");
     assert.equal((fs.statSync(dest).mode & 0o777), 0o600);
   });
+});
+
+test("custom profile limits are written to models.json", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-models-limits-"));
+  try {
+    const agentDir = path.join(dir, "agent");
+    const out = materializeModelsJson(
+      {
+        profile_id: "LM-Studio-spark-x2.6-4b",
+        provider: "LM Studio",
+        model_id: "spark-x2.6-4b",
+        display_name: "Spark",
+        api_type: "openai-completions",
+        base_url: "http://127.0.0.1:1234/v1",
+        parameters: { max_tokens: 65536, context_window: 128000 },
+      },
+      agentDir,
+    );
+    assert.ok(out);
+    const written = JSON.parse(fs.readFileSync(out!, "utf8"));
+    assert.deepEqual(written.providers["LM Studio"].models, [
+      { id: "spark-x2.6-4b", name: "Spark", maxTokens: 65536, contextWindow: 128000 },
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("custom profile without limits leaves Pi defaults", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-models-nolimits-"));
+  try {
+    const out = materializeModelsJson(
+      {
+        profile_id: "plain",
+        provider: "LM Studio",
+        model_id: "spark-x2.6-4b",
+        api_type: "openai-completions",
+        base_url: "http://127.0.0.1:1234/v1",
+        parameters: { max_tokens: -1, thinking: "off" },
+      },
+      path.join(dir, "agent"),
+    );
+    const written = JSON.parse(fs.readFileSync(out!, "utf8"));
+    assert.deepEqual(written.providers["LM Studio"].models, [
+      { id: "spark-x2.6-4b", name: "spark-x2.6-4b" },
+    ]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

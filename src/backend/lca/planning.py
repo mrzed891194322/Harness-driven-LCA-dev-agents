@@ -13,7 +13,7 @@ from backend.core.agents.assignment_models import load_default_model
 
 from . import annotations, revision, tool_groups
 from .control import descriptors
-from .definitions import Catalog, Node
+from .definitions import Catalog, Node, format_contacts
 from .storage import Project, load_json, safe_id
 
 
@@ -110,7 +110,14 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
         if not role.get("grouped"):
             prompt.append("本次工具：" + ", ".join(actions + role["tools"]))
             if role["contacts"]:
-                prompt.append("可联系：" + ", ".join(role["contacts"]))
+                prompt.append(format_contacts(role["contacts"]))
+            if "check_next" in actions:
+                exits = "、".join(
+                    k + "()" for k in ("send", "deliver", "pause") if k in actions
+                )
+                prompt.append(
+                    f"本回合调用 {exits} 前先调用 check_next()，之后改稿需重查。"
+                )
             if "provider_receipt_id" in reads:
                 prompt.append(
                     "长回执用 read(provider_receipt_id=编号) 或 read(calculation_id=编号) 分页。"
@@ -183,20 +190,27 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
                 )
             if "deliver" in actions:
                 prompt.append(
-                    "核对当前稿后自主决定何时调用 deliver()，收到成功回执才算完成。"
+                    "deliver() 收到成功回执才算交付完成。"
                 )
             if "pause" in actions:
-                prompt.append("确实需要研究者介入时用 pause(reason)。")
+                prompt.append("仅在需要研究者介入时用 pause(reason)；资料缺口记入 gaps，正常交卷即可。")
         else:
             if "help" in actions:
                 prompt.append(
                     "不熟悉操作或反复出错时可用 workflow.help(tool=组名) 查目录，加 topic 读示例。"
                 )
             if role["contacts"]:
-                prompt.append("可联系 " + "、".join(role["contacts"]))
+                prompt.append(format_contacts(role["contacts"], grouped=True))
+            if "check_next" in actions:
+                exits = "、".join(
+                    "workflow." + k for k in ("send", "deliver", "pause") if k in actions
+                )
+                prompt.append(
+                    f"本回合调用 {exits} 前先调用 workflow.check_next，之后改稿需重查。"
+                )
             if "deliver" in actions:
                 prompt.append(
-                    "核对后用 workflow.deliver {} 交卷，收到成功回执才算完成。"
+                    "workflow.deliver 成功才算交付。"
                 )
             if "read_receipt" in role["controls"]:
                 prompt.append(

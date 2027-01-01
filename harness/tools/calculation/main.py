@@ -93,7 +93,7 @@ def _evaluate(expression: str, variables: dict[str, Fraction]) -> tuple[Fraction
     try:
         node = ast.parse(expression, mode="eval").body
     except (ValueError, SyntaxError, RecursionError):
-        raise CalculationError("请检查表达式语法和括号。") from None
+        raise CalculationError("请检查括号和变量名，变量用 a、x_1 等，不能含点号或中文。") from None
     if sum(1 for _ in ast.walk(node)) > 192:
         raise CalculationError("表达式过长，请分步计算。")
     used = set()
@@ -408,7 +408,7 @@ def _tool(name: str, description: str, required: list[str], **properties) -> typ
 TOOLS = {
     "evaluate": _tool(
         "evaluate",
-        "用 + - * / 和括号计算，变量用 values 或 inputs，前景跨行传 {name,item_id}，中间步骤传 {name,calculation_id}，直接取值传 {name,quantity,unit}。",
+        "用 + - * / 和括号计算，变量用 values 或 inputs，前景跨行传 {name,item_id}，中间步骤传 {name,calculation_id}，直接取值传 {name,quantity,unit}。裸数字按原式计算，填写 unit 不会自动换算。",
         ["expression", "unit"],
         expression={"type": "string", "minLength": 1, "maxLength": 512},
         inputs={"type": "array", "items": _INPUT, "maxItems": 32},
@@ -422,7 +422,7 @@ TOOLS = {
     ),
     "convert": _tool(
         "convert",
-        "同量纲换算到 to_unit，传 quantity 和 from_unit，前景行 item_id 或中间回执 calculation_id。",
+        "单位换算优先用本工具。指定 to_unit，取值用 quantity 和 from_unit、前景行 item_id 或中间回执 calculation_id。",
         ["to_unit"],
         quantity={"type": "number"},
         from_unit=_KNOWN,

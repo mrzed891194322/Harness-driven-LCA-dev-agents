@@ -1,4 +1,5 @@
 import hashlib
+import re
 from io import BytesIO
 from zipfile import ZipFile
 
@@ -24,12 +25,15 @@ def source(tmp_path, raw: bytes):
 def test_free_text_and_tables_paginate_without_dropping_characters(tmp_path, encoding):
     text = "台账\n项目,用量\n自来水,135 L\n污泥,20 kg\n"
     evidence = source(tmp_path, text.encode(encoding))
+    assert read_source(evidence)["text"] == "".join(
+        f"L{n}: {line}" for n, line in enumerate(text.splitlines(keepends=True), 1)
+    )
     page = read_source(evidence, limit=5)
     assert page["supported"] and page["name"] == evidence["name"]
-    chunks = page["text"]
+    chunks = re.sub(r"(^|[\r\n])L[0-9]+: ", r"\1", page["text"])
     while page["next_offset"] is not None:
         page = read_source(evidence, offset=page["next_offset"], limit=5)
-        chunks += page["text"]
+        chunks += re.sub(r"(^|[\r\n])L[0-9]+: ", r"\1", page["text"])
     assert chunks == text
     assert page["total"] == len(text)
 

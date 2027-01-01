@@ -163,6 +163,7 @@ def test_read_only_role_and_stale_delivery(tmp_path, task):
     fix(writer_for_test(project, spec, tmp_path))
     assert not author.call("deliver")["ok"]
     author.call("read")
+    author.call("check_next")
     assert author.call("deliver")["accepted"]
 
 
@@ -271,6 +272,7 @@ def test_launch_scope_and_business_tools(tmp_path, task):
             "validate",
             "pause",
             "send",
+            "check_next",
         ]
     }
     assert "deliver" not in launch.turn_context["settle"]["nudge_text"]
@@ -350,6 +352,7 @@ def test_real_stdio_control_reject_then_correct(tmp_path, task):
                     {"changes": [{"op": "replace", "path": "/quantity", "value": 20}]},
                 )
             ).is_error
+            assert not (await client.call_tool("check_next", {})).is_error
             out = await client.call_tool("deliver", {})
             assert not out.is_error
             assert out.content[0].type == "text"
@@ -395,16 +398,18 @@ def test_handoff_revision_is_carried_across_real_mcp_processes(
             calls = [
                 ("read", {}),
                 ("edit", {"path": "", "fields": {"quantity": 12}}),
+                ("check_next", {}),
                 ("send", {"to": "D", "message": "请复核"}),
             ]
         elif sequence == 2:
             calls = [
                 ("read", {}),
                 ("review", {"verdict": "checked", "note": "读数一致"}),
+                ("check_next", {}),
                 ("send", {"to": "C", "message": "已核对"}),
             ]
         else:
-            calls = [("deliver", {})]
+            calls = [("check_next", {}), ("deliver", {})]
         asyncio.run(invoke(launch, calls))
 
     monkeypatch.setattr(runtime, "run_pi", role)
@@ -521,12 +526,16 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         (ctl + "read", {"source": "F2"}),
         ("mcp__file_reader__pdf_read", {"source": "S2", "page": 1}),
         ("mcp__file_reader__pdf_render", crop),
+        (ctl + "check_next", {}),
         (ctl + "send", {"to": "A", "message": "["}),
+        (ctl + "check_next", {}),
         (ctl + "send", {"to": "A", "message": "核对原始资料"}),
         ("mcp__extra__lookup", {}),
         ("mcp__file_reader__pdf_render", crop),
+        (ctl + "check_next", {}),
         (ctl + "send", {"to": "C", "message": "请处理计量单位"}),
         (ctl + "read", {}),
+        (ctl + "check_next", {}),
         (ctl + "deliver", {}),
         (
             "mcp__calculation__evaluate",
@@ -554,6 +563,7 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
                 ]
             },
         ),
+        (ctl + "check_next", {}),
         (ctl + "deliver", {}),
     ]
 
@@ -644,12 +654,12 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert "permitted evidence" in str(turns[1])
     assert "unselected evidence" not in str(turns)
     assert "outside evidence" not in str(turns)
-    assert "permitted evidence" not in str(turns[6])
-    assert "local result" in str(turns[7])
-    assert "data:image/jpeg;base64," in str(turns[8]["messages"])
-    assert "permitted evidence" in str(turns[9])  # C's own transcript was restored.
-    assert "data:image/" not in str(turns[9]["messages"])
-    assert "/quantity" in turns[11]["messages"][-1]["content"]
+    assert "permitted evidence" not in str(turns[8])
+    assert "local result" in str(turns[9])
+    assert "data:image/jpeg;base64," in str(turns[10]["messages"])
+    assert "permitted evidence" in str(turns[12])  # C's own transcript was restored.
+    assert "data:image/" not in str(turns[12]["messages"])
+    assert "/quantity" in turns[15]["messages"][-1]["content"]
     actions = [e for e in events if e["event"] == "tool_call"]
     results = [e for e in events if e["event"] == "tool_result"]
     assert [e["tool"] for e in actions] == [c[0] for c in calls]
@@ -664,7 +674,7 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
     assert "%PDF-" not in str(events)
     assert str(raw) not in str(turns)
     assert not results[3]["ok"] and "图片输入能力" in str(results[3]["result"])
-    assert not results[4]["ok"] and results[5]["result"] == {
+    assert not results[5]["ok"] and results[7]["result"] == {
         "ok": True,
         "accepted": True,
     }
@@ -673,27 +683,27 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         "请处理计量单位",
     ]
 
-    assert results[6]["agent"] == "A" and results[6]["result"] == "local result"
-    assert results[7]["ok"] and actions[7]["args"] == crop
-    metadata, attachment = results[7]["result"]
+    assert results[8]["agent"] == "A" and results[8]["result"] == "local result"
+    assert results[9]["ok"] and actions[9]["args"] == crop
+    metadata, attachment = results[9]["result"]
     assert metadata["region_ref"] == "F3#p.1@0.1,0.1,0.5,0.5"
     assert attachment == {"type": "image", "omitted": True}
     assert (
-        not results[10]["ok"]
-        and results[10]["result"]["errors"][0]["path"] == "/quantity"
+        not results[14]["ok"]
+        and results[14]["result"]["errors"][0]["path"] == "/quantity"
     )
     store = project.path / "runs" / spec["run_id"] / "calculations"
     assert str(store) not in str(turns)
     assert not (local.path / "runs" / spec["run_id"] / "calculations").exists()
-    exposed = {t["function"]["name"]: t["function"] for t in turns[11]["tools"]}
+    exposed = {t["function"]["name"]: t["function"] for t in turns[15]["tools"]}
     params = exposed["mcp__calculation__evaluate"]["parameters"]
     assert set(params["required"]) == {"expression", "unit"}
     assert {"values", "inputs"} <= params["properties"].keys()
-    assert actions[11]["args"] == calls[11][1]
+    assert actions[15]["args"] == calls[15][1]
     for i, value, unit, exact in [
-        (11, 20000 / 3, "g", "20000/3"),
-        (12, 20000, "g", "20000"),
-        (13, 20, "kg", "20"),
+        (15, 20000 / 3, "g", "20000/3"),
+        (16, 20000, "g", "20000"),
+        (17, 20, "kg", "20"),
     ]:
         assert results[i]["ok"]
         answer = results[i]["result"]
@@ -708,13 +718,13 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
         assert re.fullmatch(r"calc_[0-9a-f]{24}", receipt_id)
         assert json.loads((store / f"{receipt_id}.json").read_bytes()) == answer
     assert len(list(store.glob("*.json"))) == 3
-    first_id = results[11]["result"]["calculation_id"]
-    assert actions[12]["args"]["inputs"][0] == {
+    first_id = results[15]["result"]["calculation_id"]
+    assert actions[16]["args"]["inputs"][0] == {
         "name": "portion",
         "calculation_id": first_id,
     }
-    assert results[12]["result"]["inputs"][0]["calculation_id"] == first_id
-    assert actions[-2]["args"]["changes"][0]["value"] == 20
+    assert results[16]["result"]["inputs"][0]["calculation_id"] == first_id
+    assert actions[-3]["args"]["changes"][0]["value"] == 20
     assert results[-1]["ok"] and results[-1]["result"]["receipt"]["version"] == "v1"
     starts = [e for e in events if e["event"] == "model_start"]
     ends = [e for e in events if e["event"] == "model_end"]
@@ -736,11 +746,12 @@ def test_real_pi_loopback_repair(tmp_path, task, monkeypatch):
                 "inspect_schema",
                 "validate",
                 "pause",
+                "check_next",
             )
         ),
     }
     for i, body in enumerate(turns):
-        if i in (6, 7, 8):
+        if i in (8, 9, 10, 11):
             wanted = (
                 common
                 | {"mcp__extra__lookup", "mcp__file_reader__pdf_render"}
@@ -787,6 +798,7 @@ def test_review_is_attributed_without_granting_write_or_delivery(tmp_path, task)
     assert not reader.call("review", **args)["ok"]
     reader.call("read")
     assert reader.call("review", verdict="checked", note="单位已复查")["ok"]
+    writer.call("check_next")
     result = writer.call("deliver")["receipt"]
     assert [r["same_revision"] for r in result["reviews"]] == [False, True]
     assert result["reviews"][1]["digest"] == result["digest"]
@@ -844,6 +856,7 @@ def test_read_alias_message_and_utf8_journal(tmp_path, task):
     for bad in ("[", "… ", "??", "  ", "s"):
         assert not c.call("send", to="A", message=bad)["ok"]
         assert not c.submission.exists()
+    c.call("check_next")
     assert c.call("send", to="A", message="[复核] 请检查用水量")["ok"]
     x = "水\x85量\u2029表\u2028"
     j = Journal(tmp_path, "sample", "fg")

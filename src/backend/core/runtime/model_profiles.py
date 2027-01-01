@@ -19,6 +19,14 @@ DEFAULT_PROFILES_PATH = Path("src/backend/core/runtime/model_profiles.json")
 LOCAL_PROFILES_PATH = Path(".local/model_profiles.json")
 
 _PROFILE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+# Optional profile limits forwarded to Pi models.json (Pi defaults: 16384 / 128000).
+_LIMIT_KEYS = ("max_tokens", "context_window")
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        return None
+    return value
 
 
 def _profiles_path(project_root: Path) -> Path:
@@ -122,6 +130,14 @@ def upsert_local_profile(
     path = _local_profiles_path(project_root)
     path.parent.mkdir(parents=True, exist_ok=True)
     local = _read_json_map(path)
+    # Optional per-profile output/context limits survive a settings-page re-save
+    # unless the caller supplies them explicitly.
+    previous = local.get(pid) or {}
+    for key in _LIMIT_KEYS:
+        value = profile[key] if key in profile else previous.get(key)
+        limit = _positive_int(value)
+        if limit is not None:
+            entry[key] = limit
     local[pid] = entry
     path.write_text(json.dumps(local, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return entry
@@ -146,8 +162,27 @@ def delete_local_profile(project_root: Path, profile_id: str) -> None:
 def resolve_model_profile(model_ref: str, *, project_root: Path) -> ModelProfile:
     profiles = load_profiles(project_root)
     default = profiles.get("default") or {}
-    if model_ref in profiles:
-        raw = profiles[model_ref]
+    matched = model_ref if model_ref in profiles else None
+    if matched is None:
+        # Exact profile ids take precedence; otherwise accept provider/model_id.
+        ref_provider, ref_model = split_pi_model_ref(model_ref)
+        if ref_provider and ref_model:
+            for pid, candidate in profiles.items():
+                if (
+                    str(candidate.get("provider") or "").strip() == ref_provider
+                    and str(candidate.get("model_id") or "").strip() == ref_model
+                ):
+                    matched = pid
+                    break
+    if matched is not None:
+        raw = profiles[matched]
+        parameters = dict(raw.get("parameters") or {})
+        # Launch spec forbids extra top-level profile fields, so optional limits
+        # travel in parameters (max_tokens / context_window) to pi-runtime.
+        for key in _LIMIT_KEYS:
+            limit = _positive_int(raw.get(key))
+            if limit is not None:
+                parameters[key] = limit
         return ModelProfile(
             profile_id=model_ref,
             provider=str(raw.get("provider") or ""),
@@ -155,7 +190,7 @@ def resolve_model_profile(model_ref: str, *, project_root: Path) -> ModelProfile
             display_name=str(raw.get("display_name") or model_ref),
             api_type=str(raw.get("api_type") or ""),
             base_url=str(raw.get("base_url") or ""),
-            parameters=dict(raw.get("parameters") or {}),
+            parameters=parameters,
         )
     provider, model_id = split_pi_model_ref(model_ref)
     # Optional user-defined profile id "default" may fill blanks; never invent a vendor.

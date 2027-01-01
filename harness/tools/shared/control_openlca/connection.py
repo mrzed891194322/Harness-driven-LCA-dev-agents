@@ -283,6 +283,77 @@ class BoundedIPCClient(olca_ipc.Client):
             raise OpenLCARequestError(f"openLCA data/get failed at {self.url}: {error}")
         return model_type.from_dict(result)
 
+    def create_categorized_product_system(
+        self,
+        root: olca_schema.Process,
+        config: olca_schema.LinkingConfig,
+        category: str,
+    ) -> str:
+        """Create a ProductSystem via openLCA native linker and scope its category.
+
+        Restricts data/create/system to a verified process already inside the
+        locked project category, then immediately moves that exact newly created
+        ProductSystem into the same locked category and verifies on readback.
+        """
+        from .category import locked_category
+
+        target = locked_category(category)
+        if not root or not root.id or root.category != target:
+            raise PermissionError(
+                "Refusing to create ProductSystem from a process outside the project category"
+            )
+        saved_root = self.get(olca_schema.Process, root.id)
+        if (
+            not saved_root
+            or saved_root.id != root.id
+            or saved_root.category != target
+        ):
+            raise PermissionError(
+                "Refusing to create ProductSystem: root process not verified in project category"
+            )
+        result, error = olca_ipc.Client.rpc_call(
+            self,
+            "data/create/system",
+            {
+                "process": root.to_ref().to_dict(),
+                "config": config.to_dict(),
+            },
+        )
+        if error:
+            raise OpenLCARequestError(
+                f"openLCA data/create/system failed at {self.url}: {error}"
+            )
+        sid = (result or {}).get("@id") if isinstance(result, dict) else None
+        if not isinstance(sid, str) or not sid:
+            raise ValueError("产品系统创建结果不明，请核查，禁止重试")
+        raw, get_err = olca_ipc.Client.rpc_call(
+            self, "data/get", {"@type": "ProductSystem", "@id": sid}
+        )
+        if get_err or not isinstance(raw, dict) or raw.get("@id") != sid:
+            raise OpenLCARequestError(
+                f"openLCA data/get ProductSystem failed at {self.url}: {get_err}"
+            )
+        ref_proc = raw.get("refProcess") or {}
+        if ref_proc.get("@id") != root.id:
+            raise PermissionError(
+                "Created ProductSystem reference process mismatch; refusing category update"
+            )
+        existing_cat = raw.get("category")
+        if existing_cat not in (None, "", target):
+            raise PermissionError(
+                f"Created ProductSystem has unexpected category {existing_cat!r}"
+            )
+        raw["category"] = target
+        put_res, put_err = olca_ipc.Client.rpc_call(self, "data/put", raw)
+        if put_err or (isinstance(put_res, dict) and put_res.get("@id") != sid):
+            raise OpenLCARequestError(
+                f"openLCA data/put ProductSystem category failed at {self.url}: {put_err}"
+            )
+        desc = self.get_descriptor(olca_schema.ProductSystem, sid)
+        if not desc or desc.id != sid or desc.category != target:
+            raise ValueError("ProductSystem 分类归属回读不符，停止写入")
+        return sid
+
     def close(self) -> None:
         self._s.close()
 

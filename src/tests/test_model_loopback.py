@@ -99,6 +99,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
         ),
         ("read", {}),
         ("build_model", {}),
+        ("check_next", {}),
         ("deliver", {}),
     ]
     if compact:
@@ -140,6 +141,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
             ("map_summary", {}),
             ("read", {}),
             ("build_model", {}),
+            ("check_next", {}),
             ("deliver", {}),
         ]
     if compact == "batch":
@@ -169,7 +171,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
                 dict(process_id=db.power["provider"]),
             ),
             ("map_record", batch),
-            *calls[-3:],
+            *calls[-4:],
         ]
     names = {
         "read": "schema__read",
@@ -179,6 +181,7 @@ def test_model_loopback(tmp_path, monkeypatch, compact):
         "map_summary": "mapping__summary",
         "build_model": "openlca__build_model",
         "deliver": "workflow__deliver",
+        "check_next": "workflow__check_next",
         "mcp__control_openlca__inspect_provider": "openlca__inspect_provider",
     }
     calls = [
@@ -343,6 +346,7 @@ def test_grouped_author_delivers_through_pi(tmp_path, monkeypatch, workflow):
         ("mcp__schema__read", {}),
         ("mcp__reader__read", {"source": "S1"}),
         *writes,
+        ("mcp__workflow__check_next", {}),
         ("mcp__workflow__deliver", {}),
     ]
     requests = []

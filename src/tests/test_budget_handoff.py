@@ -62,6 +62,7 @@ def test_recovery_keeps_draft_and_can_still_contact_someone_else(
 
     def role(control, prompt, turn):
         if turn == 1:
+            control.call("check_next")
             assert control.call("send", to="specialist", message="请核实")["accepted"]
         elif turn == 2:
             control.call("read")
@@ -71,11 +72,14 @@ def test_recovery_keeps_draft_and_can_still_contact_someone_else(
             assert "max_turns" in prompt
             assert not project.receipt(spec["owner"])
             assert control.call("read")["data"]["total"] == 8
+            control.call("check_next")
             assert control.call("send", to="relay", message="请再看")["accepted"]
         elif turn == 4:
+            control.call("check_next")
             assert control.call("send", to="owner", message="已复核")["accepted"]
         else:
             control.call("read")
+            control.call("check_next")
             assert control.call("deliver")["accepted"]
 
     out, visits, transfers = simulate(tmp_path, spec, monkeypatch, role)
@@ -94,6 +98,7 @@ def test_fallback_to_sender_bounded_even_if_resent(tmp_path, job, monkeypatch):
 
     def role(control, prompt, turn):
         if control.actor == "relay":
+            control.call("check_next")
             control.call("send", to="specialist", message="请核实")
         else:
             return pi.BudgetStop("same_tool_limit")
@@ -140,6 +145,7 @@ def test_accepted_action_has_priority_over_stop_signal(tmp_path, job, monkeypatc
     spec["entry"] = "specialist"
 
     def role(control, prompt, turn):
+        control.call("check_next")
         assert control.call("pause", reason="请补交资料")["accepted"]
         return pi.BudgetStop("same_tool_limit")
 
@@ -154,12 +160,14 @@ def test_forced_return_cannot_reuse_delivery_read(tmp_path, job, monkeypatch):
     def role(control, prompt, turn):
         if turn == 1:
             assert control.call("read")["ok"]
+            control.call("check_next")
             assert control.call("send", to="specialist", message="请复核")["ok"]
         elif turn == 2:
             return pi.BudgetStop("max_turns")
         else:
             assert not control.call("deliver")["ok"]
             assert control.call("read")["ok"]
+            control.call("check_next")
             assert control.call("deliver")["accepted"]
 
     out, visits, _ = simulate(tmp_path, spec, monkeypatch, role)
@@ -288,6 +296,7 @@ def test_unlisted_mcp_calls_and_budget_recovery_in_pi(tmp_path, job, monkeypatch
     client = PiRuntimeClient(root, private=True)
     monkeypatch.setattr(pi, "shared_runtime", lambda root: client)
     calls = [
+        ("check_next", {}),
         ("send", dict(to="specialist", message="请核对")),
         ("edit", dict(path="", fields={"total": 999})),
         ("deliver", {}),
@@ -295,6 +304,7 @@ def test_unlisted_mcp_calls_and_budget_recovery_in_pi(tmp_path, job, monkeypatch
         ("read", {}),
         ("validate", {}),
         ("read", {}),
+        ("check_next", {}),
         ("deliver", {}),
     ]
     requests, events = [], []
@@ -333,13 +343,13 @@ def test_unlisted_mcp_calls_and_budget_recovery_in_pi(tmp_path, job, monkeypatch
     assert result["status"] == "accepted", result
     assert work.version("report", "v1")["total"] == 12
     assert len(requests) == len(calls)
-    for index in (2, 3):
+    for index in (3, 4):
         text = requests[index]["messages"][-1]["content"]
         assert text == "当前角色无权限。"
-    assert requests[4]["messages"][-2]["content"] == "当前角色无权限。"
-    assert "连续" in str(requests[4]["messages"][-1])
-    assert "1 次" in str(requests[5]["messages"][-1])
-    assert "max_turns" in str(requests[6]["messages"][-1])
+    assert requests[5]["messages"][-2]["content"] == "当前角色无权限。"
+    assert "连续" in str(requests[5]["messages"][-1])
+    assert "1 次" in str(requests[6]["messages"][-1])
+    assert "max_turns" in str(requests[7]["messages"][-1])
     assert any(
         "not found" in str(e["result"]) for e in events if e["event"] == "tool_result"
     )

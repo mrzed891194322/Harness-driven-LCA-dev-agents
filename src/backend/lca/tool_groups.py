@@ -45,6 +45,7 @@ CONTROL = {
     "workflow.deliver": "deliver",
     "workflow.shared_read": "shared_read",
     "workflow.shared_write": "shared_write",
+    "workflow.check_next": "check_next",
 }
 NAMES = {v: k for k, v in CONTROL.items()}
 GROUPS = {"schema", "workflow", "mapping", "openlca", "reader"}
@@ -142,7 +143,7 @@ def registered(role, descriptors):
 def hint(text):
     """Translate terse help only. Never rewrite a source, a draft or an ID."""
     return re.sub(
-        r"(?<![\w.])(?:map_(?:record|select|candidates|defer|summary)|inspect_schema|build_model|(?:edit|read|send|shared_write|shared_read|deliver|pause|review)(?=\())(?!\w)",
+        r"(?<![\w.])(?:map_(?:record|select|candidates|defer|summary)|inspect_schema|build_model|(?:edit|read|send|shared_write|shared_read|deliver|pause|review|check_next)(?=\())(?!\w)",
         lambda match: NAMES[match[0]],
         text,
         flags=re.ASCII,

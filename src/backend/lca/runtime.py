@@ -275,6 +275,14 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                     root, control, prompt, transcript, sequence, emit, audit, stopped
                 )
             else:
+                # Offline scripted drivers replay fixed protocols written before
+                # check_next existed; satisfy the light exit check on their behalf
+                # without adding audit events. Pi turns are never auto-checked.
+                def scripted(name, /, **args):
+                    if name in ("send", "deliver", "pause"):
+                        control.call("check_next")
+                    return call(name, **args)
+
                 # The offline driver does not receive Pi's system section.
                 if (
                     spec["agents"][actor].get("grouped")
@@ -291,7 +299,7 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
                         )
                     if extra:
                         prompt = "\n".join([*extra, prompt])
-                driver(actor, prompt, call)
+                driver(actor, prompt, scripted)
         except Exception as exc:
             if driver is not None:
                 raise

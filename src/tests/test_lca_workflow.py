@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from io import BytesIO
@@ -388,7 +389,7 @@ def test_continue_clears_work_and_reloads_archived_draft(root):
             return
         else:
             assert draft["context"]["basis"] == "fixed"
-            assert call("read", source=extra)["text"] == "receipt"
+            assert call("read", source=extra)["text"] == "L1: receipt"
         assert call("deliver")["ok"]
 
     api = client(root, driver)
@@ -506,7 +507,7 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
         assert not call("read", source=hidden)["ok"]
         raw = work / "sources" / selected / "raw"
         assert not raw.samefile(long_term / "sources" / selected / "raw")
-        assert call("read", source=selected)["text"] == "sample 20 kg"
+        assert call("read", source=selected)["text"] == "L1: sample 20 kg"
         assert (work / "schemas/foreground.json").is_file()
         assert (work / "current/foreground.json").is_file()
         assert call("read")["ok"]
@@ -566,7 +567,7 @@ def test_only_selected_copies_visible_then_publish_and_clear(root):
         assert not (work / "inputs").exists()
         assert not call("read", input="inventory")["ok"]
         assert not call("read", source=selected)["ok"]
-        archived = json.loads(call("read", source=chosen)["text"])
+        archived = json.loads(re.sub(r'(^|[\r\n])L[0-9]+: ', r'\1', call("read", source=chosen)["text"]))
         assert archived["data"]["items"][0]["quantity"] == 20
         assert archived["data"]["items"][0]["trace"][0]["ref"] == selected + "#L1"
         assert call("pause", reason="缺少目标数据")["ok"]
@@ -845,7 +846,7 @@ def test_mapping_uses_declared_roles_in_inventory(root):
     def driver(name, prompt, call):
         draft = call("read")["data"]
         assert "reference_flow" not in draft
-        source = json.loads(call("read", source=sid)["text"])
+        source = json.loads(call("read", source=sid)["text"].removeprefix("L1: "))
         assert source == inventory
         assert mapping_eligible(source) == ["I17"]
         draft["reference_flow"] = {
@@ -1063,7 +1064,7 @@ def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
 @pytest.mark.parametrize("workflow", ["foreground", "mapping"])
 def test_direct_no_data_is_a_delivery_with_an_evidence_gap(root, workflow):
     def driver(name, prompt, call):
-        assert call("read", source=sid)["text"] == "invoice cover"
+        assert call("read", source=sid)["text"] == "L1: invoice cover"
         draft = call("read")["data"]
         if draft["type"] == "foreground@5":
             assert not call("deliver")["accepted"]
@@ -1122,7 +1123,7 @@ def test_uploaded_mapping_requires_amount_and_local_reference_without_binding_in
 ):
     def driver(name, prompt, call):
         assert not call("read", input="inventory", index=True)["ok"]
-        assert json.loads(call("read", source=sid)["text"]) == doc("other")
+        assert json.loads(call("read", source=sid)["text"].removeprefix("L1: ")) == doc("other")
         data = call("read")["data"]
         assert "reference_flow" not in data
         row = dict(
@@ -1191,7 +1192,7 @@ def test_custom_output_reads_raw_input_and_uses_its_own_type(root):
     )
 
     def driver(name, prompt, call):
-        assert call("read", source="S1")["text"] == "custom"
+        assert call("read", source="S1")["text"] == "L1: custom"
         data = call("read")["data"]
         assert data["type"] == "analysis@3"
         assert not call("deliver")["accepted"]

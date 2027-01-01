@@ -109,3 +109,45 @@ def test_low_level_rpc_blocks_unsafe_mutations():
             client.rpc_call(method, {})
     with pytest.raises(ValueError):
         client.rpc_call("data/put", {"category": "background"})
+
+
+def test_create_categorized_product_system_guards_category(monkeypatch):
+    import olca_ipc
+    import pytest
+
+    from harness.tools.shared.control_openlca.connection import BoundedIPCClient
+
+    client = object.__new__(BoundedIPCClient)
+    client.url = "http://offline:1"
+    bad_root = olca_schema.Process(id="p-bg", name="BG", category="ecoinvent")
+    cfg = olca_schema.LinkingConfig(prefer_unit_processes=True)
+    with pytest.raises(PermissionError):
+        client.create_categorized_product_system(bad_root, cfg, PROJECT)
+
+    good_root = olca_schema.Process(id="p-fg", name="FG", category=PROJECT)
+    saved = {"ps-new": {"@type": "ProductSystem", "@id": "ps-new", "name": "FG", "refProcess": {"@id": "p-fg"}, "category": None}}
+    calls = []
+
+    def fake_rpc(self, method, params=None):
+        calls.append(method)
+        if method == "data/create/system":
+            return {"@type": "ProductSystem", "@id": "ps-new"}, None
+        if method == "data/get" and params["@type"] == "Process":
+            return good_root.to_dict(), None
+        if method == "data/get" and params["@type"] == "ProductSystem":
+            return dict(saved["ps-new"]), None
+        if method == "data/put":
+            saved[params["@id"]] = dict(params)
+            return {"@id": params["@id"]}, None
+        raise AssertionError(method)
+
+    monkeypatch.setattr(olca_ipc.Client, "rpc_call", fake_rpc)
+    monkeypatch.setattr(
+        client,
+        "get_descriptor",
+        lambda t, uid: SimpleNamespace(id=uid, category=saved[uid]["category"]),
+    )
+    sid = client.create_categorized_product_system(good_root, cfg, PROJECT)
+    assert sid == "ps-new"
+    assert saved["ps-new"]["category"] == PROJECT
+    assert calls == ["data/get", "data/create/system", "data/get", "data/put"]

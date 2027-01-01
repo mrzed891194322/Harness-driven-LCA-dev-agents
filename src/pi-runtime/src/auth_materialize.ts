@@ -142,6 +142,10 @@ export function materializeAuthJson(
   return dest;
 }
 
+function positiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 export function readPiModelsFile(modelsPath: string): PiModelsFile {
   if (!fs.existsSync(modelsPath)) {
     return {};
@@ -239,12 +243,23 @@ export function materializeModelsJson(
       // Custom/compatible endpoint: register the profile model.
       // Built-in baseUrl-only override: omit models so catalog stays.
       if (apiType && modelId) {
-        existing.models = [
-          {
-            id: modelId,
-            name: profile.display_name || modelId,
-          },
-        ];
+        const entry: Record<string, unknown> = {
+          id: modelId,
+          name: profile.display_name || modelId,
+        };
+        // Optional limits from model_profiles (parameters.max_tokens /
+        // parameters.context_window). Omitted fields keep Pi defaults
+        // (maxTokens 16384, contextWindow 128000).
+        const params = (profile.parameters ?? {}) as Record<string, unknown>;
+        const maxTokens = positiveInt(params.max_tokens);
+        const contextWindow = positiveInt(params.context_window);
+        if (maxTokens !== undefined) {
+          entry.maxTokens = maxTokens;
+        }
+        if (contextWindow !== undefined) {
+          entry.contextWindow = contextWindow;
+        }
+        existing.models = [entry];
         if (!existing.apiKey) {
           // Pi docs: dummy key makes local servers (Ollama) available.
           existing.apiKey = "local";
