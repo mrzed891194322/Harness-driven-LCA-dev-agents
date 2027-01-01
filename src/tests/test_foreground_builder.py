@@ -466,11 +466,14 @@ def test_server_linking_defers_deep_background_and_categorizes_system(setup):
             fetched.append(uid)
         return orig_get(model_type, uid, name)
 
-    def create_cat_ps(root, config, category):
+    def create_cat_ps(root, config, category, *, record):
         assert root.category == category == locked_category()
+        assert deep_id not in fetched
         full = prepare_system(db, root, root.exchanges[0], category)
         db.writes.append(full)
         db.entities[full.id] = full
+        record(dict(phase="created", id=full.id))
+        record(dict(phase="first_read", id=full.id, observed_category=None))
         return full.id
 
     db.get = tracking_get
@@ -479,9 +482,15 @@ def test_server_linking_defers_deep_background_and_categorizes_system(setup):
     # Preflight must not have traversed deep background before writing
     assert receipt["graph"]["total_edges"] == 6
     ps_events = [e for e in events if e["kind"] == "ProductSystem"]
-    assert [e["phase"] for e in ps_events] == ["intent", "created", "verified"]
+    assert [e["phase"] for e in ps_events] == [
+        "intent",
+        "created",
+        "first_read",
+        "verified",
+    ]
     assert ps_events[0]["id"] is None
-    assert ps_events[1]["id"] == ps_events[2]["id"] == receipt["product_system_id"]
+    assert all(e["id"] == receipt["product_system_id"] for e in ps_events[1:])
+    assert ps_events[2]["observed_category"] is None
     assert all(e["category"] == locked_category() for e in events)
     assert db.entities[receipt["product_system_id"]].category == locked_category()
 

@@ -1,7 +1,8 @@
 """Create a foreground from a validated plan in an authorized IPC session.
 
-The caller holds the endpoint guard and supplies a durable journal callback. No
-database object is updated, retried or deleted, even if a response is lost.
+The caller holds the endpoint guard and supplies a durable journal callback.
+Only the freshly created native system may need a category update. Never
+retry a write or delete an object when a response is lost.
 """
 
 from __future__ import annotations
@@ -339,10 +340,14 @@ def build(client, endpoint: str, plan: dict, record: Callable) -> dict:
         )
         record(dict(phase="intent", id=None, **base_event))
         with ipc_read_scope(product_system_read_sec()):
-            sid = client.create_categorized_product_system(root, config, category)
+            sid = client.create_categorized_product_system(
+                root,
+                config,
+                category,
+                record=lambda event: record({**event, **base_event}),
+            )
         if not isinstance(sid, str) or not sid:
             raise ValueError("产品系统创建结果不明，请核查，禁止重试")
-        record(dict(phase="created", id=sid, **base_event))
         system, current_root, unit, prop, info = load_model(client, endpoint, sid)
         _require(
             system.id == sid

@@ -286,6 +286,37 @@ def test_build_model_uses_current_database(task, monkeypatch):
     assert task[1].writes
 
 
+@pytest.mark.parametrize("after_first_read", [False, True])
+def test_native_disconnect_preserves_unverified_system_id(
+    task, monkeypatch, after_first_read
+):
+    from harness.tools.shared.control_openlca import foreground_builder
+
+    c = prepare(task)
+    db, archive = task[1], task[3]
+    sid = uid()
+
+    def native(root, config, category, *, record):
+        record(dict(phase="created", id=sid))
+        if after_first_read:
+            record(dict(phase="first_read", id=sid, observed_category=None))
+        raise ConnectionError("lost IPC")
+
+    monkeypatch.setattr(foreground_builder, "prepare_system", lambda *a, **kw: None)
+    monkeypatch.setattr(db, "create_categorized_product_system", native, raising=False)
+    assert not c.call("build_model")["ok"]
+    view = openlca_ledger.preview(archive)
+    entry = view["runs"]["trial"]
+    assert entry["status"] == "check_required" and not view["allowed"]
+    assert not entry["pending_intents"]
+    system = entry["objects"][-1]
+    assert system["id"] == sid and not system["readback_verified"]
+    assert ("first_category" in system) == after_first_read
+    assert ("trial:first_category_mismatch" in view["blockers"]) == after_first_read
+    assert not c.call("build_model")["ok"]
+    assert openlca_ledger.preview(archive) == view
+
+
 def test_category_changed_before_first_write(task, monkeypatch):
     from harness.tools.shared.control_openlca import foreground_builder
 

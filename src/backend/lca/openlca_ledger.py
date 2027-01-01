@@ -38,12 +38,15 @@ def _entry(project_id: str, run_id: str, log: dict) -> dict:
         elif phase == "created" and item["id"] and pending:
             # Older IPC assigned the product system's ID after submission.
             if pending[-1] != item and not (
-                kind == "ProductSystem"
-                and pending[-1] == dict(item, id=None)
+                kind == "ProductSystem" and pending[-1] == dict(item, id=None)
             ):
                 continue
             pending.pop()
             objects.append(dict(**item, readback_verified=False))
+        elif phase == "first_read" and kind == "ProductSystem" and objects:
+            # Absent = no observation. Null = the native system was at root.
+            if all(objects[-1][k] == v for k, v in item.items()):
+                objects[-1].setdefault("first_category", event["observed_category"])
         elif phase == "verified" and objects:
             if (
                 log.get("project_id") == project_id
@@ -161,6 +164,11 @@ def preview(archive: Project) -> dict:
                 blockers.append(f"{run_id}:check_required")
             if not entry["category"] or entry["category"] != category:
                 blockers.append(f"{run_id}:category_mismatch")
+            if any(
+                "first_category" in obj and obj["first_category"] != entry["category"]
+                for obj in entry["objects"]
+            ):
+                blockers.append(f"{run_id}:first_category_mismatch")
     return dict(**index, allowed=False, blockers=blockers)
 
 

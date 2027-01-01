@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Literal
@@ -288,16 +289,15 @@ class BoundedIPCClient(olca_ipc.Client):
         root: olca_schema.Process,
         config: olca_schema.LinkingConfig,
         category: str,
+        *,
+        record: Callable[[dict], None],
     ) -> str:
-        """Create a ProductSystem via openLCA native linker and scope its category.
-
-        Restricts data/create/system to a verified process already inside the
-        locked project category, then immediately moves that exact newly created
-        ProductSystem into the same locked category and verifies on readback.
-        """
+        """Journal the native ID and first observed category before any repair."""
         from .category import locked_category
 
         target = locked_category(category)
+        if not callable(record):
+            raise ValueError("缺少产品系统写库记录接口")
         if not root or not root.id or root.category != target:
             raise PermissionError(
                 "Refusing to create ProductSystem from a process outside the project category"
@@ -306,6 +306,7 @@ class BoundedIPCClient(olca_ipc.Client):
         if (
             not saved_root
             or saved_root.id != root.id
+            or saved_root.name != root.name
             or saved_root.category != target
         ):
             raise PermissionError(
@@ -324,8 +325,10 @@ class BoundedIPCClient(olca_ipc.Client):
                 f"openLCA data/create/system failed at {self.url}: {error}"
             )
         sid = (result or {}).get("@id") if isinstance(result, dict) else None
-        if not isinstance(sid, str) or not sid:
+        if not isinstance(sid, str) or not sid.strip():
             raise ValueError("产品系统创建结果不明，请核查，禁止重试")
+        # Persist first. A failed read or category update must not lose this ID.
+        record(dict(phase="created", id=sid))
         raw, get_err = olca_ipc.Client.rpc_call(
             self, "data/get", {"@type": "ProductSystem", "@id": sid}
         )
@@ -334,21 +337,28 @@ class BoundedIPCClient(olca_ipc.Client):
                 f"openLCA data/get ProductSystem failed at {self.url}: {get_err}"
             )
         ref_proc = raw.get("refProcess") or {}
-        if ref_proc.get("@id") != root.id:
+        if (
+            raw.get("@type") != "ProductSystem"
+            or raw.get("name") != root.name
+            or not isinstance(ref_proc, dict)
+            or ref_proc.get("@id") != root.id
+        ):
             raise PermissionError(
-                "Created ProductSystem reference process mismatch; refusing category update"
+                "Created ProductSystem identity mismatch; refusing category update"
             )
         existing_cat = raw.get("category")
+        record(dict(phase="first_read", id=sid, observed_category=existing_cat))
         if existing_cat not in (None, "", target):
             raise PermissionError(
                 f"Created ProductSystem has unexpected category {existing_cat!r}"
             )
-        raw["category"] = target
-        put_res, put_err = olca_ipc.Client.rpc_call(self, "data/put", raw)
-        if put_err or (isinstance(put_res, dict) and put_res.get("@id") != sid):
-            raise OpenLCARequestError(
-                f"openLCA data/put ProductSystem category failed at {self.url}: {put_err}"
-            )
+        if existing_cat != target:
+            raw["category"] = locked_category(target)
+            put_res, put_err = olca_ipc.Client.rpc_call(self, "data/put", raw)
+            if put_err or not isinstance(put_res, dict) or put_res.get("@id") != sid:
+                raise OpenLCARequestError(
+                    f"openLCA data/put ProductSystem category failed at {self.url}: {put_err}"
+                )
         desc = self.get_descriptor(olca_schema.ProductSystem, sid)
         if not desc or desc.id != sid or desc.category != target:
             raise ValueError("ProductSystem 分类归属回读不符，停止写入")

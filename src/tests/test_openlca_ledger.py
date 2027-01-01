@@ -143,21 +143,29 @@ def test_interrupted_archive_transaction_restores_the_pair(tmp_path, monkeypatch
     assert not archive._file(".pending.json").exists()
 
 
-def test_server_assigned_product_system_id_verifies_in_ledger(tmp_path):
+@pytest.mark.parametrize("first", ["legacy", "target", "root"])
+def test_server_assigned_product_system_id_verifies_in_ledger(tmp_path, first):
     archive = Project(tmp_path, "one")
     sid = str(uuid4())
     cat = locked_category()
+    item = dict(kind="ProductSystem", name="Plant", category=cat)
+    observed = cat if first == "target" else None
+    events = [
+        dict(item, id=None, phase="intent"),
+        dict(item, id=sid, phase="created"),
+    ]
+    if first != "legacy":
+        events.append(
+            dict(item, id=sid, phase="first_read", observed_category=observed)
+        )
+    events.append(dict(item, id=sid, phase="verified"))
     log = dict(
         project_id="one",
         owner="srv--0",
         category=cat,
         status="verified",
         database="U-lib",
-        events=[
-            dict(kind="ProductSystem", id=None, name="Plant", category=cat, phase="intent"),
-            dict(kind="ProductSystem", id=sid, name="Plant", category=cat, phase="created"),
-            dict(kind="ProductSystem", id=sid, name="Plant", category=cat, phase="verified"),
-        ],
+        events=events,
     )
     ledger.sync(archive, "srv", log)
     view = ledger.preview(archive)
@@ -166,5 +174,10 @@ def test_server_assigned_product_system_id_verifies_in_ledger(tmp_path):
     assert len(entry["objects"]) == 1
     assert entry["objects"][0]["id"] == sid
     assert entry["objects"][0]["readback_verified"] is True
+    assert ("srv:first_category_mismatch" in view["blockers"]) == (first == "root")
+    if first == "legacy":
+        assert "first_category" not in entry["objects"][0]
+    else:
+        assert entry["objects"][0]["first_category"] == observed
     assert "srv:check_required" not in view["blockers"]
     assert "srv:category_mismatch" not in view["blockers"]

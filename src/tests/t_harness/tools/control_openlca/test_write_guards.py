@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import olca_schema
+import pytest
 
 from harness.tools.shared.control_openlca.cleanup import delete_entities
 from harness.tools.shared.control_openlca.importer import (
@@ -99,8 +100,6 @@ def test_legacy_confirmation_blocked_before_connection(monkeypatch):
 
 
 def test_low_level_rpc_blocks_unsafe_mutations():
-    import pytest
-
     from harness.tools.shared.control_openlca.connection import BoundedIPCClient
 
     client = object.__new__(BoundedIPCClient)
@@ -111,21 +110,53 @@ def test_low_level_rpc_blocks_unsafe_mutations():
         client.rpc_call("data/put", {"category": "background"})
 
 
-def test_create_categorized_product_system_guards_category(monkeypatch):
+@pytest.mark.parametrize(
+    "case",
+    [
+        "root",
+        "correct",
+        "foreign",
+        "wrong_type",
+        "wrong_process",
+        "wrong_name",
+        "lost_get",
+        "lost_put",
+        "ambiguous_put",
+        "lost_record",
+        "wrong_final",
+    ],
+)
+def test_create_categorized_product_system_guards_category(monkeypatch, case):
     import olca_ipc
-    import pytest
 
-    from harness.tools.shared.control_openlca.connection import BoundedIPCClient
+    from harness.tools.shared.control_openlca.connection import (
+        BoundedIPCClient,
+        OpenLCARequestError,
+    )
 
     client = object.__new__(BoundedIPCClient)
     client.url = "http://offline:1"
+    events = []
+
+    def record(event):
+        events.append(event)
+        if case == "lost_record":
+            raise OSError("archive unavailable")
+
     bad_root = olca_schema.Process(id="p-bg", name="BG", category="ecoinvent")
     cfg = olca_schema.LinkingConfig(prefer_unit_processes=True)
     with pytest.raises(PermissionError):
-        client.create_categorized_product_system(bad_root, cfg, PROJECT)
+        client.create_categorized_product_system(bad_root, cfg, PROJECT, record=record)
 
     good_root = olca_schema.Process(id="p-fg", name="FG", category=PROJECT)
-    saved = {"ps-new": {"@type": "ProductSystem", "@id": "ps-new", "name": "FG", "refProcess": {"@id": "p-fg"}, "category": None}}
+    initial = {"correct": PROJECT, "foreign": "elsewhere"}.get(case)
+    saved = {
+        "@type": "Flow" if case == "wrong_type" else "ProductSystem",
+        "@id": "ps-new",
+        "name": "other" if case == "wrong_name" else "FG",
+        "refProcess": {"@id": "p-bg" if case == "wrong_process" else "p-fg"},
+        "category": initial,
+    }
     calls = []
 
     def fake_rpc(self, method, params=None):
@@ -135,9 +166,20 @@ def test_create_categorized_product_system_guards_category(monkeypatch):
         if method == "data/get" and params["@type"] == "Process":
             return good_root.to_dict(), None
         if method == "data/get" and params["@type"] == "ProductSystem":
-            return dict(saved["ps-new"]), None
+            assert events == [dict(phase="created", id="ps-new")]
+            if case == "lost_get":
+                raise ConnectionError("read lost")
+            return dict(saved), None
         if method == "data/put":
-            saved[params["@id"]] = dict(params)
+            assert events[-1] == dict(
+                phase="first_read", id="ps-new", observed_category=None
+            )
+            assert params == dict(saved, category=PROJECT)
+            if case == "lost_put":
+                raise ConnectionError("write lost")
+            if case == "ambiguous_put":
+                return None, None
+            saved.update(params)
             return {"@id": params["@id"]}, None
         raise AssertionError(method)
 
@@ -145,9 +187,36 @@ def test_create_categorized_product_system_guards_category(monkeypatch):
     monkeypatch.setattr(
         client,
         "get_descriptor",
-        lambda t, uid: SimpleNamespace(id=uid, category=saved[uid]["category"]),
+        lambda t, uid: SimpleNamespace(
+            id=uid, category=None if case == "wrong_final" else saved["category"]
+        ),
     )
-    sid = client.create_categorized_product_system(good_root, cfg, PROJECT)
-    assert sid == "ps-new"
-    assert saved["ps-new"]["category"] == PROJECT
-    assert calls == ["data/get", "data/create/system", "data/get", "data/put"]
+
+    def create():
+        return client.create_categorized_product_system(
+            good_root, cfg, PROJECT, record=record
+        )
+
+    if case in ("root", "correct"):
+        assert create() == "ps-new"
+        assert saved["category"] == PROJECT
+        assert events[-1] == dict(
+            phase="first_read", id="ps-new", observed_category=initial
+        )
+    else:
+        error = {
+            "lost_get": ConnectionError,
+            "lost_put": ConnectionError,
+            "ambiguous_put": OpenLCARequestError,
+            "lost_record": OSError,
+            "wrong_final": ValueError,
+        }.get(case, PermissionError)
+        with pytest.raises(error):
+            create()
+    assert events[0] == dict(phase="created", id="ps-new")
+    expected = ["data/get", "data/create/system"]
+    if case != "lost_record":
+        expected.append("data/get")
+    if case in ("root", "lost_put", "ambiguous_put", "wrong_final"):
+        expected.append("data/put")
+    assert calls == expected
