@@ -161,7 +161,8 @@ def offered_controls(role, tools):
         props = read["inputSchema"]["properties"]
         props.pop("source", None)
         read["description"] = (
-            "空参数读主稿，用 index 或 item_ids 定位。" if "revision" in props else ""
+            "空参数读当前主稿，用 index 或 item_ids 定位。编辑或复核前先读稿，写入失败以主稿为准。"
+            if "revision" in props else ""
         )
         if "calculation_id" in props:
             read["description"] += "按编号单独读回执。"

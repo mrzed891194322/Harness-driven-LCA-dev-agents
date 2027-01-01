@@ -1,6 +1,8 @@
-task: |-
-  核对计量基准和单位，用 calculation.evaluate 或 calculation.convert 计算，按回执补全清单。缺参数时保留未知。
-contacts: [editor, reviewer]
+task: >-
+  核对计量基准和单位，按委托补算或独立验算。向委托方说明结果、依据及缺失的参数。
+contacts:
+  editor: 编辑岗委托补算时按计算回执补全清单，向编辑岗回复已改条目。仅验算时不改稿。
+  reviewer: 复核岗委托验算时保持原稿不变，向复核岗回复算式、结果与差异。
 tools:
   reader: [read, pdf]
   schema: [read, receipt, inspect, validate, edit]

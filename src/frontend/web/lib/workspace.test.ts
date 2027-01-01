@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, agentOperations, decidePanelTarget, draftKey, initialPlan, isPanelProject,
+  activePlan, agentOperations, contactNames, decidePanelTarget, draftKey, initialPlan, isPanelProject,
   newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
   projectLabel, restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
@@ -19,6 +19,19 @@ const catalog: Catalog = {
     agents: { editor: { write: ["foreground"], tools: [], contacts: [] } },
   })),
 };
+
+test("expert guidance is opt-in and only submitted for the selected node", () => {
+  const nodes = [{ ...catalog.nodes[1], experts: { stock: "Inventory" } }];
+  const draft = initialPlan(flow, "new", "");
+  assert.equal(activePlan(draft, flow, nodes).expert, undefined);
+  const saved = JSON.stringify({ ...draft, inputVersion: 3, expert: "stock" });
+  const restored = restorePlan(flow, "new", "", saved);
+  assert.equal(activePlan(restored, flow, nodes).expert, "stock");
+  assert.equal(activePlan(restored, flow, catalog.nodes).expert, undefined);
+  assert.equal(restorePlan({ ...flow, id: "other" }, "new", "", saved).expert, undefined);
+  assert.deepEqual(contactNames({ tools: [], contacts: { reviewer: "verify" } }), ["reviewer"]);
+  assert.deepEqual(contactNames({ tools: [], contacts: ["editor"] }), ["editor"]);
+});
 
 test("node cards keep all matching personal plans and their original IDs", () => {
   const alias = { ...flow, id: "my-study" };

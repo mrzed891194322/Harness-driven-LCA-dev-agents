@@ -9,6 +9,7 @@ from pypdf import PdfWriter
 from backend.lca.contracts import initial_draft
 from backend.lca.control import descriptors
 from backend.lca.definitions import Catalog, validate
+from backend.lca.foreground_actions import ACTIONS
 from backend.lca.storage import atomic_json
 from tests.test_foreground_items import editor as legacy_editor
 from tests.test_lca_contract import SCHEMA
@@ -176,6 +177,15 @@ def test_foreground_editor_catalog_hides_schema_edit_and_keeps_read_tools():
     editor = assigned["agents"]["editor"]
     calculator = assigned["agents"]["calculator"]
     reviewer = assigned["agents"]["reviewer"]
+    for role in (editor, calculator, reviewer):
+        assert "供后续 LCI 映射与建模使用" in role["prompt"]
+        assert "场景与动作" not in role["prompt"]
+        assert "provider_receipt_id" not in role["prompt"]
+    for op in ACTIONS:
+        name = "schema." + op
+        assert name in editor["operations"]
+        for role in (calculator, reviewer):
+            assert name not in role["operations"] and name not in role["prompt"]
     assert "schema.edit" not in editor["operations"]
     assert "schema.add_flows" in editor["operations"]
     assert "schema.add_derived_flow" in editor["operations"]
@@ -198,6 +208,16 @@ def test_foreground_editor_catalog_hides_schema_edit_and_keeps_read_tools():
     assert "edit" not in tools
     assert "add_flows" in tools
     assert "add_derived_flow" in tools
+    assert "correct_item" in tools
+    assert "不改变任务或授权" in tools["shared_read"]["description"]
+    assert "本行" in tools["add_flows"]["inputSchema"]["properties"]["rows"][
+        "items"
+    ]["properties"]["to_unit"]["description"]
+    for name in ("add_grouped_flows", "add_grouped_subtotal", "group_items"):
+        fields = tools[name]["inputSchema"]["properties"]
+        if "total" in fields:
+            fields = fields["total"]["properties"]
+        assert "计入" in fields["map_as"]["description"]
     calc_tools = descriptors(spec, "calculator")
     assert "edit" in calc_tools
     assert "items" in calc_tools["edit"]["inputSchema"]["properties"]

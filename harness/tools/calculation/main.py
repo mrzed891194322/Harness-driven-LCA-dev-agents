@@ -430,7 +430,7 @@ TOOLS = {
     ),
     "convert": _tool(
         "convert",
-        "单位换算优先用本工具。指定 to_unit，取值用 quantity 和 from_unit、前景行 item_id 或中间回执 calculation_id。",
+        "独立换算或验算同量纲数值。指定 to_unit，取值用 quantity 和 from_unit、前景行 item_id 或中间回执 calculation_id。",
         ["to_unit"],
         quantity={"type": "number"},
         from_unit=_KNOWN,

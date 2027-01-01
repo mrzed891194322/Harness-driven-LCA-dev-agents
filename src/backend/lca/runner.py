@@ -38,6 +38,8 @@ def _spec(p: Project, task: dict, state: dict) -> tuple[dict, dict]:
             {k: s[k] for k in ("id", "name", "sha256")} for s in task["sources"]
         ],
     }
+    if node.get("expert"):
+        metadata["expert"] = node["expert"]
     if task.get("baseline") and out == "foreground":
         if not task.get("parent_draft"):
             raise ValueError("缺少修订底稿，请重新选择正式版本。")

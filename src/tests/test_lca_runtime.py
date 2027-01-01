@@ -194,7 +194,8 @@ def test_submit_after_voluntary_review_and_after_recheck(tmp_path, task):
             assert not project.history("inventory")
             assert call("send", to="D", message="原始用量有修正，请复查")["ok"]
         else:
-            assert "可直接 deliver()" in prompt
+            assert "可直接" not in prompt
+            assert "版本未变时交付可免重读" in prompt
             assert call("deliver")["accepted"]
 
     out = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=driver)

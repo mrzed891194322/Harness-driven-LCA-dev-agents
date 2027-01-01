@@ -491,7 +491,9 @@ def test_v2_mapping_is_read_only_and_revision_requires_source_recheck(
     assert validate(dict(inventory, type="foreground@5"), SCHEMA)
     assert project.version("foreground", "v1") == inventory
     editor = fresh["nodes"][0]["agents"]["editor"]
-    assert "correction" in editor["prompt"]
+    assert "原始记录" in editor["prompt"]
+    assert "correction" not in editor["prompt"]
+    assert "correct_item" in editor["controls"]
     assert {
         "calculation.evaluate",
         "calculation.convert",

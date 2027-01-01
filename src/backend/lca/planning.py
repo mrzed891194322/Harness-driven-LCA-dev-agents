@@ -13,7 +13,7 @@ from backend.core.agents.assignment_models import load_default_model
 
 from . import annotations, revision, tool_groups
 from .control import descriptors
-from .definitions import Catalog, Node, format_contacts
+from .definitions import Catalog, Node, expert_prompt, format_contacts
 from .storage import Project, load_json, safe_id
 
 
@@ -36,6 +36,7 @@ class Plan(BaseModel):
     notes: str = ""
     models: dict[str, str] = {}
     prompts: dict[str, str] = {}
+    expert: str = ""
     token: str = ""
 
     @model_validator(mode="before")
@@ -88,6 +89,20 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
     result = node.snapshot()
     result.pop("inputs", None)
     common = result.pop("common_prompt")
+    # Resolve once for the entire node. Each Pi session (including handoffs)
+    # receives the same frozen method in its role system prompt.
+    if plan.expert:
+        if plan.expert not in node.experts:
+            raise ValueError("所选专家提示词不适用于当前节点，请刷新预览")
+        method = expert_prompt(root, plan.expert)
+        result["expert"] = {
+            "id": plan.expert,
+            "sha256": hashlib.sha256(method.encode()).hexdigest(),
+        }
+        expert_section = f"专家方法（{plan.expert}）\n{method}"
+    plan_view = {"mode": plan.mode, "fields": plan.fields, "notes": plan.notes}
+    if plan.mode == "revise":
+        plan_view["base"] = plan.base
     context = {**result, "schema": schema or {}, "sources": sources, "key": node.output}
     for name, role in result["agents"].items():
         enabled = descriptors(context, name)
@@ -104,8 +119,11 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
             role["operations"] = list(tool_groups.routes(role, enabled).values())
         prompt = [
             tool_groups.hint(common) if role.get("grouped") else common,
+            "本轮计划：" + json.dumps(plan_view, ensure_ascii=False),
             f"岗位 {name}（{node.title}）。{role['task']}",
         ]
+        if plan.expert:
+            prompt.append(expert_section)
         edits = enabled.get("edit", {}).get("inputSchema", {}).get("properties", {})
         if not role.get("grouped"):
             prompt.append("本次工具：" + ", ".join(actions + role["tools"]))
@@ -212,14 +230,6 @@ def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) 
                 prompt.append(
                     "workflow.deliver 成功才算交付。"
                 )
-            if "read_receipt" in role["controls"]:
-                prompt.append(
-                    "schema.read 可按 calculation_id 或 provider_receipt_id 取回执。"
-                )
-        plan_view = {"mode": plan.mode, "fields": plan.fields, "notes": plan.notes}
-        if plan.mode == "revise":
-            plan_view["base"] = plan.base
-        prompt.append("本轮计划：" + json.dumps(plan_view, ensure_ascii=False))
         key = node.id + "." + name
         guidance = plan.prompts.get(key) or plan.prompts.get(name)
         if guidance:

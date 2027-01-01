@@ -1,7 +1,7 @@
 task: |-
-  按原件建立计划范围内的清单。
+  根据原件建立和修订清单，保留各条记录的出处，填写参考流、覆盖情况和缺口。
 contacts:
-  calculator: 需要协助换算或验算时转交
+  calculator: 需要补算或验算时，转交相关条目并说明要求。
   reviewer: 初稿 schema.validate 通过后，用 workflow.send 送审。自算和验算不代替复核。收到回复后决定修订或交卷。
 tools:
   reader: [read, pdf]

@@ -88,14 +88,15 @@ def test_node_chooses_its_own_route_and_submitter(tmp_path, peers):
     assert roles["river"]["model"] == "x/y"
     for name, role in roles.items():
         prompt = role["prompt"]
-        assert "单人或没有联系人时无需交接" in prompt and "send(to,message)" in prompt
+        assert "生命周期评价" in prompt and "single node" in prompt
+        assert "单人或没有联系人时无需交接" not in prompt and "send(to,message)" not in prompt
         assert "节点共用说明" in prompt and f"task-{name}" in prompt
         assert ("本轮限定" in prompt) == (name == "river")
         assert not {"write", "mapping_tools", "review", "shared_notes"} & set(role)
         assert role["read_targets"] == ["draft"]
         assert ("send" in role["actions"]) == bool(peers)
         assert ("review" in role["actions"]) == (name == "north")
-        assert prompt.count("按联系人协作约定送审") == 1
+        assert ("check_next" in prompt) == bool(peers)
         assert ("deliver" in role["actions"]) == (name == names[-1])
     spec = dict(
         node,
@@ -268,6 +269,9 @@ def test_three_public_nodes_share_the_same_group_names_and_selective_grants():
             sources=[dict(id="source-a")],
         )
         for actor, role in assigned["agents"].items():
+            prompt = role["prompt"]
+            assert prompt.count(catalog.nodes[key].description) == 1
+            assert "只读获准资料" not in prompt and "分歧列入缺口" not in prompt
             operations = role["operations"]
             assert len(operations) == len(set(operations))
             assert "reader.read" in operations and "schema.read" in operations
@@ -309,6 +313,11 @@ def test_grouped_reader_is_bound_once_and_does_not_grant_draft_access():
     tools = descriptors(spec, "r")
     assert tool_groups.offered_controls(role, tools) == {}
     assert tool_groups.routes(role, tools) == {"file_reader.read": "reader.read"}
+    prompt = _prompt(spec, "读原件", "r")
+    assert "source-a" in prompt and "主稿" not in prompt
+    role["controls"] = ["read_receipt"]
+    assert _prompt(spec, "查回执", "r") == "查回执"
+    role["controls"] = ["read_source"]
     spec["sources"] = []
     assert not tool_groups.routes(role, descriptors(spec, "r"))
     role["controls"] = ["read_receipt"]

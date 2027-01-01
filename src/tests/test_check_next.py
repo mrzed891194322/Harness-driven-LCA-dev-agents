@@ -13,8 +13,12 @@ from backend.lca.storage import Project
 
 ROOT = Path(__file__).resolve().parents[2]
 EDITOR_NOTES = {
-    "calculator": "需要协助换算或验算时转交",
+    "calculator": "需要补算或验算时，转交相关条目并说明要求。",
     "reviewer": "初稿 schema.validate 通过后，用 workflow.send 送审。自算和验算不代替复核。收到回复后决定修订或交卷。",
+}
+REVIEWER_NOTES = {
+    "editor": "复核完成后先用 workflow.review 登记结论和依据，再用 workflow.send 回复具体问题和建议。",
+    "calculator": "对换算或计算口径有疑问时，委托独立验算。",
 }
 
 
@@ -62,7 +66,11 @@ def test_opening_prompt_renders_contact_notes_and_check_hint():
     assert "workflow.check_next" in editor["prompt"]
     assert "核对基准、出处和缺口再交卷" not in editor["prompt"]
     reviewer = assigned["agents"]["reviewer"]
-    assert chr(10).join(["协作约定", "- editor：复核完成后先用 workflow.review 登记结论和依据，再用 workflow.send 回复具体问题和建议。", "- calculator：发现换算或计算口径疑问时核对"]) in reviewer["prompt"]
+    assert format_contacts(REVIEWER_NOTES, True) in reviewer["prompt"]
+    calculator = assigned["agents"]["calculator"]
+    assert "补算" in calculator["contacts"]["editor"]
+    assert "保持原稿不变" in calculator["contacts"]["reviewer"]
+    assert format_contacts(calculator["contacts"], True) in calculator["prompt"]
     spec = {**assigned, "schema": {}}
     for role in assigned["agents"]:
         assert "check_next" in descriptors(spec, role)
@@ -144,6 +152,45 @@ def test_check_then_send_or_deliver_is_free_choice(tmp_path):
     assert result.get("code") != "check_next_required"
 
 
+def test_delegation_and_return_each_need_their_own_check(tmp_path):
+    """Exercise Control directly: scripted runtime drivers insert checks themselves."""
+    project, spec = _project(tmp_path)
+    revision = project.read(spec["key"])["revision"]
+    for index, (sender, recipient) in enumerate(
+        [
+            ("editor", "calculator"),
+            ("calculator", "editor"),
+            ("editor", "reviewer"),
+            ("reviewer", "calculator"),
+            ("calculator", "reviewer"),
+            ("reviewer", "editor"),
+        ]
+    ):
+        turn = tmp_path / "turns" / str(index)
+        turn.mkdir(parents=True)
+        actor = Control(project, spec, sender, turn)
+        args = {"to": recipient, "message": "核对凭证与用量"}
+        assert actor.call("send", **args)["code"] == "check_next_required"
+        checked = actor.call("check_next")
+        assert checked == {
+            "ok": True,
+            "contacts": format_contacts(spec["agents"][sender]["contacts"], True),
+        }
+        assert checked["contacts"] in spec["agents"][sender]["prompt"]
+        assert actor.call("send", **args)["accepted"]
+
+    # A reusable read of an unchanged draft does not grant this turn's exit check.
+    spec["delivery_revision"] = revision
+    final = tmp_path / "turns" / "final"
+    final.mkdir()
+    editor = Control(project, spec, "editor", final)
+    assert editor.call("deliver")["code"] == "check_next_required"
+    assert editor.call("check_next")["ok"]
+    assert project.read(spec["key"])["revision"] == revision
+    result = editor.call("deliver")
+    assert not result["accepted"] and result["errors"]  # Incomplete draft.
+
+
 def test_roles_without_contacts_are_not_gated(tmp_path):
     project, spec = _project(
         tmp_path,
@@ -179,7 +226,7 @@ def test_minimal_check_response_across_turns(tmp_path):
             status = call("check_next")
             assert status == {
                 "ok": True,
-                "contacts": chr(10).join(["协作约定", "- editor：复核完成后先用 workflow.review 登记结论和依据，再用 workflow.send 回复具体问题和建议。", "- calculator：发现换算或计算口径疑问时核对"]),
+                "contacts": format_contacts(REVIEWER_NOTES, True),
             }
             assert call("send", to="editor", message="已对照原件")["ok"]
         else:

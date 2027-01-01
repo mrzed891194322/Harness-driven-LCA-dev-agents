@@ -1,10 +1,14 @@
 export type Source = { id: string; name: string; size: number; note: string };
 export type Role = {
-  operations?: string[]; controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[];
+  operations?: string[]; controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[] | Record<string, string>;
   task?: string; prompt?: string; model?: string; write?: string[];
 };
+export function contactNames(role: Role): string[] {
+  return Array.isArray(role.contacts) ? role.contacts : Object.keys(role.contacts ?? {});
+}
 export type NodeSpec = {
   id: string; title: string; description?: string; output?: string; entry?: string;
+  experts?: Record<string, string>;
   agents: Record<string, Role>; delivery: { by: string };
 };
 export type Workflow = {
@@ -20,6 +24,7 @@ export type ParentItem = {
 };
 export type Plan = {
   workflow: string; mode: "new" | "revise";
+  expert?: string;
   base?: string; revisions?: ItemRevision[];
   source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
@@ -177,6 +182,7 @@ export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string
     all_sources: saved?.all_sources !== false,
     source_ids: Array.isArray(saved?.source_ids) ? saved.source_ids : [],
     notes: saved?.notes ?? "", fields: saved?.fields ?? {},
+    ...(saved?.expert && saved.workflow === workflow.id ? { expert: saved.expert } : {}),
     prompts: saved?.prompts ?? {}, models: saved?.models ?? {},
     revisions: Array.isArray(saved?.revisions) ? saved.revisions.filter(item =>
       item && typeof item.item_id === "string" && typeof item.request === "string") : [],
@@ -223,12 +229,14 @@ export function selectedSourceIds(files: Source[], plan: PlanDraft): string[] {
 
 // Do not send hidden settings from a different input route or stale role configuration.
 export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[]): Plan {
+  const experts = nodes.find(node => node.id === workflow.target)?.experts ?? {};
   const roles = new Set(nodes.flatMap(node => Object.keys(node.agents).map(id => node.id + "." + id)));
   const visible = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).filter(([name, text]) => roles.has(name) && text.trim()));
   const revisions = (plan.revisions ?? []).filter(item => item.item_id.trim() && (item.request.trim() || item.evidence_id?.trim()));
   return {
     workflow: workflow.id, mode: plan.mode, notes: plan.notes,
+    ...(plan.expert && Object.hasOwn(experts, plan.expert) ? { expert: plan.expert } : {}),
     source_ids: plan.source_ids,
     ...(plan.mode === "revise" && plan.base ? { base: plan.base } : {}),
     ...(plan.mode === "revise" && revisions.length ? { revisions } : {}),

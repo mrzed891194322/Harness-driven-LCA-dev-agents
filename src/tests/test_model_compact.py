@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from backend.lca import tool_groups
 from backend.lca.control import Control
 from backend.lca.runtime import _prompt
 from tests.test_mapping_actions import ok
@@ -57,7 +58,10 @@ def select(rid, **kwargs):
 
 def test_short_form_two_stages(task):
     c, db, rid, _ = task
-    assert "read {}" in _prompt(c.spec, "go", "editor")
+    prompt = _prompt(c.spec, "go", "editor")
+    assert "meter.txt" in prompt and "read {}" not in prompt
+    read = tool_groups.offered_controls(c.spec["agents"]["editor"], c.tools)["read"]
+    assert "空参数读当前主稿" in read["description"]
     ok(c, "read")
     ok(c, "read", source="S1")
     ok(

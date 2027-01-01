@@ -1024,9 +1024,9 @@ def test_xlsx_mapping_keeps_amount_and_rejects_invented_sources(root):
     node = result["nodes"][0]
     assert "inputs" not in node
     for role in node["agents"].values():
-        assert role["prompt"].count("Schema Editor") == 1
-        assert "shared_write(name,text)" in role["prompt"]
-        assert "send(to,message)" in role["prompt"]
+        assert role["prompt"].count("生命周期评价") == 1
+        assert "shared_write(name,text)" not in role["prompt"]
+        assert "send(to,message)" not in role["prompt"]
         assert "check_access" not in role["prompt"]
     # The direct-input editor should only see direct-input instructions.
     prompt = node["agents"]["editor"]["prompt"]

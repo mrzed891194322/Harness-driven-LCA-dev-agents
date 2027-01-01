@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Bot, Boxes, FolderOpen, LogIn } from "lucide-react";
-import type { NodeSpec, Plan } from "../../lib/workspace";
+import { contactNames, type NodeSpec, type Plan } from "../../lib/workspace";
 import { useText } from "../workspace";
 import "./agent-topology.css";
 
@@ -417,7 +417,7 @@ export function AgentTopology({ nodes, plan, defaultModel, selection, onSelect }
       {groups.map(group => {
         const { node, names, positions, agentWidth, agentHeight, innerWidth, innerHeight } = group;
         const selected = selection?.node === node.id ? selection.agent : undefined;
-        const edges = names.flatMap(from => [...new Set(node.agents[from].contacts ?? [])]
+        const edges = names.flatMap(from => [...new Set(contactNames(node.agents[from]))]
           .filter(to => to !== from && positions.has(to))
           .map(to => ({ from, to })));
         return <section key={node.id} className="agent-topology" data-node={node.id}
@@ -438,7 +438,7 @@ export function AgentTopology({ nodes, plan, defaultModel, selection, onSelect }
                 const b = positions.get(to)!;
                 const dx = b.x - a.x, dy = b.y - a.y;
                 const length = Math.hypot(dx, dy) || 1;
-                const reverse = node.agents[to].contacts?.includes(from);
+                const reverse = contactNames(node.agents[to]).includes(from);
                 const offset = reverse ? Math.min(30, Math.max(16, length * .09)) : 0;
                 const control = {
                   x: (a.x + b.x) / 2 - dy / length * offset,

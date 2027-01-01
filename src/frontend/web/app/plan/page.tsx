@@ -169,6 +169,8 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const [error, setError] = useState("");
   const [draftError, setDraftError] = useState("");
   const nodes = planNodes(catalog, workflow);
+  const experts = nodes[0]?.experts ?? {};
+  const expert = plan.expert && Object.hasOwn(experts, plan.expert) ? plan.expert : "";
   const path = basePath(project);
   const usesDatabase = workflow.fields.some(field => field.id === "database");
   const buildsModel = nodes.some(node => Object.values(node.agents).some(role => role.controls?.includes("build_model")));
@@ -397,6 +399,14 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
                   onChange={e => update({ fields: { ...plan.fields, [field.id]: e.target.value } })}/>}
             </label>)}
         </div>
+        {Object.keys(experts).length > 0 && <label className="lca-field">
+          {t("专家提示词", "Expert guidance")}
+          <select value={expert} onChange={e => update({ expert: e.target.value })}>
+            <option value="">{t("关闭", "Off")}</option>
+            {Object.entries(experts).map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+          </select>
+          <small>{t("应用于本节点所有岗位。可在运行预览中查看全文。", "Applies to every role in this node. Inspect the full text in the run preview.")}</small>
+        </label>}
         <label className="lca-field">{mode === "revise" ? t("整稿说明", "Whole-document notes") : t("研究计划与补充要求", "Study plan and instructions")}
           <textarea rows={6} value={plan.notes} onChange={e => update({ notes: e.target.value })}
             placeholder={mode === "revise"
@@ -448,6 +458,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           {workflow.fields.map(({ id, label, options, placeholder }) => <div className="lca-pair" key={id}>
             <dt>{label}</dt><dd>{options ? options[plan.fields[id]] || placeholder || "—" : plan.fields[id] || "—"}</dd>
           </div>)}
+          {Object.keys(experts).length > 0 && <><dt>{t("专家提示词", "Expert guidance")}</dt><dd>{experts[expert] || t("关闭", "Off")}</dd></>}
           {plan.notes && <><dt>{t("要求", "Instructions")}</dt><dd>{plan.notes}</dd></>}
           {mode === "revise" && preview.revision_notes && <>
             <dt>{t("条目-用户意见", "Item notes")}</dt>

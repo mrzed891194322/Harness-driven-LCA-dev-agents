@@ -1,7 +1,9 @@
 id: foreground
 order: 10
 title: 前景清单
-description: 从原始资料提取或整理已有清单，逐项记录来源、推算和缺口。
+description: 本节点编制前景清单，供后续 LCI 映射与建模使用。
+experts:
+  foreground_lci: 前景清单计量与证据核对
 output: foreground
 entry: editor
 agents: [editor, calculator, reviewer]

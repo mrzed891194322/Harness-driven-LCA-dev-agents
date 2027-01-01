@@ -6,7 +6,7 @@ import "./agent-options.css";
 import { AgentTopology } from "./agent-topology";
 import { apiFetch } from "../../lib/api";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
-import { agentOperations, type NodeSpec, type Plan } from "../../lib/workspace";
+import { agentOperations, contactNames, type NodeSpec, type Plan } from "../../lib/workspace";
 import { useSettings } from "../settings/settings-context";
 import { message, Notice, ReadHint, request, send, useText } from "../workspace";
 
@@ -142,8 +142,9 @@ export function AgentOptions({ nodes, plan, update }: Props) {
           <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("工具与联系人", "Tools and contacts")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
           <div className="flow-block-body">
             <h4>{t("可联系", "Contacts")}</h4>
-            <ul className="flow-path-list">{selectedAgent.contacts?.length ?
-              selectedAgent.contacts.map(contact => <li key={contact}><code className="flow-path-chip">{contact}</code></li>) :
+            <ul className="flow-path-list">{contactNames(selectedAgent).length ?
+              contactNames(selectedAgent).map(contact => <li key={contact}><code className="flow-path-chip">{contact}</code>
+                {!Array.isArray(selectedAgent.contacts) && <span>{selectedAgent.contacts[contact]}</span>}</li>) :
               <li className="flow-empty">{t("无", "None")}</li>}</ul>
             <h4>{t("可用工具", "Available tools")}</h4>
             <ReadHint/>

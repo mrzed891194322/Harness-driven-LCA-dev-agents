@@ -63,6 +63,7 @@ class Node(Definition):
     description: str = ""
     fields: list[PlanField] = []
     common_prompt: str = ""
+    experts: dict[str, str] = Field(default_factory=dict)
     output: str
     inputs: dict[str, str] = {}
     entry: str
@@ -308,7 +309,9 @@ def _node(file: Path, shared: str) -> Node:
                 agents[name] = role = _definition(ref)
             if isinstance(role, dict) and ("controls" in role or "grouped" in role):
                 raise ValueError("请通过 agents 列表和工具挂载声明权限")
-    raw["common_prompt"] = "\n".join(filter(None, (shared, _prompt_file(file.parent))))
+    raw["common_prompt"] = "\n".join(
+        filter(None, (shared, raw.get("description"), _prompt_file(file.parent)))
+    )
     return Node.model_validate(raw)
 
 
@@ -319,7 +322,22 @@ def _prompt_file(folder: Path) -> str:
     return path.read_text("utf8").strip() if path.exists() else ""
 
 
+def expert_prompt(root: Path, key: str) -> str:
+    """Read a registered method, never a path supplied by the caller."""
+    path = root / "harness" / "prompt" / "expert" / (safe_id(key) + ".md")
+    if path.absolute() != path.resolve() or not path.is_file():
+        raise ValueError(f"专家提示词不存在或路径无效：{key}")
+    text = path.read_text(encoding="utf-8-sig").strip()
+    if not text:
+        raise ValueError(f"专家提示词为空：{key}")
+    return text
+
+
 def _check_node(node: Node, schemas: dict, root: Path):
+    for key, label in node.experts.items():
+        safe_id(key)
+        if not label.strip():
+            raise ValueError(f"专家提示词缺少名称：{key}")
     if node.output not in schemas or node.entry not in node.agents:
         raise ValueError(f"{node.id}: output 或 entry 无效")
     if node.inputs:

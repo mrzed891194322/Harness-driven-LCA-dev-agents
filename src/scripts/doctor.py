@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT)]
 
-from backend.lca.definitions import Catalog
+from backend.lca.definitions import Catalog, expert_prompt
 from backend.workflow import langsmith_disabled
 
 
@@ -21,6 +21,8 @@ def check(root: Path) -> bool:
         if not catalog.nodes:
             raise ValueError("没有注册的节点")
         for node in catalog.nodes.values():
+            for key in node.experts:
+                expert_prompt(root, key)
             if not node.delivery:
                 raise ValueError("缺少交卷人")
             print(

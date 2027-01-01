@@ -1,6 +1,6 @@
 # 把已有行标为汇总和分项
 
-已登记行补分组用 `schema.group_items`。`total_id` 指向汇总行，`component_ids` 列出直属分项，`map_as` 选 `total` 或 `components`。
+已登记行补分组用 `schema.group_items`。`total_id` 指向汇总行，`component_ids` 列出直属分项。按委托指定计入层级。汇总用于核查、分项计入时选 `map_as="components"`。汇总计入、分项用于核查时选 `map_as="total"`。
 
 ```json
 {"total_id":"E0","component_ids":["E1"],"map_as":"components"}

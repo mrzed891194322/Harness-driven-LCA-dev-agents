@@ -64,6 +64,10 @@ DERIVED_ACTIONS = frozenset(
 _TEXT = {"type": "string", "minLength": 1, "pattern": r"\S"}
 _REF_HELP = "原件定位，如 S1#L3、S2#表名!B2。"
 _CALC_ID = {"type": "string", "pattern": r"^calc_[0-9a-f]{24}$", "maxLength": 29}
+_MAP_AS = {
+    "enum": ["total", "components"],
+    "description": "后续映射按 total 计入汇总，按 components 计入下级。按委托选择一侧。",
+}
 
 
 def _object(properties, required=None):
@@ -99,7 +103,7 @@ def _scenario_field(plan):
 
 def _identity():
     return {
-        "id": _TEXT,
+        "id": {**_TEXT, "description": "条目编号，原件有编号时沿用。"},
         "flow": {**_TEXT, "description": "原件物料或参数名。"},
         "process": {**_TEXT, "description": "原件中的工序或活动名称。"},
         "kind": {**_TEXT, "description": "类别词，如 material、energy、time。"},
@@ -187,7 +191,7 @@ def _derived_row(plan, extra, receipts):
             "unit": {**_TEXT, "description": "结果单位，无量纲填 1。"},
             "formula": {
                 **_TEXT,
-                "description": "用 inputs 中的变量名列式，支持 + - * / 和括号。",
+                "description": "用 inputs 中的全部变量列式，支持 + - * / 和括号。",
             },
             "inputs": {
                 "type": "array",
@@ -216,7 +220,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
         for schema in (flow_row, observation_row, parameter_row):
             schema["properties"]["to_unit"] = {
                 **_TEXT,
-                "description": "可选目标单位。value、unit 仍照录原件。",
+                "description": "需要换算时在本行填目标单位。value 和 unit 照录原件，无需另增一行。",
             }
     missing_flow = _missing_row(plan, _exchange())
     missing_observation = _missing_row(plan, {"basis": _TEXT, **_exchange()})
@@ -226,7 +230,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
             **_identity(),
             **_exchange(),
             **_reading(),
-            "map_as": {"enum": ["total", "components"]},
+            "map_as": _MAP_AS,
             **_scenario_field(plan),
         }
     )
@@ -235,7 +239,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
             **_identity(),
             **_exchange(),
             **_reading(),
-            "map_as": {"enum": ["total", "components"]},
+            "map_as": _MAP_AS,
             "parent_id": _TEXT,
             **_scenario_field(plan),
         }
@@ -271,7 +275,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
     derived_parameter = _derived_row(plan, {"basis": _TEXT}, receipts)
     tools = {
         "set_summary": (
-            "写入参考流、覆盖情况和缺口。coverage 选 complete 或 partial。",
+            "非空稿按委托的计量基准写入参考流。覆盖情况和缺口只看范围内的资料。",
             _object(
                 {
                     "reference_flow": _object(
@@ -352,7 +356,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
                         "items": _TEXT,
                         "uniqueItems": True,
                     },
-                    "map_as": {"enum": ["total", "components"]},
+                    "map_as": _MAP_AS,
                 }
             ),
         ),
@@ -373,7 +377,7 @@ def descriptors(control_spec, *, receipts=False, convert=False):
                             "adopted",
                             "rejected",
                         ],
-                        "description": "候选用 candidate 保持原选择、select 采用新值、pending 待定。勘误用 proposed、adopted 或 rejected。",
+                        "description": "候选用 candidate 保持原选择、select 采用新值、pending 待定。勘误仅 adopted 生效，保留原值。",
                     },
                     "selected": {
                         "type": ["string", "null"],

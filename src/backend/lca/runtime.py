@@ -43,22 +43,16 @@ def _prompt(spec: dict, message: str, actor: str) -> str:
         if sources or (pdf and s["id"] != (spec.get("annotations") or {}).get("id"))
     ]
     if role.get("grouped"):
-        lines = []
+        # Tool usage belongs to the granted tools. Keep the turn message specific
+        # to this assignment, including only the resources the role may read.
+        context = {}
         if "read" in (grants or ()):
-            lines.append("先用 schema.read {} 读主稿。")
-        if sources and catalog:
-            lines.append(
-                '原件用 reader.read {"source":"S1"}，长结果按 next_offset 续读。引用用完整 ID#位置。'
-            )
-        lines.extend(
-            [
-                json.dumps(
-                    {"主稿": spec["key"], "授权资料": catalog}, ensure_ascii=False
-                ),
-                message,
-            ]
-        )
-        return "\n".join(lines)
+            context["主稿"] = spec["key"]
+        if catalog:
+            context["授权资料"] = catalog
+        if not context:
+            return message
+        return json.dumps(context, ensure_ascii=False) + "\n" + message
     model = "build_model" in (grants or ())
     context = {"主稿": spec["key"], "授权资料": catalog}
     prompt = []
@@ -214,12 +208,10 @@ def run_node(root: Path, spec: dict, emit, stopped, *, driver=None) -> dict:
         control = Control(project, turn_spec, actor, folder)
         prompt = _prompt(spec, state["message"], actor)
         if prior is not None:
-            deliver = (
-                "workflow.deliver"
-                if spec["agents"][actor].get("grouped")
-                else "deliver"
+            prompt += (
+                f"\n交接前已读取修订 {prior}。版本未变时交付可免重读，"
+                "编辑或复核前仍需读稿。"
             )
-            prompt += f"\n交接前已核对修订 {prior}。若版本未变可直接 {deliver}()，编辑或复核前仍需读稿。"
         if budget - number <= 2:
             prompt += (
                 f"\n本次节点在你之后还可开启 {budget - number} 个协作回合，请考虑收尾。"
