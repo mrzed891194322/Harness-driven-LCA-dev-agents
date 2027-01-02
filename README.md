@@ -8,14 +8,7 @@
 
 ## 基础需求
 
-| 项目 | 要求 |
-|---|---|
-| 系统 | 本轮在 Linux 验证。macOS 和原生 Windows 尚未回归。Windows 请另装 Git for Windows。 |
-| 软件 | Git、[uv](https://docs.astral.sh/uv/)、Node.js 22+、npm。Python 使用 3.12。 |
-| 模型 | 一个可用的模型供应商账号。凭据在面板「设置」中配置。 |
-| 数据库 | 只做前景清单时可以不连库。建模或查库时，打开 openLCA Desktop 中的目标数据库并启用 IPC。 |
-
-缺 `uv` 或 Node.js 时需要你自己安装。详细步骤见[安装与启动](docs/zh-CN/ops/install.md)。
+安装 [uv](https://docs.astral.sh/uv/)、Node.js 22+ 和 npm。使用 Python 3.12。详见[安装与检查](docs/zh-CN/ops/install.md)。
 
 ## 让 Agent 配环境并启动
 
