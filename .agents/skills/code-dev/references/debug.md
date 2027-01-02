@@ -39,7 +39,7 @@ print(counts)
 
 「继续本次运行」会重建工作区、装载已回存的稿件并分配新运行编号。核对 `run_start.restart_of` 后，分别保留前后两次的日志。非正常退出时先确认最后一次成功回存，避免把新启动当成自动断点恢复。
 
-[工作区与归档](../../../../docs/architecture/ARTIFACTS.md) · [离线验证](constraints.md)
+[工作区与归档](../../../../docs/zh-CN/architecture/ARTIFACTS.md) · [离线验证](constraints.md)
 
 ## 调试包和长内容
 

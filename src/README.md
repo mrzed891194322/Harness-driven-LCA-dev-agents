@@ -22,7 +22,7 @@ npm run restart  # stop + start，不会叠出第二个 pi-runtime
 
 日常停止使用 `npm run stop`。每个仓库副本只有一个 Pi 运行时，Linux 和 macOS 使用 Unix 套接字 `.local/run/pi-runtime.sock`，Windows 使用 `tcp://127.0.0.1:<端口>` 并需安装 Git for Windows。项目运行器在后端进程内连接该服务。
 
-每次启动只重建 `workspace/projects/<pid>/` 对应的任务工作区，回存到 `.local/projects/<pid>/`。查日志见[工作区与归档](../docs/architecture/ARTIFACTS.md)。
+每次启动只重建 `workspace/projects/<pid>/` 对应的任务工作区，回存到 `.local/projects/<pid>/`。查日志见[工作区与归档](../docs/zh-CN/architecture/ARTIFACTS.md)。
 
 开发时可以单独启动 API。
 

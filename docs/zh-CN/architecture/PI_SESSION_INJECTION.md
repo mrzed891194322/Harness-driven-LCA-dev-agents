@@ -8,4 +8,4 @@
 
 这些限制由运行时和工具接口执行。接入自定义 MCP 时应单独审查该进程能接触的文件、凭据、网络与返回内容。
 
-[排查一次会话](../../.agents/skills/code-dev/references/debug.md) · [工具授权](MCP_TOOLS.md) · [工作区与归档](ARTIFACTS.md)
+[排查一次会话](../../../.agents/skills/code-dev/references/debug.md) · [工具授权](MCP_TOOLS.md) · [工作区与归档](ARTIFACTS.md)

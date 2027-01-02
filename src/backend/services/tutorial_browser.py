@@ -1,8 +1,10 @@
-"""Read-only catalog of Markdown tutorials under docs/guide/tutorial."""
+"""Read-only catalog of Markdown tutorials under docs/<locale>/tutorials."""
 
 from __future__ import annotations
 
 from pathlib import Path
+
+from backend.settings import load_flat, normalize_gui_lang
 
 _TEXT_SUFFIXES = {".md"}
 _ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
@@ -14,6 +16,8 @@ _GROUP_LABELS = {
     "workflow": "工作流",
 }
 _GROUP_ORDER = ["", "basics", "panel", "workflow"]
+_DEFAULT_DOCS_LOCALE = "zh-CN"
+_GUI_LANG_TO_DOCS = {"zh": "zh-CN", "en": "en"}
 
 
 class TutorialPathError(ValueError):
@@ -90,7 +94,19 @@ def first_tutorial_path(project: Path) -> str | None:
 
 
 def _tutorial_root(project: Path) -> Path:
-    return project / "docs" / "guide" / "tutorial"
+    locale = _docs_locale(project)
+    candidate = project / "docs" / locale / "tutorials"
+    if candidate.is_dir():
+        return candidate
+    return project / "docs" / _DEFAULT_DOCS_LOCALE / "tutorials"
+
+
+def _docs_locale(project: Path) -> str:
+    try:
+        gui_lang = normalize_gui_lang(load_flat(project).get("GUI_LANG") or "zh")
+    except OSError:
+        gui_lang = "zh"
+    return _GUI_LANG_TO_DOCS.get(gui_lang, _DEFAULT_DOCS_LOCALE)
 
 
 def _collect(root: Path) -> list[Path]:

@@ -1,12 +1,25 @@
-# LCA Harness 文档
+# 文档
 
-| 读者 | 从这里开始 |
-|---|---|
-| 研究者 | [面板教程](guide/tutorial/README.md) · [使用已有资料与修订](guide/tutorial/panel/run-lca.md) |
-| 实验和调试 | [外部测试包说明](../src/tests/cases/foreground/README.md) · [本机目录](../.local/README.md) · [日志排查](../.agents/skills/code-dev/references/debug.md) |
-| 本地部署 | [安装与环境](guide/lang_CN/env_setup.md) · [服务与备用端口](ops/SERVE_DEV.md) · [排查问题](ops/ISSUES.md) |
-| 配置作者 | [定义的位置](guide/lang_CN/harness.md) · [个人扩展示例](../.agents/skills/harness-edit/references/workflow.md) |
-| 维护者 | [开发待办](ops/TODO.md) · [三层职责](architecture/DESIGN.md) · [节点内协作](architecture/WORKFLOW_DESIGN.md) · [共享主稿与版本](architecture/ARTIFACTS.md) |
-| 工具开发者 | [MCP 权限](architecture/MCP_TOOLS.md) · [Pi 上下文](architecture/PI_SESSION_INJECTION.md) |
+本目录按语言和用途存放说明。当前先提供中文。英文和其他语言将使用相同的相对路径，例如 `docs/en/tutorials/README.md` 对应 `docs/zh-CN/tutorials/README.md`。某语言缺少某页时，阅读端回退到中文。
 
-本版内置前景清单、[LCA 建模与计算](guide/tutorial/basics/openlca.md)、贡献分析与敏感性分析。每次选择一个节点，原始资料和已有成果都可以直接作为输入。更早的实现记录和工作流模板可在提交 `2eb0421` 中查阅。已有用户成果应先备份再按输入用途导入。
+图片等与语言无关的资源放在 [assets](assets/)。
+
+## 语言
+
+| 语言 | 目录 | 状态 |
+|---|---|---|
+| 简体中文 | [zh-CN](zh-CN/README.md) | 当前正文 |
+| English | `en/` | 预留，尚未编写 |
+
+从仓库入口开始：[README.md](../README.md)。
+
+## 分类
+
+| 分类 | 中文目录 | 内容 |
+|---|---|---|
+| 项目介绍 | [zh-CN/intro](zh-CN/intro/README.md) | 项目做什么、一次运行怎样完成、成果如何核对 |
+| 教程 | [zh-CN/tutorials](zh-CN/tutorials/README.md) | 面板教程。控制面板「教程」页读取这一目录 |
+| 操作文档 | [zh-CN/ops](zh-CN/ops/README.md) | 安装、启停、排查、面板操作和节点配置 |
+| 架构说明 | [zh-CN/architecture](zh-CN/architecture/DESIGN.md) | 运行边界、协作、版本、工具权限和会话 |
+
+Agent 启停面板见 [.agents/skills/proj-ops](../.agents/skills/proj-ops/SKILL.md)。改实现见 [.agents/skills/code-dev](../.agents/skills/code-dev/SKILL.md)。改节点配置见 [.agents/skills/harness-edit](../.agents/skills/harness-edit/SKILL.md)。

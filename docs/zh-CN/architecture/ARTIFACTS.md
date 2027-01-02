@@ -4,7 +4,7 @@
 
 ## 建模与基准计算
 
-[model@1](../../harness/schemas/model.json) 在一份主稿中保留原始依据、供方选择和实际模型。原始资料与旧清单均可直接参与建模。
+[model@1](../../../harness/schemas/model.json) 在一份主稿中保留原始依据、供方选择和实际模型。原始资料与旧清单均可直接参与建模。
 
 | 字段 | 核查内容 |
 |---|---|
@@ -24,7 +24,7 @@
 - 从项目 `history/model/<版本>/` 按摘要核对正式版。预览和加载仅使用本地档案，工序、连接、交付基准、逐行用量及原件定位可直接沿用。宿主加载父版的计算依据，校验所选原件的摘要。未勾选仍在引用的资料时，预览提示补选。
 - 工作稿移除 `product_system`、`solver`、`inventory`、`impacts`。原有供方及其换算决定不能作为本轮查库证据。旧供方按过程、流和用量单位在修订说明中分组，使用 `openlca.inspect_provider` 取得当前回执，按计量与边界重新选用。无须找回旧产品系统。新版本使用新 UUID，已归档的旧结果保持可查。后台库、方法或原件变化时不承诺数值重现。
 - 三类对象首次写入前均须带配置的分类。先只读核查供方网络，再写入带分类和连接的产品系统，回读对照。多供方歧义、断链、超时或分类不明时停止。大型背景库的耗时和连线仍需用独立工作副本实测。
-- 建模期间，宿主按事件更新 `records/<运行编号>--0/build.json` 和 `openLCA.json`。后者按运行索引新建流、过程和产品系统，原对象引用不参与归属判断。创建意图、返回标识与回读核对分开记录。缺少证据时保留待核。分类相同、名称相同或 IPC 地址相同都不能证明可以删除。参见[只读核查](../guide/tutorial/basics/openlca.md#项目清单与安全检查)。
+- 建模期间，宿主按事件更新 `records/<运行编号>--0/build.json` 和 `openLCA.json`。后者按运行索引新建流、过程和产品系统，原对象引用不参与归属判断。创建意图、返回标识与回读核对分开记录。缺少证据时保留待核。分类相同、名称相同或 IPC 地址相同都不能证明可以删除。参见[只读核查](../tutorials/basics/openlca.md#项目清单与安全检查)。
 
 ## 一轮任务
 
@@ -83,13 +83,13 @@
 
 独立流、汇总和分项均按交付基准计量。台账覆盖的整年若就是交付基准，可直接用年度流。按件交付时，原年度流可作为 `observation` 参与计算。汇总关系与计算依赖分别检查循环。分组只决定允许匹配的范围。总量是否等于分项之和、某一流是否应当映射，由研究者或 Agent 判断。
 
-旧版 @1、@2、@3、@4 的定义冻结在 [legacy](../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
+旧版 @1、@2、@3、@4 的定义冻结在 [legacy](../../../harness/schemas/legacy/)。可以按原结构只读映射，系统不推断旧行的分组。修订时在新版工作稿中回查证据、补齐角色与汇总口径，原版保留。
 
 ### 同一条目的多个来源
 
 普通单来源行保持原结构。出现同基准、同单位的直接读数时，`trace` 中每条读数保留独立的 `evidence_id`、`ref`、`raw`。一行只用 `selection.selected` 指定的一项计量，`by` 和 `reason` 记录决定者及依据。待定时数量留空，列为缺口。工序、时段和边界的可比性需要研究判断。不同基准的观测单独登记，按依据换算。
 
-修订计划可点选本行已有的证据编号。宿主核对条目、来源和原值，只有明确点选才会标记为用户决定。用户原先的点选在后续版本继续生效，直到再次明确点选。查看[操作示例](../../harness/tools/schema/docs/correct_item.md)。
+修订计划可点选本行已有的证据编号。宿主核对条目、来源和原值，只有明确点选才会标记为用户决定。用户原先的点选在后续版本继续生效，直到再次明确点选。查看[操作示例](../../../harness/tools/schema/docs/correct_item.md)。
 
 ## 计算精度与结果验收
 
@@ -109,7 +109,7 @@
 
 ## 背景映射交付
 
-新建背景映射使用 [mapping@4](../../harness/schemas/mapping.json)。历史 [mapping@3](../../harness/schemas/legacy/mapping-v3.json)、[mapping@2](../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。
+新建背景映射使用 [mapping@4](../../../harness/schemas/mapping.json)。历史 [mapping@3](../../../harness/schemas/legacy/mapping-v3.json)、[mapping@2](../../../harness/schemas/legacy/mapping-v2.json) 和 [mapping@1](../../../harness/schemas/legacy/mapping-v1.json) 保留原格式。正式版本的 `manifest.json` 记录输入方式、来源 ID、文件摘要和运行信息。
 
 - 计划可选 `process_type`。从冻结的计划写入 `manifest.metadata.process_type`。限定时对每条 `ready` 的本轮供方回执核对 `UNIT_PROCESS` 或 `LCI_RESULT`。缺失或冲突时保留候选或暂缓，其他独立行可照常计入。未指定时不限制，不从任意数据库名称推断类型。类型一致不代表数据库版本、计量或服务范围正确。
 - 直接使用资料时，每行至少有一条 `origin=source`、`ref=完整资料ID#定位` 及 `raw`。已知数量用 `fields` 指明 quantity 的读数或推算。换算至供方参考单位时另记 `conversion` 的量、单位、公式和依据。按相同位置、流名、数量和单位检查明显重复，无法自动判断用不同写法描述的同一笔采购。
@@ -199,7 +199,7 @@
 
 `journal.Journal` 向每次运行独立的 `logs.jsonl` 追加事件，包含已选输入摘要、工具调用与返回、角色交接、拒收、成果与结束状态。`seq` 给出轮内顺序，`call_id` 将工具调用和返回配对。再次启动后通过 `restart_of` 关联前一轮。界面只显示最近一次运行的最后 300 条预览事件。运行详情通过 `GET /api/lca/projects/{pid}/runs/{run_id}/activity` 只读获取该轮日志，按时间顺序和角色回合展示；`tool_call` 与 `tool_result` 按 `call_id` 合并为一条，超长参数和返回值只显示开头。缺少日志时使用 `state.json` 中的预览事件。
 
-查看[按运行编号排查](../../.agents/skills/code-dev/references/debug.md)。备份前确认宿主已完成回存，再备份相应的项目目录。正式 ZIP 不包含整套研究档案。日志中可能有研究数据，分享前需检查。
+查看[按运行编号排查](../../../.agents/skills/code-dev/references/debug.md)。备份前确认宿主已完成回存，再备份相应的项目目录。正式 ZIP 不包含整套研究档案。日志中可能有研究数据，分享前需检查。
 
 ## 复核和调试
 
@@ -207,4 +207,4 @@
 
 已有复核记录但本版没有时，交卷人的 `validate()` 另附 `review_warning`。这不改变结构校验的 `valid`。交卷人可以自行送回复核，或用 `deliver(unreviewed_reason=理由)` 说明为何接受没有同版复核的终稿。理由随正式版本写入 `manifest.unreviewed_reason`，旧记录的 `same_revision` 仍为 false。两者都没有时，提交返回 `review_outdated`，保留本回合及工作稿。
 
-需要回传时使用[调试脚本](../../src/tests/cases/foreground/README.md)。本机仍保留逐次操作，单独的调试 ZIP 只保留筛选后的事件、摘要、观察记录模板和成功交付件。正式文件仍可含引文。
+需要回传时使用[调试脚本](../../../src/tests/cases/foreground/README.md)。本机仍保留逐次操作，单独的调试 ZIP 只保留筛选后的事件、摘要、观察记录模板和成功交付件。正式文件仍可含引文。

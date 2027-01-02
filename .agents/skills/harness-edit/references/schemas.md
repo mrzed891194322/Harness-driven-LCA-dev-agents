@@ -8,7 +8,7 @@
 - 统一校验输出结构和声明的索引。正式交付另核对来源及本轮采用的回执。专业计量规则以各业务校验为准。
 - 新增合法、缺关键字段、错类型、缺依据和空结果样例。核对首版交付和载回修订。数量和单位分开保存，缺失不填零，保留原值、出处、推算输入和假设依据。
 
-新稿类型优先取输出 Schema 的 properties.type.const。每个节点直接读取所选资料。参考 [mapping@4](../../../../docs/architecture/ARTIFACTS.md#背景映射交付) 分别设计原件定位与已有版本引用，明确部分结果和无数据的交付条件。
+新稿类型优先取输出 Schema 的 properties.type.const。每个节点直接读取所选资料。参考 [mapping@4](../../../../docs/zh-CN/architecture/ARTIFACTS.md#背景映射交付) 分别设计原件定位与已有版本引用，明确部分结果和无数据的交付条件。
 
 ## 映射
 
@@ -19,7 +19,7 @@
 非空交付需给出 `reference_flow` 的名称、数量和单位。每行声明 `role`。独立流 `flow`、汇总 `total` 和分项 `component` 写 `direction`、`exchange` 和交付基准下的量。其他基准的流用 `observation`，保留方向、交换类别和原单位，不参与映射。参数 `parameter` 可用速率，不填方向与交换类别。
 
 - 汇总行必填 `map_as=total` 或 `components`，后者至少要有一条 `parent_id` 指向它的分项或小计。小计仍是汇总，任何上级选总量均排除下级。映射只能将独立流和选中口径的行标为 `matched` 或 `proxy`。分组不代表计算依赖。
-- 每个原件读数单列一条 `origin=source`，用单项 `fields`、完整 `ref` 和 `raw={value,unit}`。另用 `correction={value,actor,reason,decision}` 记录同单位修正，仅 `adopted` 才取修正值。参见[读数示例](../../../../docs/architecture/ARTIFACTS.md#原件读数和修正)。
+- 每个原件读数单列一条 `origin=source`，用单项 `fields`、完整 `ref` 和 `raw={value,unit}`。另用 `correction={value,actor,reason,decision}` 记录同单位修正，仅 `adopted` 才取修正值。参见[读数示例](../../../../docs/zh-CN/architecture/ARTIFACTS.md#原件读数和修正)。
 - 推算已知量用 `origin=derived`，记录 `ref`、`formula` 与 `inputs`。输入用 `observation` 指向本行读数字段，或用 `item_id` 指向本清单另一条 `known` 行。二者互斥，不允许自引或循环引用。沿用被引值和单位，取未舍入值时同时引用被引行采用的 `calculation_id`。
 - 采用[计算工具](tools.md#计算工具)的结果时，把最终回执 ID 填入 `trace.calculation_id`，照录回执公式和展开的输入，数量与单位保持一致。跨行优先按 `item_id` 计算，已采用的回执不能脱离行单独引用。手工推算可无 ID，仍需非空输入。科学判断由人或 Agent 负责。
 

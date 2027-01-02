@@ -17,14 +17,14 @@
 - `deliver()` 检查并保存当前稿。拒收保留会话和数据，禁止自动派工、清空工作稿或据此推断研究结论错误。
 - 每次运行前，宿主清空本项目专用的 `workspace/projects/<pid>/`，装入本次选定的资料和输入。协作和拒收重试都在本次运行内完成。结束后宿主把记录、检查点与成果回存 `.local/projects/<pid>/`。禁止清空整个 workspace、其他项目或长期档案。
 - 「继续本次运行」也要重建该项目工作区。新运行编号对应独立会话，载入已回存工作稿和补充资料后从待处理节点入口执行。不要假设崩溃后可以恢复执行位置。
-- 研究角色无文件路径权限。原件只用 `reader.read`，PDF 需附加 pdf 权限。主稿和已授权的回执用 `schema.read`，共享临时文件用 `workflow.shared_read`。详见[分组与授权](docs/architecture/MCP_TOOLS.md)。切勿让角色读 `.local/`、遍历仓库或直接改写文件。
+- 研究角色无文件路径权限。原件只用 `reader.read`，PDF 需附加 pdf 权限。主稿和已授权的回执用 `schema.read`，共享临时文件用 `workflow.shared_read`。详见[分组与授权](docs/zh-CN/architecture/MCP_TOOLS.md)。切勿让角色读 `.local/`、遍历仓库或直接改写文件。
 - 调试时按运行编号查 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。界面最近 300 条事件只作预览。本机实测见[外部测试包说明](src/tests/cases/foreground/README.md)。论文、案例、答案、测试包和实验记录均留在仓库外。离线回归使用临时项目和合成数据。
 - Git 只跟踪 [本机目录说明](.local/README.md)。不要提交用户资料、个人扩展、凭据、会话或运行结果。
 - [文档索引](docs/README.md)包含操作、目录、协议与验证说明。仓库编辑说明由开发者使用，研究会话只接收获准的角色提示、资料和操作。
 
 ## 迭代与校验
 
-- 开始前核对[开发待办](docs/ops/TODO.md)。验证通过后移除明确完成的任务，保留尚待实测的验收条件。长期原则不随一次试跑清除。
+- 开始前核对[开发待办](docs/zh-CN/ops/TODO.md)。验证通过后移除明确完成的任务，保留尚待实测的验收条件。长期原则不随一次试跑清除。
 - Schema Editor 负责读稿、查结构、编辑和校验。工具反馈尽量用一句话，处理方法写入公共提示。中间材料按需用 `shared_write` 写成临时文件，`send` 只发编号，收件人用 `shared_read` 读取。禁止自动转存或执行临时脚本。
 
 - 保持一个活跃开发分支 `feat/lca-model`，逐轮提交和测试。较早的分支仅作历史对照。验证完成后再按研究者安排并入 `master`。
@@ -39,7 +39,7 @@
 
 - 前景清单按 [foreground@5](harness/schemas/foreground.json) 交卷。旧版 @1、@2、@3、@4 冻结供读取，修订另存新版。汇总和小计声明 `map_as`，逐级选择本行或其子项。`observation` 保留其他基准的原始流，和参数一样不直接映射。
 - 保留原件读数 `trace.raw`、出处及独立修正 `trace.correction`。仅 `adopted` 才改用修正值。同行引用用 `observation`，跨行用 `item_id` 指向已知量，禁止循环引用。
-- `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。前景跨行直接传 `item_id`，未入稿的中间结果可只引 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
+- `calculation.evaluate` 支持直接算式、`values` 或 `inputs`，`convert` 换算同量纲单位。前景跨行直接传 `item_id`，未入稿的中间结果可只引 `calculation_id`。前景行采用回执时在 `derived` 记录中填写该 ID，照录公式与输入，核对[计算回执](docs/zh-CN/architecture/ARTIFACTS.md#计算回执)。手工推算保留公式和输入，可不填 ID。
 - 图表小字用 `reader.read` 的 `region` 局部放大，引用 `region_ref`。工具按岗位授权，协作、交卷及送审由 Agent 决定。
 - 主稿与输入的大结果按返回的 `next_offset` 续读，使用 `index` 或 `item_ids` 定位。禁止为读取超长结果开放临时目录。
 - 挂载 `review` 只授权记录意见。复核绑定修订与摘要，是否邀请复核由 Agent 决定。用户诊断包用 `--collect` 生成，分享前核查成果内容。

@@ -1,6 +1,6 @@
 # 环境准备
 
-准备 Node.js 22 以上版本、npm、uv 和仓库自带的 `config.toml`。Python 项目使用 3.12。本轮在 Linux 验证。原生 Windows 需另装 Git for Windows。
+准备 Node.js 22 以上版本、npm、uv 和仓库自带的 `config.toml`。Python 项目使用 3.12。本轮在 Linux 验证。原生 Windows 需另装 Git for Windows。完整要求和让 Agent 启动的说法见[安装与启动](../../ops/install.md)。
 
 请在仓库根目录运行以下命令。
 

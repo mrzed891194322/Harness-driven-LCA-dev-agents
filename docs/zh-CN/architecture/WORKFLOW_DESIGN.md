@@ -21,7 +21,7 @@
 
 点击「继续本次运行」时，宿主先重建当前项目工作区。新运行载入已选资料、已回存的稿件、追加资料与说明，从待处理节点入口开始。旧会话与临时文件不带入。各次运行按不同的运行编号查询。详见[工作区与归档](ARTIFACTS.md)。
 
-参考 [个人节点示例](../../.agents/skills/harness-edit/references/workflow.md) 与 [运行链路](../../.agents/skills/code-dev/references/wired.md)。
+参考 [个人节点示例](../../../.agents/skills/harness-edit/references/workflow.md) 与 [运行链路](../../../.agents/skills/code-dev/references/wired.md)。
 
 ## 角色耗尽与回交
 

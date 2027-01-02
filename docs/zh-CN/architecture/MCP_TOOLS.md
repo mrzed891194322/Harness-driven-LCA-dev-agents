@@ -31,13 +31,13 @@ tools:
 | 调用 | 返回内容 |
 |---|---|
 | `workflow.help(tool="schema")` | `topics` 列出可见主题及标题。上面的复核员可见 read、receipt、inspect、validate |
-| `workflow.help(tool="schema", topic="batch_edit")` | 仅当本轮实际提供 `schema.edit` 且带 `items` 时，`text` 返回[批量新增示例](../../harness/tools/schema/docs/batch_edit.md) |
-| `workflow.help(tool="schema", topic="add_flows")` | 前景清单编辑岗按窄动作查阅，例如[登记直接流](../../harness/tools/schema/docs/add_flows.md)。该岗看不到 `edit`、`batch_edit` 以及讲解 `schema.edit` 的页面 |
-| `workflow.help(tool="calculation", topic="variables")` | 有 `calculation.evaluate` 权限时可读[变量示例](../../harness/tools/calculation/docs/variables.md)。只挂载 convert 时只能读换算说明 |
+| `workflow.help(tool="schema", topic="batch_edit")` | 仅当本轮实际提供 `schema.edit` 且带 `items` 时，`text` 返回[批量新增示例](../../../harness/tools/schema/docs/batch_edit.md) |
+| `workflow.help(tool="schema", topic="add_flows")` | 前景清单编辑岗按窄动作查阅，例如[登记直接流](../../../harness/tools/schema/docs/add_flows.md)。该岗看不到 `edit`、`batch_edit` 以及讲解 `schema.edit` 的页面 |
+| `workflow.help(tool="calculation", topic="variables")` | 有 `calculation.evaluate` 权限时可读[变量示例](../../../harness/tools/calculation/docs/variables.md)。只挂载 convert 时只能读换算说明 |
 
 查询不会读取主稿、取得修订号、执行示例或结束回合。校验有缺项、编辑参数混用、窄动作参数不符、公式缺少变量等情况可返回 `help` 引用。窄动作失败时引用指向该动作自己的主题。工具报错时 Pi 在简短原因后给出对应的查询写法。是否查阅和如何纠正由 Agent 决定。未授权的查询只提示“当前角色无权限。”。
 
-第一版覆盖 Schema Editor 和 Calculation。[主题索引](../../src/backend/lca/tool_help.py)按角色实际拿到的工具描述过滤，不以配置里是否登记过 `edit` 为准。新增主题时，在对应工具的 `docs/` 放入 UTF-8 Markdown，在索引中声明权限条件并补测试。每页至多 8 KiB，较长的说明按任务拆页。查询只接受已登记的工具和主题，不支持路径、符号链接或任意目录扫描。
+第一版覆盖 Schema Editor 和 Calculation。[主题索引](../../../src/backend/lca/tool_help.py)按角色实际拿到的工具描述过滤，不以配置里是否登记过 `edit` 为准。新增主题时，在对应工具的 `docs/` 放入 UTF-8 Markdown，在索引中声明权限条件并补测试。每页至多 8 KiB，较长的说明按任务拆页。查询只接受已登记的工具和主题，不支持路径、符号链接或任意目录扫描。
 
 ## 常用操作
 
@@ -53,7 +53,7 @@ tools:
 
 `src/backend/lca/tool_groups.py` 将岗位配置编译为原有的细粒度授权。共享控制进程继续持有主稿修订、交接与提交状态。统一原件阅读由 file_reader 执行，openLCA 查询和求解由 control_openlca 执行。建模写入仍由控制进程绑定当前稿和本机授权，不能通过参数选择目录或冒用身份。个人 MCP 沿用服务名。旧配置与冻结会话继续识别原名，同一岗位不混用两种写法。
 
-下文保留底层服务与历史参数名，供维护旧项目和核查回执。当前岗位示例见[建模编辑者](../../harness/nodes/model/agents/editor.yaml)。
+下文保留底层服务与历史参数名，供维护旧项目和核查回执。当前岗位示例见[建模编辑者](../../../harness/nodes/model/agents/editor.yaml)。
 
 ## 读取大清单
 
@@ -65,17 +65,17 @@ tools:
 
 ## 业务服务
 
-[file_reader](../../harness/tools/file_reader/README.md) 只有在角色的 `tools` 明确列出操作时才启用。用本轮短编号或完整 ID 请求 PDF。授权由宿主传入，文件路径不进入工具参数。调用 `pdf_render` 时可以用 `region=[左,上,右,下]` 放大子图，坐标相对可见整页从 0 到 1。按返回的 `region_ref` 引用原页位置，仍需核查表格重复和图内数字。
+[file_reader](../../../harness/tools/file_reader/README.md) 只有在角色的 `tools` 明确列出操作时才启用。用本轮短编号或完整 ID 请求 PDF。授权由宿主传入，文件路径不进入工具参数。调用 `pdf_render` 时可以用 `region=[左,上,右,下]` 放大子图，坐标相对可见整页从 0 到 1。按返回的 `region_ref` 引用原页位置，仍需核查表格重复和图内数字。
 
 `pi.business_bindings` 只接入按名称获准的只读操作。内置映射的检索角色可以检查 openLCA 连接、查询候选及供应关系、批量核对已知过程与流的组合，并通过 `inspect_provider` 获取定量参考与边界证据。前景清单默认不需要数据库。
 
 仅授权该操作的进程收到 `HARNESS_PROVIDER_DIR`。成功配对后，工具创建不可覆盖的本轮回执。映射节点的同事可用 `read(provider_receipt_id=...)` 读取该证据，支持按偏移量续读，不授予数据库访问权或文件路径。换轮、续跑后重新查证。授权库原文留在本机，参见[背景映射交付](ARTIFACTS.md#背景映射交付)。
 
-工具包可用 MCP 封装已安装的 CLI 并提供方法说明。注册了服务并不代表每个角色都能使用它。准确配置 `server.operation` 并核查实际实现。见[个人 MCP 示例](../../.agents/skills/harness-edit/references/tools.md)。
+工具包可用 MCP 封装已安装的 CLI 并提供方法说明。注册了服务并不代表每个角色都能使用它。准确配置 `server.operation` 并核查实际实现。见[个人 MCP 示例](../../../.agents/skills/harness-edit/references/tools.md)。
 
 ## 计算服务
 
-[calculation](../../harness/tools/calculation/README.md) 对资料和工作稿只读。默认供前景清单三个岗位、映射编辑者与复核员使用。两项操作可以独立授权。
+[calculation](../../../harness/tools/calculation/README.md) 对资料和工作稿只读。默认供前景清单三个岗位、映射编辑者与复核员使用。两项操作可以独立授权。
 
 - `evaluate` 只要求 `expression` 和结果 `unit`。纯数字直接列式。具名变量可用 `values` 字典简写，输入单位默认 `"1"`。需要单位、来源或前次结果时改用 `inputs` 数组，不能同时传两者。
 - `convert` 限同量纲，传 `quantity`、`from_unit`、`to_unit`，也可传前景工作稿的 `item_id` 与 `to_unit`。未入稿的中间结果可用 `calculation_id` 和 `to_unit` 直接换算，保留原计算依据。
@@ -153,11 +153,11 @@ Schema Editor 对外使用 `schema.read`、`schema.inspect`、`schema.edit` 和 
 
 ## 映射运行统计
 
-[`mapping_run_stats.py`](../../src/scripts/mapping_run_stats.py) 按回合和调用编号去重。自定义角色按本轮首次出场顺序记为 `agent_1`、`agent_2` 等。复核按工具返回统计，任何获权角色都可贡献记录。
+[`mapping_run_stats.py`](../../../src/scripts/mapping_run_stats.py) 按回合和调用编号去重。自定义角色按本轮首次出场顺序记为 `agent_1`、`agent_2` 等。复核按工具返回统计，任何获权角色都可贡献记录。
 
 | 观察项 | 统计口径 |
 |---|---|
-| 映射已知失败 | [五项映射操作](../../src/tests/README.md#新版映射回归和本机统计)的失败按参数不符、行未找到、权限拦截、重复拦截、取消、其他工具返回失败和未分类失败互斥计数。参数和行定位按明确的错误码统计，旧日志没有错误码时不从自由文本猜测。仅凭调用失败无法判定稿件或工具有误。 |
+| 映射已知失败 | [五项映射操作](../../../src/tests/README.md#新版映射回归和本机统计)的失败按参数不符、行未找到、权限拦截、重复拦截、取消、其他工具返回失败和未分类失败互斥计数。参数和行定位按明确的错误码统计，旧日志没有错误码时不从自由文本猜测。仅凭调用失败无法判定稿件或工具有误。 |
 | 结果未知 | 映射、查库各报已知失败数和结果未知数。已确认失败但原因不明的调用仍计入已知失败。缺少结果或无法判断成败时，相应失败总数记 `unknown`。 |
 | 复核 | `review` 成功表示意见已登记。只按回包中的 `review.verdict` 区分 `checked`、`disputed` 和 `uncertain`。缺失结论时保留 `unknown`，不从正文推断。复核次数不表示终稿已获认可。 |
 | 预检和交卷 | `validate` 返回 `valid=false` 计预检失败，调用故障另计。`deliver` 返回 `accepted=false` 计交卷拒收，包含在交卷失败数中。 |
@@ -166,7 +166,7 @@ Schema Editor 对外使用 `schema.read`、`schema.inspect`、`schema.edit` 和 
 
 ## 系统建模与分析
 
-用 `inspect_system` 检查产品系统、方法和参数。用 `solve_system` 获取环境流清单，按需增加影响方法、贡献目标及单参数情景。用 `read_system_result` 分区读取本轮回执。创建系统需单独授权，默认关闭。详见 [openLCA 操作及限制](../../harness/tools/control_openlca/README.md)。
+用 `inspect_system` 检查产品系统、方法和参数。用 `solve_system` 获取环境流清单，按需增加影响方法、贡献目标及单参数情景。用 `read_system_result` 分区读取本轮回执。创建系统需单独授权，默认关闭。详见 [openLCA 操作及限制](../../../harness/tools/control_openlca/README.md)。
 
 ## 从依据填写主稿
 

@@ -13,4 +13,4 @@
 | 角色工具与模型 | `control.py`、`pi.py`、`src/backend/pi_client/` 和 `src/pi-runtime/src/` |
 | 当前稿、检查点和历史 | `storage.py` 的 `Project`，正式 ZIP 由 `api.py` 生成 |
 
-没有父路径的 Python 文件均在 `src/backend/lca/`。从[工作区与归档](../../../../docs/architecture/ARTIFACTS.md)核对两处根目录，按[会话调试](debug.md)查指定轮次。
+没有父路径的 Python 文件均在 `src/backend/lca/`。从[工作区与归档](../../../../docs/zh-CN/architecture/ARTIFACTS.md)核对两处根目录，按[会话调试](debug.md)查指定轮次。

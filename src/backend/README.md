@@ -12,6 +12,6 @@
 | lca/control.py、sources.py、storage.py | 受控操作、证据读取、唯一主稿与交卷 |
 | core、pi_client、services | 运行契约、Pi 连接、模型设置与诊断 |
 
-运行文件在 `workspace/projects/<pid>/`。长期日志在 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。详见[工作区与归档](../../docs/architecture/ARTIFACTS.md)。
+运行文件在 `workspace/projects/<pid>/`。长期日志在 `.local/projects/<pid>/runs/<run_id>/logs.jsonl`。详见[工作区与归档](../../docs/zh-CN/architecture/ARTIFACTS.md)。
 
 使用[开发说明](../../docs/README.md)和[测试说明](../tests/README.md)。

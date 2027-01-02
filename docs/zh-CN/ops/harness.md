@@ -24,10 +24,10 @@ tools:
   calculation: [evaluate]
 ```
 
-用 `reader.read(source="S1")` 读原件，用 `schema.read()` 读主稿。需要 PDF 时改为 `reader: [read, pdf]`。计算只开放 `evaluate`。这个岗位可用 `workflow.help(tool="calculation")` 看目录，加 `topic="variables"` 读变量示例。去掉 `help` 后仍可计算。详见[按需查手册](../../architecture/MCP_TOOLS.md#按需查手册)。
+用 `reader.read(source="S1")` 读原件，用 `schema.read()` 读主稿。需要 PDF 时改为 `reader: [read, pdf]`。计算只开放 `evaluate`。这个岗位可用 `workflow.help(tool="calculation")` 看目录，加 `topic="variables"` 读变量示例。去掉 `help` 后仍可计算。详见[按需查手册](../architecture/MCP_TOOLS.md#按需查手册)。
 
 多人时在成员列表中追加名字，各写一份配置。给需要交接的成员挂 `send`，在 `contacts` 中列出可联系的人。成员顺序不规定实际动作。入口能到达各成员，每个人有路径回到唯一挂载 `deliver` 的成员即可。如果某人只应复核主稿，可挂 `schema: [read, inspect, validate]` 和 `workflow: [help, review, send, pause]`，不挂 `edit`。
 
 个人常用提示保存在 `.local/prompts/`。资料与成果归档在 `.local/projects/<pid>/`，每次启动时宿主重建 `workspace/projects/<pid>/` 并装入本次所选内容。旧计划和历史记录仍可读取。
 
-见[个人双人示例](../../../.agents/skills/harness-edit/references/workflow.md)、[节点执行](../../architecture/WORKFLOW_DESIGN.md)和[工具权限](../../architecture/MCP_TOOLS.md)。
+见[个人双人示例](../../../.agents/skills/harness-edit/references/workflow.md)、[节点执行](../architecture/WORKFLOW_DESIGN.md)和[工具权限](../architecture/MCP_TOOLS.md)。

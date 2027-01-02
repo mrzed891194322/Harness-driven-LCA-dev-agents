@@ -6,4 +6,4 @@
 
 `foreground_case.py` 是[外部测试包入口](../tests/cases/foreground/README.md)。请从仓库外读取测试包。默认只做本地检查，显式 `--run` 会调用本机设置的模型。
 
-[项目入口](../../README.md) · [服务管理](../../docs/ops/SERVE_DEV.md) · [测试](../tests/README.md)
+[项目入口](../../README.md) · [服务管理](../../docs/zh-CN/ops/serve.md) · [测试](../tests/README.md)

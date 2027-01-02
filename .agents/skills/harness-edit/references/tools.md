@@ -13,7 +13,7 @@
 
 ## 资料阅读
 
-按[六组授权说明](../../../../docs/architecture/MCP_TOOLS.md)配置岗位。文本和 Office 用 `reader: [read]`，支持 PDF 用 `reader: [read, pdf]`。统一调用 `reader.read(source="S1")`，不传文件路径。用返回的正式编号和定位引用原件。主稿、回执、临时材料分别通过 `schema.read()`、带回执编号的 `schema.read` 和 `workflow.shared_read` 读取。
+按[六组授权说明](../../../../docs/zh-CN/architecture/MCP_TOOLS.md)配置岗位。文本和 Office 用 `reader: [read]`，支持 PDF 用 `reader: [read, pdf]`。统一调用 `reader.read(source="S1")`，不传文件路径。用返回的正式编号和定位引用原件。主稿、回执、临时材料分别通过 `schema.read()`、带回执编号的 `schema.read` 和 `workflow.shared_read` 读取。
 
 PDF 查词传 query，按页传 page，局部放大传 region。保留 region_ref。纯文字模型无法核对图内读数时记录缺口。详见[阅读工具](../../../../harness/tools/file_reader/README.md)。
 
