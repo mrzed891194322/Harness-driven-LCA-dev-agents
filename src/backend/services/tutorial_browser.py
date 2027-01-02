@@ -12,19 +12,14 @@ _SKIP_DIRS = {"images", "assets", "media"}
 _GROUP_LABELS = {
     "": "第一次使用",
     "basics": "配置",
-    "study": "开始研究",
-    "panel": "控制面板",
     "workflow": "工作流",
 }
-_GROUP_ORDER = ["", "basics", "study", "panel", "workflow"]
+_GROUP_ORDER = ["", "basics", "workflow"]
 _ENTRY_ORDER = [
     "README.md",
     "basics/setup.md",
     "basics/models.md",
     "basics/openlca.md",
-    "study/foreground.md",
-    "panel/overview.md",
-    "panel/run-lca.md",
 ]
 _DEFAULT_DOCS_LOCALE = "zh-CN"
 _GUI_LANG_TO_DOCS = {"zh": "zh-CN", "en": "en"}
