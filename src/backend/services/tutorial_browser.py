@@ -17,7 +17,6 @@ _GROUP_LABELS = {
 _GROUP_ORDER = ["", "basics", "workflow"]
 _ENTRY_ORDER = [
     "README.md",
-    "basics/setup.md",
     "basics/models.md",
     "basics/openlca.md",
 ]
