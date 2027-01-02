@@ -6,6 +6,9 @@ export type Role = {
 export function contactNames(role: Role): string[] {
   return Array.isArray(role.contacts) ? role.contacts : Object.keys(role.contacts ?? {});
 }
+export function contactDefault(role: Role, name: string): string {
+  return Array.isArray(role.contacts) ? "" : role.contacts[name] ?? "";
+}
 export type NodeSpec = {
   id: string; title: string; description?: string; output?: string; entry?: string;
   experts?: Record<string, string>;
@@ -25,6 +28,7 @@ export type ParentItem = {
 export type Plan = {
   workflow: string; mode: "new" | "revise";
   expert?: string;
+  contacts?: Record<string, Record<string, string>>;
   base?: string; revisions?: ItemRevision[];
   source_ids: string[]; all_sources?: boolean; fields: Record<string, string>;
   models: Record<string, string>; prompts: Record<string, string>; notes: string;
@@ -167,13 +171,17 @@ export function decidePanelTarget({ current, pending }: PanelTargetInput):
 }
 
 // Only restore visible study settings and the explicit file selection.
-export function restorePlan(workflow: Workflow, mode: Plan["mode"], base: string, raw: string | null): PlanDraft {
+export function restorePlan(workflow: Workflow, mode: Plan["mode"], base: string, raw: string | null, nodes: NodeSpec[] = []): PlanDraft {
   let saved: Partial<PlanDraft> & { inputVersion?: number } = {};
   try { saved = JSON.parse(raw || "{}") ?? {}; } catch { /* ignore corrupt browser storage */ }
   if (saved.inputVersion !== 2 && saved.inputVersion !== 3) {
     saved = { ...saved, all_sources: true };
   }
-  return initialPlan(workflow, mode, base, saved);
+  const draft = initialPlan(workflow, mode, base, saved);
+  if (saved.mode === mode && (saved.base ?? "") === base) {
+    Object.assign(draft, contactOverrides(saved, workflow, nodes));
+  }
+  return draft;
 }
 
 export function initialPlan(workflow: Workflow, mode: Plan["mode"], base: string, saved?: Partial<PlanDraft>): PlanDraft {
@@ -227,6 +235,26 @@ export function selectedSourceIds(files: Source[], plan: PlanDraft): string[] {
   return files.map(file => file.id).filter(id => plan.all_sources !== false || chosen.has(id));
 }
 
+// A contact note belongs to an existing direction on the target node. Never
+// infer contacts or additional permissions from a browser draft.
+function contactOverrides(plan: Partial<Plan>, workflow: Workflow, nodes: NodeSpec[]): Pick<Plan, "contacts"> {
+  const agents = nodes.find(node => node.id === workflow.target)?.agents;
+  if (!agents || plan.workflow !== workflow.id || !plan.contacts || Array.isArray(plan.contacts)) return {};
+  const overrides = new Map<string, Record<string, string>>();
+  for (const [name, role] of Object.entries(agents)) {
+    const notes = plan.contacts[name];
+    if (!notes || typeof notes !== "object" || Array.isArray(notes)) continue;
+    const changed = new Map<string, string>();
+    for (const to of contactNames(role)) {
+      if (to === name || !Object.hasOwn(agents, to)) continue;
+      const text = typeof notes[to] === "string" ? notes[to].trim() : "";
+      if (text && text !== contactDefault(role, to).trim()) changed.set(to, text);
+    }
+    if (changed.size) overrides.set(name, Object.fromEntries(changed));
+  }
+  return overrides.size ? { contacts: Object.fromEntries(overrides) } : {};
+}
+
 // Do not send hidden settings from a different input route or stale role configuration.
 export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[]): Plan {
   const experts = nodes.find(node => node.id === workflow.target)?.experts ?? {};
@@ -236,6 +264,7 @@ export function activePlan(plan: PlanDraft, workflow: Workflow, nodes: NodeSpec[
   const revisions = (plan.revisions ?? []).filter(item => item.item_id.trim() && (item.request.trim() || item.evidence_id?.trim()));
   return {
     workflow: workflow.id, mode: plan.mode, notes: plan.notes,
+    ...contactOverrides(plan, workflow, nodes),
     ...(plan.expert && Object.hasOwn(experts, plan.expert) ? { expert: plan.expert } : {}),
     source_ids: plan.source_ids,
     ...(plan.mode === "revise" && plan.base ? { base: plan.base } : {}),

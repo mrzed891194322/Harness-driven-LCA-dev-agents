@@ -152,10 +152,11 @@ type EditorProps = Context & {
 function PlanEditor({ settings, storageId, mode, base, project, catalog, workflow, setFiles, busy, setBusy, pendingPanel, adopt, projectName, onNamed, blocked }: EditorProps) {
   const t = useText();
   const router = useRouter();
+  const nodes = planNodes(catalog, workflow);
   const [plan, setPlan] = useState(() => {
     let raw: string | null = null;
     try { raw = localStorage.getItem(storageId); } catch { /* local storage unavailable */ }
-    const draft = restorePlan(workflow, mode, base, raw);
+    const draft = restorePlan(workflow, mode, base, raw, nodes);
     const originals = base && project.history[workflow.output]?.find(v => v.version === base)?.metadata?.source_ids;
     if (!raw && Array.isArray(originals)) {
       draft.all_sources = false;
@@ -168,7 +169,6 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
   const [preview, setPreview] = useState<Preview>();
   const [error, setError] = useState("");
   const [draftError, setDraftError] = useState("");
-  const nodes = planNodes(catalog, workflow);
   const experts = nodes[0]?.experts ?? {};
   const expert = plan.expert && Object.hasOwn(experts, plan.expert) ? plan.expert : "";
   const path = basePath(project);
@@ -304,6 +304,8 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
           "A task is paused. Starting replaces its resume action and checkpoints any draft for the same document. Start a new run?"
         ))) return;
         await send(targetPath + "/start", { ...body, token: preview!.token });
+        // The next task of the same type reuses this draft key.
+        if (plan.contacts) update({ contacts: undefined }, currentProject.sources);
         router.push("/runs?" + new URLSearchParams({ project: target.project_id }));
       } else {
         setStep(3); setPreview(undefined);
@@ -478,7 +480,7 @@ function PlanEditor({ settings, storageId, mode, base, project, catalog, workflo
               databaseEdited.current = false;
               if (!fields.database && connectedDatabase) fields.database = connectedDatabase;
             }
-            update({ ...current, fields, ...(imported.notes !== undefined ? { notes: imported.notes } : {}) });
+            update({ ...current, fields, contacts: undefined, ...(imported.notes !== undefined ? { notes: imported.notes } : {}) });
           }}/>
       </>}
     </fieldset>

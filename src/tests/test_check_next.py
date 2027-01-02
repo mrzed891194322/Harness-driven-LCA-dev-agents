@@ -7,18 +7,18 @@ from pydantic import ValidationError
 
 from backend.lca.control import Control, descriptors
 from backend.lca.definitions import AgentFile, Catalog, contact_names, format_contacts
-from backend.lca.planning import Plan, _assignment
+from backend.lca.planning import Plan, _assignment, preview, resolve
 from backend.lca.runtime import run_node
 from backend.lca.storage import Project
 
 ROOT = Path(__file__).resolve().parents[2]
 EDITOR_NOTES = {
-    "calculator": "需要补算或验算时，转交相关条目并说明要求。",
-    "reviewer": "初稿 schema.validate 通过后，用 workflow.send 送审。自算和验算不代替复核。收到回复后决定修订或交卷。",
+    "calculator": "需要补算、单位换算或核对计量基准时，可用 workflow.send 委托核算。收到回复后核对结果，继续编制清单。",
+    "reviewer": "初稿通过 schema.validate 后，首次交卷前须用 workflow.send 送审。本次任务收到过复核回复后，可自行决定是否再次送审。",
 }
 REVIEWER_NOTES = {
     "editor": "复核完成后先用 workflow.review 登记结论和依据，再用 workflow.send 回复具体问题和建议。",
-    "calculator": "对换算或计算口径有疑问时，委托独立验算。",
+    "calculator": "对换算或计算口径有疑问时，可用 workflow.send 委托独立验算。收到回复后结合原件完成复核。",
 }
 
 
@@ -239,3 +239,64 @@ def test_minimal_check_response_across_turns(tmp_path):
     out = run_node(tmp_path, spec, lambda e: None, lambda: False, driver=driver)
     assert out["status"] == "waiting_input", out
     assert seen == ["editor", "reviewer", "editor"]
+
+
+def test_task_contacts_are_static_private_and_reversible(tmp_path):
+    project, spec = _project(tmp_path)
+    note = "首次审阅请委托独立核算。\n收到回复后核对依据和单位。"
+    plan = Plan(
+        workflow="foreground",
+        fields={"product": "测试", "basis": "一件"},
+        notes="委托",
+        contacts={"reviewer": {"calculator": note}},
+    )
+    original = resolve(ROOT, project, plan.model_copy(update={"contacts": {}}))
+    result = resolve(ROOT, project, plan)
+    before = original["nodes"][0]["agents"]
+    agents = preview(result)["nodes"][0]["agents"]
+    assert result["token"] != original["token"]
+    assert "contacts" not in original["plan"]
+    assert result["plan"]["contacts"] == plan.contacts
+    for name in ("editor", "calculator"):
+        assert agents[name] == before[name]
+    expected = {**REVIEWER_NOTES, "calculator": note}
+    assert agents["reviewer"] == {
+        **before["reviewer"],
+        "contacts": expected,
+        "prompt": before["reviewer"]["prompt"].replace(REVIEWER_NOTES["calculator"], note),
+    }
+    assert resolve(ROOT, project, Plan(**result["plan"]))["token"] == result["token"]
+    spec["agents"] = agents
+    plan.contacts["reviewer"]["calculator"] = "预览后另改"
+    assert resolve(ROOT, project, plan)["token"] != result["token"]
+    for n in range(2):
+        turn = tmp_path / f"turn-{n}"
+        turn.mkdir()
+        reviewer = Control(project, spec, "reviewer", turn)
+        assert reviewer.call("check_next") == {
+            "ok": True, "contacts": format_contacts(expected, True)
+        }
+        # No automatic delegation or new exit gate, even with an explicit assignment.
+        assert reviewer.call("send", to="editor", message="回复编辑")["accepted"]
+
+
+def test_task_contacts_preserve_legacy_order_and_defaults():
+    cat = Catalog(ROOT)
+    node = cat.nodes["model"]
+    plan = Plan(workflow="model", contacts={"editor": {"reviewer": "只复核单位"}})
+    agent = _assignment(ROOT, node, plan, schema=cat.schemas[node.output])["agents"]["editor"]
+    assert list(agent["contacts"].items()) == [("search", ""), ("reviewer", "只复核单位")]
+    assert node.agents["editor"].contacts == ["search", "reviewer"]
+    plan.contacts["editor"]["reviewer"] = "  "
+    default = _assignment(ROOT, node, plan, schema=cat.schemas[node.output])["agents"]["editor"]
+    assert default["contacts"] == ["search", "reviewer"]
+    assert default["operations"] == agent["operations"]
+
+
+@pytest.mark.parametrize("who,to", [("new", "editor"), ("editor", "new"), ("editor", "editor")])
+def test_task_contacts_cannot_grant_new_routes(who, to):
+    cat = Catalog(ROOT)
+    with pytest.raises(ValueError, match="协作约定"):
+        _assignment(ROOT, cat.nodes["foreground"], Plan(
+            workflow="foreground", contacts={who: {to: "不能新增联系人"}}
+        ))

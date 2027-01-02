@@ -91,6 +91,7 @@ def test_expert_survives_real_pi_handoffs(tmp_path, monkeypatch):
         runtime = PiRuntimeClient(ROOT, private=True)
         monkeypatch.setattr(pi, "shared_runtime", lambda root: runtime)
         plan = request_plan(KEY)
+        plan.contacts = {"reviewer": {"calculator": "送核算岗独立验算，收到回复后继续复核。"}}
         task = resolve(tmp_path, job.p, plan)
         plan.token = task["token"]
         threading.Thread(target=model.serve_forever, daemon=True).start()
@@ -109,3 +110,8 @@ def test_expert_survives_real_pi_handoffs(tmp_path, monkeypatch):
             assert system["content"].count(text) == 1
             assert task["nodes"][0]["agents"][name]["prompt"] in system["content"]
             assert text not in json.dumps(others, ensure_ascii=False)
+            note = plan.contacts["reviewer"]["calculator"]
+            assert (note in system["content"]) == (name == "reviewer")
+        check_result = requests[index * 2 + 1]["messages"][-1]
+        assert check_result["role"] == "tool"
+        assert (note in str(check_result["content"])) == (name == "reviewer")

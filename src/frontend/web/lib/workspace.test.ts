@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, agentOperations, contactNames, decidePanelTarget, draftKey, initialPlan, isPanelProject,
+  activePlan, agentOperations, contactDefault, contactNames, decidePanelTarget, draftKey, initialPlan, isPanelProject,
   newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
   projectLabel, restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
@@ -31,6 +31,58 @@ test("expert guidance is opt-in and only submitted for the selected node", () =>
   assert.equal(restorePlan({ ...flow, id: "other" }, "new", "", saved).expert, undefined);
   assert.deepEqual(contactNames({ tools: [], contacts: { reviewer: "verify" } }), ["reviewer"]);
   assert.deepEqual(contactNames({ tools: [], contacts: ["editor"] }), ["editor"]);
+});
+
+const contactNode = {
+  ...catalog.nodes[1], agents: {
+    editor: { tools: [], contacts: { reviewer: "check draft", calculator: "compute" } },
+    reviewer: { tools: [], contacts: ["editor"] },
+    calculator: { tools: [], contacts: [] },
+  },
+};
+
+test("only changed directions are submitted, using bare role names and preserving multiline notes", () => {
+  const nodes = [contactNode];
+  const plan = initialPlan(flow, "new", "");
+  assert.ok(!Object.hasOwn(activePlan(plan, flow, nodes), "contacts"));
+  const long = "核对以下材料\n" + "保留各项计算依据。\n".repeat(500) + "核对后回交。";
+  plan.contacts = {
+    editor: { calculator: long, reviewer: "  check draft\n" },
+    reviewer: { editor: " return to editor " },
+  };
+  assert.equal(contactDefault(contactNode.agents.editor, "reviewer"), "check draft");
+  assert.equal(contactDefault(contactNode.agents.reviewer, "editor"), "");
+  const preview = activePlan(plan, flow, nodes);
+  assert.deepEqual(preview.contacts, { editor: { calculator: long }, reviewer: { editor: "return to editor" } });
+  const saved = JSON.stringify({ ...plan, inputVersion: 3 });
+  const restored = restorePlan(flow, "new", "", saved, nodes);
+  assert.deepEqual(restored.contacts, preview.contacts);
+  assert.deepEqual(activePlan(restored, flow, nodes), preview);
+  plan.contacts = { editor: { reviewer: "check draft", calculator: "\t\n" }, reviewer: { editor: "" } };
+  assert.ok(!Object.hasOwn(activePlan(plan, flow, nodes), "contacts"));
+});
+
+test("drafts cannot grant contacts, reuse another task's notes, or target a removed role", () => {
+  const plan = initialPlan(flow, "revise", "v1");
+  const nodes = [catalog.nodes[0], contactNode];
+  plan.contacts = {
+    editor: { reviewer: "ok", editor: "self", missing: "not a role" },
+    reviewer: { calculator: "existing role, no contact" },
+    "study.editor": { reviewer: "qualified role" },
+    unknown: { editor: "no such role" },
+  };
+  const raw = JSON.stringify(plan);
+  assert.deepEqual(restorePlan(flow, "revise", "v1", raw, nodes).contacts, { editor: { reviewer: "ok" } });
+  assert.equal(restorePlan(flow, "new", "", raw, nodes).contacts, undefined);
+  assert.equal(restorePlan(flow, "revise", "v2", raw, nodes).contacts, undefined);
+  const alias = { ...flow, id: "different-plan" };
+  assert.equal(restorePlan(alias, "revise", "v1", raw, nodes).contacts, undefined);
+  assert.equal(activePlan(plan, alias, nodes).contacts, undefined);
+  assert.equal(activePlan(plan, { ...flow, target: "normalize" }, nodes).contacts, undefined);
+  assert.equal(activePlan(plan, flow, [{ ...contactNode, agents: { editor: contactNode.agents.editor } }]).contacts, undefined);
+  for (const contacts of [null, "old", [], { editor: 1 }, { editor: { reviewer: false } }, { editor: ["reviewer"] }]) {
+    assert.equal(restorePlan(flow, "revise", "v1", JSON.stringify({ ...plan, contacts }), nodes).contacts, undefined);
+  }
 });
 
 test("node cards keep all matching personal plans and their original IDs", () => {

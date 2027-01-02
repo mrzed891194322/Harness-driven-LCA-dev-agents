@@ -35,6 +35,7 @@ test("imports structured JSON and rejects invalid or mismatched plans", () => {
   assert.throws(() => parsePlanFile("plan.json", "{", mapping), /JSON/);
   assert.throws(() => parsePlanFile("plan.json", '{"workflow":"mapping","fields":{"database":3}}', mapping), /文本/);
   assert.throws(() => parsePlanFile("plan.json", '{"workflow":"mapping","fields":{"unknown":"x"}}', mapping), /没有字段/);
+  assert.throws(() => parsePlanFile("plan.json", '{"workflow":"mapping","contacts":{"editor":{"reviewer":"override"}}}', mapping), /不支持/);
   assert.throws(() => parsePlanFile("plan.md", "## 未知\n内容", mapping), /无法识别/);
   assert.throws(() => parsePlanFile("plan.pdf", "content", mapping), /不支持/);
 });

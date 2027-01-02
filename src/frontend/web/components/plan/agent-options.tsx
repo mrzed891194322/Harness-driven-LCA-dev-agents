@@ -1,18 +1,53 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bot, Boxes, ChevronRight, Cpu, FileText, Save, SlidersHorizontal, Wrench, X } from "lucide-react";
+import { Bot, Boxes, ChevronRight, Cpu, FileText, MessagesSquare, Save, SlidersHorizontal, Wrench, X } from "lucide-react";
 import "./agent-options.css";
 import { AgentTopology } from "./agent-topology";
 import { apiFetch } from "../../lib/api";
 import { modelChoices, type ModelRow } from "../../lib/model-options";
-import { agentOperations, contactNames, type NodeSpec, type Plan } from "../../lib/workspace";
+import { agentOperations, contactDefault, contactNames, type NodeSpec, type Plan, type Role } from "../../lib/workspace";
 import { useSettings } from "../settings/settings-context";
 import { message, Notice, ReadHint, request, send, useText } from "../workspace";
 
 type Props = { nodes: NodeSpec[]; plan: Plan; update: (values: Partial<Plan>) => void };
 type Models = { default_ref?: string; models?: ModelRow[] };
 type Prompts = { prompts: Record<string, string> };
+
+function ContactNotes({ name, role, plan, update }: Pick<Props, "plan" | "update"> & { name: string; role: Role }) {
+  const t = useText();
+  const contacts = contactNames(role);
+  if (!contacts.length) return null;
+  const notes = plan.contacts?.[name] ?? {};
+  function change(to: string, text: string) {
+    const next = { ...notes };
+    if (text) next[to] = text;
+    else delete next[to];
+    const overrides = { ...plan.contacts };
+    if (Object.keys(next).length) overrides[name] = next;
+    else delete overrides[name];
+    update({ contacts: Object.keys(overrides).length ? overrides : undefined });
+  }
+  return <details className="flow-block">
+    <summary><MessagesSquare className="flow-block-icon" size={15} aria-hidden="true"/>
+      <h4>{t("联系人与协作约定", "Contact instructions")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
+    <div className="flow-block-body flow-prompt">
+      <small>{t("本次填写的说明会替换默认约定。留空沿用默认，联系权限不变。",
+        "Replace the default instructions for this run. Leave blank to keep the default. Permissions stay the same.")}</small>
+      {contacts.map(to => <div key={to} className="flow-contact">
+        <div className="lca-bar">
+          <code>{name} → {to}</code>
+          <button type="button" disabled={!notes[to]} onClick={() => change(to, "")}
+            aria-label={t("恢复默认", "Restore default") + " · " + to}>{t("恢复默认", "Restore default")}</button>
+        </div>
+        <small>{contactDefault(role, to) || t("默认无说明", "No default instructions")}</small>
+        <textarea rows={4} aria-label={t("本次协作约定", "Instructions for this run") + " · " + name + " → " + to}
+          placeholder={t("本次说明（可选）", "Instructions for this run (optional)")}
+          value={notes[to] ?? ""} onChange={e => change(to, e.target.value)}/>
+      </div>)}
+    </div>
+  </details>;
+}
 
 export function AgentOptions({ nodes, plan, update }: Props) {
   const t = useText();
@@ -138,15 +173,10 @@ export function AgentOptions({ nodes, plan, update }: Props) {
             </div>
           </div>
         </details>
+        <ContactNotes name={selection.agent} role={selectedAgent} plan={plan} update={update}/>
         <details className="flow-block">
-          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("工具与联系人", "Tools and contacts")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
+          <summary><Wrench className="flow-block-icon" size={15} aria-hidden="true"/><h4>{t("可用工具", "Available tools")}</h4><ChevronRight className="flow-block-chevron" size={14} aria-hidden="true"/></summary>
           <div className="flow-block-body">
-            <h4>{t("可联系", "Contacts")}</h4>
-            <ul className="flow-path-list">{contactNames(selectedAgent).length ?
-              contactNames(selectedAgent).map(contact => <li key={contact}><code className="flow-path-chip">{contact}</code>
-                {!Array.isArray(selectedAgent.contacts) && <span>{selectedAgent.contacts[contact]}</span>}</li>) :
-              <li className="flow-empty">{t("无", "None")}</li>}</ul>
-            <h4>{t("可用工具", "Available tools")}</h4>
             <ReadHint/>
             <ul className="flow-path-list">{operations.length ?
               operations.map(tool => <li key={tool}><code className="flow-path-chip">{tool}</code></li>) :

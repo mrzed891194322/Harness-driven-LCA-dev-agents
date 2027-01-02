@@ -786,6 +786,9 @@
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-role-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-task { margin-top: 10px; font-size: .82rem; }
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-prompt { display: grid; gap: 10px; }
+.lca-app .plan-roles-board .flow-contact { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.lca-app .plan-roles-board .flow-contact small { white-space: pre-wrap; }
+.lca-app .plan-roles-board .flow-contact button { min-height: 28px; padding: 2px 8px; font-size: .8rem; }
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-status { margin: 8px 0; color: var(--accent); font-size: .82rem; }
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-board-notice { grid-column: 1; grid-row: 2; align-self: start; z-index: 4; }
 .lca-app.runs-workspace .plan-layout .plan-roles-board .flow-block > summary h4 { margin: 0; }

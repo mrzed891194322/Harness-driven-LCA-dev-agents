@@ -1,8 +1,8 @@
 task: |-
   根据原件建立和修订清单，保留各条记录的出处，填写参考流、覆盖情况和缺口。
 contacts:
-  calculator: 需要补算或验算时，转交相关条目并说明要求。
-  reviewer: 初稿 schema.validate 通过后，用 workflow.send 送审。自算和验算不代替复核。收到回复后决定修订或交卷。
+  calculator: 需要补算、单位换算或核对计量基准时，可用 workflow.send 委托核算。收到回复后核对结果，继续编制清单。
+  reviewer: 初稿通过 schema.validate 后，首次交卷前须用 workflow.send 送审。本次任务收到过复核回复后，可自行决定是否再次送审。
 tools:
   reader: [read, pdf]
   schema: [read, receipt, inspect, validate, set_summary, declare_no_data, add_flows, add_observations, add_parameters, add_missing, add_missing_observations, add_missing_parameters, add_grouped_flows, add_grouped_subtotal, group_items, adopt_calculated_flow, adopt_calculated_observation, adopt_calculated_parameter, add_derived_flow, add_derived_observation, add_derived_parameter, correct_item, remove_item]

@@ -36,6 +36,7 @@ class Plan(BaseModel):
     notes: str = ""
     models: dict[str, str] = {}
     prompts: dict[str, str] = {}
+    contacts: dict[str, dict[str, str]] = Field(default_factory=dict)
     expert: str = ""
     token: str = ""
 
@@ -85,8 +86,24 @@ def source_for(p: Project, sid: str) -> dict:
     return {**info, "path": str(raw)}
 
 
+def _apply_contact_notes(agents: dict, overrides: dict[str, dict[str, str]]) -> None:
+    """Replace text on existing edges of this snapshot only, preserving their order."""
+    for sender, notes in overrides.items():
+        if sender not in agents:
+            raise ValueError(f"本节点没有岗位 {sender}，请核对协作约定。")
+        current = agents[sender]["contacts"]
+        for target in notes:
+            if target not in current:
+                raise ValueError(f"{target} 不是 {sender} 的联系人，不能设置协作约定。")
+        changes = {name: note.strip() for name, note in notes.items() if note.strip()}
+        if changes:
+            defaults = current if isinstance(current, dict) else dict.fromkeys(current, "")
+            agents[sender]["contacts"] = {**defaults, **changes}
+
+
 def _assignment(root: Path, node: Node, plan: Plan, *, schema=None, sources=()) -> dict:
     result = node.snapshot()
+    _apply_contact_notes(result["agents"], plan.contacts)
     result.pop("inputs", None)
     common = result.pop("common_prompt")
     # Resolve once for the entire node. Each Pi session (including handoffs)
@@ -394,6 +411,8 @@ def resolve(root: Path, p: Project, plan: Plan) -> dict:
     dumped = plan.model_dump(
         exclude={"token"} if plan.all_sources else {"token", "all_sources"}
     )
+    if not plan.contacts:
+        dumped.pop("contacts", None)
     if plan.mode != "revise":
         dumped.pop("base", None)
         dumped.pop("revisions", None)

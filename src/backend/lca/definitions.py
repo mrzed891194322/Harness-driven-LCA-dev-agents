@@ -27,7 +27,7 @@ class Definition(BaseModel):
 
 class AgentFile(Definition):
     task: str = Field(min_length=1)
-    # A plain list of roles, or {role: short collaboration note}.
+    # A plain list of roles, or {role: collaboration note}.
     contacts: list[str] | dict[str, str] = []
     tools: list[str]
     model: str = ""
