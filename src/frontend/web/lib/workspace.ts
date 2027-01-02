@@ -1,8 +1,15 @@
 export type Source = { id: string; name: string; size: number; note: string };
+export type Contacts = string[] | Record<string, string>;
 export type Role = {
-  operations?: string[]; controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: string[];
+  operations?: string[]; controls?: string[] | null; actions?: string[]; read_targets?: string[]; tools: string[]; contacts: Contacts;
   task?: string; prompt?: string; model?: string; write?: string[];
 };
+
+export function contactNames(contacts?: Contacts | null): string[] {
+  if (!contacts) return [];
+  if (Array.isArray(contacts)) return contacts;
+  return Object.keys(contacts);
+}
 export type NodeSpec = {
   id: string; title: string; description?: string; output?: string; entry?: string;
   agents: Record<string, Role>; delivery: { by: string };

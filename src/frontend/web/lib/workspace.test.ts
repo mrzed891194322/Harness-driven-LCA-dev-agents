@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  activePlan, agentOperations, decidePanelTarget, draftKey, initialPlan, isPanelProject,
+  activePlan, agentOperations, contactNames, decidePanelTarget, draftKey, initialPlan, isPanelProject,
   newPanelProjectId, panelProjectTime, pickLatestProject, pickPendingPanelProject, planNodes, plansForNode, planTitle,
   projectLabel, restorePlan, selectedSourceIds, REVISION_LOCKED,
   type Catalog, type Workflow,
@@ -29,6 +29,12 @@ test("node cards keep all matching personal plans and their original IDs", () =>
   assert.deepEqual(plansForNode(data, "normalize"), []);
   assert.equal(initialPlan(plans[1], "new", "").workflow, "my-study");
   assert.deepEqual(planNodes(data, plans[1]).map(node => node.id), ["study"]);
+});
+
+test("contact names accept both a list and a grouped map", () => {
+  assert.deepEqual(contactNames(["calculator", "reviewer"]), ["calculator", "reviewer"]);
+  assert.deepEqual(contactNames({ calculator: "需要协助换算", reviewer: "送审" }), ["calculator", "reviewer"]);
+  assert.deepEqual(contactNames(), []);
 });
 
 test("agent operations reflect mounted controls and the final preview without write flags", () => {

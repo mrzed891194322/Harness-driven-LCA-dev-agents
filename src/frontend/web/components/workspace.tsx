@@ -6,7 +6,7 @@ import { ArrowRight, CheckCircle2, RefreshCw } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { useLocale } from "../lib/i18n/locale-context";
 import {
-  agentOperations, isPanelProject, pickLatestProject, pickPendingPanelProject,
+  agentOperations, contactNames, isPanelProject, pickLatestProject, pickPendingPanelProject,
   type Catalog, type NodeSpec, type PanelCandidate, type Project, type Run,
 } from "../lib/workspace";
 
@@ -72,7 +72,7 @@ export function Roles({ node, preview = false }: { node: NodeSpec; preview?: boo
         <small>{role.model}</small>
       </summary>
       <dl className="lca-data">
-        <dt>{t("可联系", "Contacts")}</dt><dd>{role.contacts?.join(" · ") || "—"}</dd>
+        <dt>{t("可联系", "Contacts")}</dt><dd>{contactNames(role.contacts).join(" · ") || "—"}</dd>
         <dt>{t("可用工具", "Available tools")}</dt><dd>{agentOperations(role, preview).join(" · ") || "—"}</dd>
       </dl>
       {(role.prompt || role.task) && <pre>{role.prompt || role.task}</pre>}

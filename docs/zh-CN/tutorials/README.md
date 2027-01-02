@@ -7,11 +7,34 @@
 ## 整体顺序
 
 1. [启动面板](basics/setup.md)。确认「项目状态」里的运行环境就绪。
+
+![项目状态里的运行环境、模型可用性和 LCA 工具](images/first-use/01-status.png)
+
 2. [配置模型](basics/models.md)。在「设置」写入供应商凭据，再在「LCA 计划」的「智能体设置」里选择全局默认模型。
+
+![设置中的 Provider 配置](images/first-use/02-models.png)
+
+![LCA 计划的智能体设置和全局默认模型](images/first-use/02-default-model.png)
+
 3. 如果这次要建模或查背景库，先[打开 openLCA](basics/openlca.md)。只做前景清单时可以跳过这一步。
+
+![在 openLCA 中打开 IPC Server](images/openlca-ipc.png)
+
 4. 打开「LCA 计划」，选择任务类型，填写计划，上传或粘贴资料。
+
+![填写前景清单计划](images/first-use/04-plan-filled.png)
+
+![上传或粘贴本次资料](images/first-use/04-inputs.png)
+
 5. 预览节点、模型和权限后运行。
+
+![预览任务时核对节点、资料和角色](images/first-use/05-preview.png)
+
 6. 在「运行详情」查看过程，在「结果浏览」核对数量、单位、来源和缺口。
+
+![运行详情页](images/first-use/06-runs.png)
+
+![结果浏览页](images/first-use/06-results.png)
 
 请通过面板上传和选择资料。不要把原件直接放进工作区。
 
