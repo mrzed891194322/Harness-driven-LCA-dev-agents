@@ -38,7 +38,7 @@ npm run doctor
 
 通过面板「设置」配置供应商和凭据。在「LCA 计划」中选择全局默认模型，或指定本轮某角色使用的模型。控制面板使用仓库自带 Pi 运行时。模型凭据保存在本机 `.local/credentials/`。请勿写入仓库的明文配置、研究资料和示例。
 
-只在需查询背景数据库时，打开目标库并启用 openLCA Desktop IPC。`config.toml` 的 `[openlca]` 管理地址与端口，默认 `127.0.0.1:8080`。详见[建模准备](../tutorials/basics/openlca.md)。
+只在需查询背景数据库时，打开目标库并启用 openLCA Desktop IPC。`config.toml` 的 `[openlca]` 管理地址与端口，默认 `127.0.0.1:8080`。详见[打开 openLCA](../tutorials/basics/openlca.md)。
 
 ## 离线检查
 

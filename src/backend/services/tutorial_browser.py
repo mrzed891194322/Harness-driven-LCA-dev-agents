@@ -10,12 +10,22 @@ _TEXT_SUFFIXES = {".md"}
 _ASSET_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
 _SKIP_DIRS = {"images", "assets", "media"}
 _GROUP_LABELS = {
-    "": "概览",
-    "basics": "入门",
+    "": "第一次使用",
+    "basics": "配置",
+    "study": "开始研究",
     "panel": "控制面板",
     "workflow": "工作流",
 }
-_GROUP_ORDER = ["", "basics", "panel", "workflow"]
+_GROUP_ORDER = ["", "basics", "study", "panel", "workflow"]
+_ENTRY_ORDER = [
+    "README.md",
+    "basics/setup.md",
+    "basics/models.md",
+    "basics/openlca.md",
+    "study/foreground.md",
+    "panel/overview.md",
+    "panel/run-lca.md",
+]
 _DEFAULT_DOCS_LOCALE = "zh-CN"
 _GUI_LANG_TO_DOCS = {"zh": "zh-CN", "en": "en"}
 
@@ -46,10 +56,7 @@ def tutorial_catalog(project: Path) -> dict:
 
     groups = []
     for group_id in sorted(buckets, key=sort_key):
-        entries = sorted(
-            buckets[group_id],
-            key=lambda item: (item["path"] != "README.md", item["path"]),
-        )
+        entries = sorted(buckets[group_id], key=_entry_sort_key)
         groups.append(
             {
                 "id": group_id or "overview",
@@ -58,6 +65,13 @@ def tutorial_catalog(project: Path) -> dict:
             }
         )
     return {"groups": groups}
+
+
+def _entry_sort_key(item: dict[str, str]) -> tuple:
+    path = item["path"]
+    if path in _ENTRY_ORDER:
+        return (0, _ENTRY_ORDER.index(path))
+    return (1, path)
 
 
 def resolve_tutorial_asset(project: Path, relative: str) -> Path:
